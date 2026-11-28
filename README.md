@@ -135,76 +135,83 @@ CubicLauncher separa la interfaz del trabajo pesado. El frontend SvelteKit enví
 ```mermaid
 flowchart TD
     subgraph ARRANQUE["1. Arranque"]
-        A(["Inicio"]) --> B["Tauri crea la ventana y asegura<br/>~/.cubic/{instances,shared,settings,themes,skins}"]
-        B --> C["Inicializa servicios<br/>PathManager · Settings · DownloadQueue · Launcher<br/>InstanceManager · EventBus · ThemeWatcher"]
-        C --> D["Carga settings.cub y los instance.cub"]
-        D --> E["SvelteKit: syncSettings, get_instances,<br/>versiones instaladas y preferencias"]
+        A(["Inicio"]) --> B["Tauri: PathManager.ensure_dirs<br/>~/.cubic/{instances,shared,settings,themes,skins}<br/>y scopes de assets"]
+        B --> C["Crea la ventana principal"]
+        C --> D["Inicializa en paralelo<br/>DownloadQueue · Launcher · InstanceManager<br/>EventBus · ThemeWatcher · auto-guardado de Settings"]
+        D --> E["Carga settings.cub, instance.cub<br/>y el tema activo"]
+        E --> F["SvelteKit: initEventListeners, syncSettings<br/>y get_instances; versiones instaladas bajo demanda"]
     end
 
-    E --> F{"Acción del usuario"}
+    F --> G{"Acción del usuario"}
 
     subgraph INSTANCIAS["2. Instancias"]
-        F -->|"Crear / importar"| G["create_instance"]
-        G --> H["Validar nombre y versión<br/>crear carpeta y escribir instance.cub"]
-        H --> I{"¿Versión y dependencias<br/>completas?"}
-        I -->|"No"| J["Encolar en DownloadQueue"]
-        I -->|"Sí"| K["Instancia lista"]
+        G -->|"Crear"| H["create_instance<br/>validar nombre/versión · crear carpeta · instance.cub"]
+        G -->|"Importar / migrar"| I["import_instance_zip<br/>o migrate_launcher_instances"]
+        H --> J["Frontend: consultar versiones instaladas"]
+        I --> K["Instancia creada<br/>encolar su versión"]
+        J --> L{"¿Versión y dependencias<br/>completas?"}
+        L -->|"No"| M["add_to_queue o download_fabric / forge / neoforge / quilt / optifine"]
+        L -->|"Sí"| N["Instancia lista"]
+        K --> M
     end
 
     subgraph DESCARGAS["3. Descarga de versiones"]
-        J --> L["Worker de descarga"]
-        L --> M{"Tipo de versión"}
-        M -->|"Vanilla"| N["Manifiesto de Mojang"]
-        M -->|"Fabric / Quilt"| O["Metadatos del loader + MC base"]
-        M -->|"Forge / NeoForge"| P["JRE + MC base + instalador"]
-        M -->|"OptiFine"| Q["JRE + MC base + instalador"]
-        N --> R["aqua descarga<br/>librerías · assets · JAR · natives"]
-        O --> R
-        P --> R
-        Q --> R
-        R --> S["Marcadores .cubic-installing<br/>y .cubic-complete"]
-        S --> K
+        M --> O["Worker de DownloadQueue<br/>lock de shared + provider"]
+        O --> P{"Tipo de versión"}
+        P -->|"Vanilla"| Q["Manifiesto de Mojang"]
+        P -->|"Fabric / Quilt"| R["Metadatos del loader + MC base"]
+        P -->|"Forge / NeoForge"| S["JRE + MC base + instalador"]
+        P -->|"OptiFine"| T["JRE + MC base + instalador"]
+        P -->|"JRE (jre-N)"| U["Batch de runtime"]
+        Q --> V["aqua descarga<br/>librerías · assets · JAR · nativos"]
+        R --> V
+        S --> V
+        T --> V
+        U --> V
+        V --> W["Marcadores .cubic-installing<br/>y .cubic-complete"]
+        W --> N
     end
 
     subgraph AUTH["4. Cuentas"]
-        F -->|"Iniciar sesión"| T{"Proveedor"}
-        T -->|"Microsoft"| U["Device code o WebView OAuth"]
-        T -->|"Yggdrasil"| V["Servidor + authlib-injector"]
-        T -->|"Sin conexión"| W["Usuario local"]
-        U --> X["Tokens en almacenamiento seguro"]
-        V --> X
-        W --> Y["Perfil local en settings.cub"]
-        X --> E
-        Y --> E
+        G -->|"Iniciar sesión"| X{"Proveedor"}
+        X -->|"Microsoft"| Y["Device code o WebView OAuth"]
+        X -->|"Yggdrasil"| Z["Servidor + authlib-injector"]
+        X -->|"Sin conexión"| AA["Usuario local"]
+        Y --> AB["Tokens cifrados en almacenamiento seguro"]
+        Z --> AB
+        AA --> AC["Perfil local en settings.cub"]
+        AB --> F
+        AC --> F
     end
 
     subgraph LANZAR["5. Lanzamiento"]
-        K --> Z["Comando launch"]
-        Z --> AA["Launcher.launch<br/>lock de archivos + estado Starting"]
-        AA --> AB{"¿Faltan dependencias?"}
-        AB -->|"Sí"| J
-        AB -->|"No"| AC["Leer version.json y resolver herencia<br/>Vanilla → loader"]
-        AC --> AD["Resolver Java requerido<br/>manifest → loader → overrides"]
-        AD --> AE{"¿JRE disponible?"}
-        AE -->|"No"| AF["Pedir / encolar instalación de JRE"]
-        AE -->|"Sí"| AG["Refrescar token de la cuenta"]
-        AG --> AH["Construir LaunchConfig<br/>RAM · JVM args · env · auth · quickPlay"]
-        AH --> AI["Aplicar options.txt y minecraft.jar<br/>si están configurados"]
-        AI --> AJ["launchwerk: extraer natives<br/>+ CommandBuilder (zellkern)"]
-        AJ --> AK["Lanzar proceso Java<br/>stdout/stderr → logs y UI"]
-        AK --> AL["Estado Started<br/>Discord Presence"]
+        N --> AD["Comando launch"]
+        AD --> AE["Launcher.launch<br/>lock de shared y archivos · estado Starting"]
+        AE --> AF{"¿Faltan dependencias?"}
+        AF -->|"Sí"| M
+        AF -->|"No"| AG["Leer version.json y resolver herencia<br/>Vanilla → loader"]
+        AG --> AH["Preparar assets legacy<br/>(legacyfix)"]
+        AH --> AI["Resolver Java requerido<br/>manifest → loader → overrides"]
+        AI --> AJ{"¿JRE disponible?"}
+        AJ -->|"No"| AK["JreNotFound: pedir / encolar JRE"]
+        AJ -->|"Sí"| AL["Refrescar tokens<br/>Microsoft / Yggdrasil"]
+        AL --> AM["Construir LaunchConfig<br/>RAM · JVM args · env · auth · quickPlay"]
+        AM --> AN["Aplicar options.txt y minecraft.jar<br/>si están configurados"]
+        AN --> AO["launchwerk: extraer natives<br/>+ CommandBuilder (zellkern)"]
+        AO --> AP["Lanzar proceso Java<br/>stdout/stderr → logs y UI"]
+        AP --> AQ["Estado Started<br/>Discord Presence"]
     end
 
     subgraph EJECUCION["6. Ejecución y cierre"]
-        AL --> AM{"¿Cómo termina el proceso?"}
-        AM -->|"Salida normal / kill"| AN["Estado Off"]
-        AM -->|"Código != 0<br/>sin kill ni Stopping!"| AO["Crash detectado<br/>snapshot de logs + ventana de consola"]
-        AN --> E
-        AO --> E
+        AQ --> AR{"¿Cómo termina el proceso?"}
+        AR -->|"Salida normal / kill / Stopping!"| AS["Estado Off"]
+        AR -->|"Código != 0<br/>sin kill ni Stopping!"| AT["Crash detectado<br/>snapshot de logs + ventana de consola"]
+        AS --> F
+        AT --> F
     end
 
-    S -.->|"eventos DProgress / DFinish / DError"| E
-    AK -.->|"logs y eventos app-event"| E
+    W -.->|"DProgress / DStage / DFinish / DError"| F
+    AP -.->|"logs y eventos app-event"| F
 ```
 
 ## Ciclo de lanzamiento
