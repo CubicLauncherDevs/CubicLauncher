@@ -208,7 +208,6 @@
 	let unlistenDragDrop: (() => void) | undefined;
 	let settingsReady = $state(false);
 	let startupReady = $state(false);
-	let editingTimer: ReturnType<typeof setTimeout> | undefined;
 	let destroyed = false;
 
 	$effect(() => {
@@ -279,7 +278,6 @@
 		destroyed = true;
 		destroyEventListeners();
 		unlistenDragDrop?.();
-		clearTimeout(editingTimer);
 	});
 
 	$effect(() => {
@@ -557,25 +555,20 @@
 	</div>
 
 	<Drawer bind:open={quickMenuOpen} direction="right" resizable>
-		{#if SettingsComponent}
-			<SettingsComponent onclose={() => (quickMenuOpen = false)} />
-		{:else}
-			<SettingsSkeleton />
+		{#if quickMenuOpen}
+			{#if SettingsComponent}
+				<SettingsComponent onclose={() => (quickMenuOpen = false)} />
+			{:else}
+				<SettingsSkeleton />
+			{/if}
 		{/if}
 	</Drawer>
 
-	{#if editingInstance}
+	{#if instanceEditorOpen && editingInstance}
 		<Drawer bind:open={instanceEditorOpen} direction="right">
 			{#if InstanceDrawer}
 				<InstanceDrawer
-					onclose={() => {
-						instanceEditorOpen = false;
-						clearTimeout(editingTimer);
-						editingTimer = setTimeout(
-							() => (editingInstance = null),
-							350,
-						);
-					}}
+					onclose={() => (instanceEditorOpen = false)}
 					instance={editingInstance}
 				/>
 			{:else}
@@ -584,7 +577,7 @@
 		</Drawer>
 	{/if}
 
-	{#if VersionDownloaderComponent}
+	{#if VersionDownloaderComponent && versionDownloaderOpen}
 		<VersionDownloaderComponent bind:open={versionDownloaderOpen} />
 	{:else if versionDownloaderOpen}
 		<ModalBase
@@ -596,7 +589,7 @@
 		</ModalBase>
 	{/if}
 
-	{#if CreateInstanceModal}
+	{#if CreateInstanceModal && openCreateModal}
 		<CreateInstanceModal
 			bind:open={openCreateModal}
 			bind:mrpackPath={droppedMrpackPath}

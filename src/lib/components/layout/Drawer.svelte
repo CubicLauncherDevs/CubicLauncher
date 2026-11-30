@@ -125,6 +125,8 @@
 		const rect = drawerEl.getBoundingClientRect();
 		dragSize = isVertical ? rect.height : rect.width;
 		if (dragSize <= 0) return;
+		// Without a capture, a click that removes this drawer ends the gesture here.
+		if (!drawerEl.isConnected) return;
 		drawerEl.setPointerCapture(e.pointerId);
 		dragPointer = e.pointerId;
 		dragStart = isVertical ? e.clientY : e.clientX;

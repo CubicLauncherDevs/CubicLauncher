@@ -210,6 +210,16 @@
 	});
 	const currentVersion = __APP_VERSION__;
 
+	// The panel is mounted per opening: a Java runtime installed meanwhile shows
+	// up through the change event, not through a listener left in the background.
+	let javaOpened = false;
+	$effect(() => {
+		if (currentTab === "java" && !javaOpened) {
+			javaOpened = true;
+			void refreshJreStatus();
+		}
+	});
+
 	function fmtVersion(v: string): string {
 		if (!v) return v;
 		const [major, , patch] = v.split(".");

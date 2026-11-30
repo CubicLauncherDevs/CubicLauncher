@@ -6,7 +6,15 @@
 		fetchAvatarSvg,
 		DEFAULT_AVATAR_SVG,
 	} from "#lib/state/avatarCache.svelte.js";
-	import { getActiveDownloadCount } from "#lib/state/downloadQueueState.svelte.js";
+	import {
+		downloads,
+		getActiveDownloadCount,
+		getDoneDownloadCount,
+		getOverallPct,
+		getStatusLabel,
+	} from "#lib/state/downloadQueueState.svelte.js";
+	import DownloadQueueHeader from "../DownloadQueue/DownloadQueueHeader.svelte";
+	import DownloadQueueItem from "../DownloadQueue/DownloadQueueItem.svelte";
 	import type { InstanceDto } from "#lib/types/types.js";
 	import { t } from "#lib/i18n/index.js";
 	import { tick } from "svelte";
@@ -44,6 +52,12 @@
 	let instanceToActOn = $state<InstanceDto | null>(null);
 	let activeUser = $derived(getActiveUser());
 	let activeDownloads = $derived(getActiveDownloadCount());
+	let doneDownloads = $derived(getDoneDownloadCount());
+	let downloadsOpen = $state(false);
+
+	$effect(() => {
+		if (activeDownloads > 0 || doneDownloads > 0) downloadsOpen = true;
+	});
 
 	type SidebarContextMenuProps = {
 		onedit: (instance: InstanceDto) => void;
@@ -291,6 +305,37 @@
 						</div>
 					{/snippet}
 				</VirtualList>
+			{/if}
+		</div>
+		<div class="sc-downloads">
+			<DownloadQueueHeader
+				bind:open={downloadsOpen}
+				activeCount={activeDownloads}
+				doneCount={doneDownloads}
+			/>
+			{#if downloadsOpen}
+				<div class="sc-downloads-body">
+					{#if downloads.size === 0}
+						<div class="sc-downloads-empty">
+							{t("sidebar.noDownloadDesc")}
+						</div>
+					{:else}
+						{#each [...downloads.values()] as item (item.version)}
+							{@const overall = getOverallPct(item)}
+							{@const label =
+								!item.done && !item.error && item.activeType
+									? getStatusLabel(item.activeType)
+									: null}
+							<DownloadQueueItem
+								version={item.version}
+								{overall}
+								done={item.done}
+								error={item.error}
+								statusLabel={label}
+							/>
+						{/each}
+					{/if}
+				</div>
 			{/if}
 		</div>
 	</div>
@@ -630,19 +675,40 @@
 		align-items: center;
 		justify-content: center;
 		border: 2px solid var(--bg-sidebar);
-		box-shadow: 0 0 0 0 rgba(var(--color-error-rgb, 239, 68, 68), 0.4);
-		animation: dl-badge-pulse 1.6s ease-in-out infinite;
 		z-index: 1;
 	}
 
-	@keyframes dl-badge-pulse {
-		0%,
-		100% {
-			box-shadow: 0 0 0 0 rgba(var(--color-error-rgb, 239, 68, 68), 0.4);
-		}
-		50% {
-			box-shadow: 0 0 0 4px rgba(var(--color-error-rgb, 239, 68, 68), 0);
-		}
+	.sc-downloads {
+		padding: 0 6px;
+	}
+
+	.sc-downloads :global(.sd-header) {
+		justify-content: center;
+	}
+
+	.sc-downloads :global(.sd-header-left),
+	.sc-downloads :global(.sd-chevron) {
+		display: none;
+	}
+
+	.sc-downloads-body {
+		overflow: hidden;
+		border: 1px solid var(--border-color);
+		border-radius: var(--border-radius-sm);
+		margin-bottom: 6px;
+		text-align: left;
+	}
+
+	.sc-downloads-body :global(.sd-item) {
+		padding: 8px;
+	}
+
+	.sc-downloads-empty {
+		padding: 10px 8px;
+		font-size: 0.68rem;
+		line-height: 1.4;
+		text-align: center;
+		color: var(--text-muted);
 	}
 
 	.sc-user {

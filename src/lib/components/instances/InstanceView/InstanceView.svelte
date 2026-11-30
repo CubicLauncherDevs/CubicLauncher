@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type MarketComponent from "../Market/Market.svelte";
 	import { InstState, type InstanceDto } from "#lib/types/types.js";
 	import { launchInstance } from "#lib/api/cubicApi.js";
 	import { t } from "#lib/i18n/index.js";
@@ -87,13 +88,6 @@
 		showError(t("errors.title"), String(error));
 	}
 
-	const marketPanel = lazyComponent(
-		() => import("../Market/Market.svelte"),
-		() => marketContentType !== null,
-		handlePanelError,
-	);
-	const Market = $derived(marketPanel.component);
-
 	const worldsPanel = lazyComponent(
 		() => import("../WorldsTab.svelte"),
 		() => activeSection === "worlds",
@@ -115,12 +109,40 @@
 	);
 	const ScreenshotsTab = $derived(screenshotsPanel.component);
 
+	// Lazily loaded panels keep their loaded module across instances, but a new
+	// callback per instance would remount every view on each sidebar click.
+	let marketComponent = $state.raw<typeof MarketComponent | null>(null);
+	let marketRequested = false;
+	const Market = $derived.by(() => {
+		if (!marketRequested && marketContentType !== null) {
+			marketRequested = true;
+			void import("../Market/Market.svelte").then(
+				(module) => {
+					marketComponent = module.default;
+				},
+				(error: unknown) => {
+					marketRequested = false;
+					handlePanelError(error);
+				},
+			);
+		}
+		return marketComponent;
+	});
+
 	const diagnosticsPanel = lazyComponent(
 		() => import("./InstanceDiagnostics.svelte"),
 		() => activeSection === "diagnostics",
 		handlePanelError,
 	);
 	const InstanceDiagnostics = $derived(diagnosticsPanel.component);
+
+	function openMods() {
+		activeSection = supportsMods ? "market" : "screenshots";
+	}
+
+	function openWorlds() {
+		activeSection = "worlds";
+	}
 
 	function handlePlay() {
 		if (bannerState === "Started") {
@@ -335,11 +357,8 @@
 							<InstanceDiagnostics
 								instance={selectedInstance}
 								active={activeSection === "diagnostics"}
-								onopenmods={() =>
-									(activeSection = supportsMods
-										? "market"
-										: "screenshots")}
-								onopenworlds={() => (activeSection = "worlds")}
+								onopenmods={openMods}
+								onopenworlds={openWorlds}
 							/>
 						{:else}
 							<div class="fallback-panel">
