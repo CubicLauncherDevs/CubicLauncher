@@ -323,6 +323,11 @@ Las traducciones se mantienen en el repositorio [Translations](https://github.co
 
 El proceso de versionado y publicación está explicado en [VERSIONING.md](VERSIONING.md).
 
+## Contribuir
+
+Las reglas de código, commits y PR están en [CONTRIBUTING.md](CONTRIBUTING.md),
+y la AI Slop Reduction Policy para agentes de IA en [AGENTS.md](AGENTS.md).
+
 # Patrocinadores
 
 <p align="center">

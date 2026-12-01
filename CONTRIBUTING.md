@@ -166,6 +166,19 @@ En el repo [Translations](https://github.com/CubicLauncherDevs/Translations):
 > Para rellenar claves faltantes respecto a `en-US`, podés usar
 > `bun run sync-locales` en el repo de Translations.
 
+## AI Slop Reduction Policy
+
+Si usás agentes o asistentes de IA, el código generado cumple las mismas reglas
+que el escrito a mano. [AGENTS.md](AGENTS.md) contiene la AI Slop Reduction
+Policy:
+
+- Reutilizá lógica existente antes de crear helpers, componentes o servicios.
+- Comentarios solo para decisiones no obvias; nada de comentarios que repiten
+  el código ni de TODO/fix sueltos.
+- Sin abstracciones sin uso real, código defensivo inventado, duplicación ni
+  parches (`@ts-ignore`, sleeps, `any`) para hacer pasar el build.
+- Implementá solo lo pedido y no reformatees archivos ajenos al cambio.
+
 ## Labels de Pull Request
 
 Cuando abras un PR, asignale al menos una de estas labels para que el changelog
