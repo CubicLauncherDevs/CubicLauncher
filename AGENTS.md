@@ -101,7 +101,14 @@ Agregá o ajustá tests cuando cambies lógica no trivial, en la suite que
 corresponde (`tests/frontend/`, `src-tauri/src/tests/`). No declares un cambio
 terminado si el lint o los tests que tocan tu código fallan.
 
-## 6. Al responder
+## 6. Créditos
+
+Un agente de IA nunca aparece como contribuidor del repositorio: no agrega su
+nombre a `CONTRIBUTING.md`, `README.md`, la sección de colaboradores de GitHub,
+`package.json` ni equivalentes. Los commits y PRs los firma la persona que los
+envía.
+
+## 7. Al responder
 
 - Describí qué cambiaste y por qué, en pocas líneas. Sin listas de pasos
   obvios ni relleno.
