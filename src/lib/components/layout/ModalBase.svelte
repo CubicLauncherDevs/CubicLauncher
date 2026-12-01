@@ -107,6 +107,19 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
+	}
+
+	/* The blur lives on an empty layer under the modal, not on the overlay that holds it.
+	   On the overlay, WebKitGTK redid the blur on every frame the modal's content moved:
+	   scrolling the skins catalogue spent about a third of each frame on it. Here it costs
+	   next to nothing, and looks the same: the tint is even, so blurring it together with
+	   the page gives what tinting the blurred page gave. */
+	.modal-overlay::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		pointer-events: none;
 		backdrop-filter: blur(var(--backdrop-blur-modal, 4px));
 	}
 
