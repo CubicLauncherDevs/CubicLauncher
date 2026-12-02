@@ -186,6 +186,17 @@ export function initEventListeners(mode: "main" | "logs" = "main"): void {
 			case "InstanceDeleted":
 				removeDeletedInstance(payload.data.id);
 				break;
+			case "InstanceStatusChanged": {
+				const idx = launcherStore.loadedInstances.findIndex(
+					(instance) => instance.uuid === payload.data.id,
+				);
+				// Only the changed field is written: the DTO reference stays stable,
+				// so the views that read it do not re-render on every status flip.
+				if (idx !== -1)
+					launcherStore.loadedInstances[idx].status =
+						payload.data.status;
+				break;
+			}
 			case "DFinish": {
 				// Keep installed versions current even before the downloader is opened.
 				void loadInstalledVersions(true);
@@ -426,3 +437,4 @@ export async function getVersions(): Promise<void> {
 		}
 	}
 }
+	

@@ -40,18 +40,43 @@
 	$effect(() => {
 		const viewport = nameViewport;
 		const content = nameContent;
-		if (!viewport || !content) return;
+		const item = viewport?.closest(".instance-item");
+		if (!viewport || !content || !item) return;
 
+		// The marquee only runs while the row is hovered, focused or selected, so
+		// observing the whole time kept one ResizeObserver per sidebar row awake.
 		const update = () => {
 			nameScrollDistance = canScrollName
 				? Math.max(28, content.scrollWidth - viewport.clientWidth)
 				: 0;
 		};
-		const observer = new ResizeObserver(update);
-		observer.observe(viewport);
-		observer.observe(content);
-		update();
-		return () => observer.disconnect();
+		let observer: ResizeObserver | undefined;
+		const start = () => {
+			if (observer) return;
+			observer = new ResizeObserver(update);
+			observer.observe(viewport);
+			observer.observe(content);
+			update();
+		};
+		const stop = () => {
+			observer?.disconnect();
+			observer = undefined;
+		};
+		item.addEventListener("pointerenter", start);
+		item.addEventListener("focusin", start);
+		item.addEventListener("pointerleave", stop);
+		item.addEventListener("focusout", stop);
+		// A row re-selected while hovered leaves the pointer on it: the pointer
+		// events still deliver the remaining `nameScrollDistance`, otherwise the
+		// marquee could stop on a value below the amount it must travel.
+		if (selected) start();
+		return () => {
+			stop();
+			item.removeEventListener("pointerenter", start);
+			item.removeEventListener("focusin", start);
+			item.removeEventListener("pointerleave", stop);
+			item.removeEventListener("focusout", stop);
+		};
 	});
 
 	function getMinecraftVersion(version: string): string {

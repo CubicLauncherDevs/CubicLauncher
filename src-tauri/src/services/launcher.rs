@@ -1096,6 +1096,10 @@ impl Launcher {
                     // Persist the final state before the recreated UI can read it.
                     h.end_play_session().await;
                     h.set_status(InstanceStatus::Off);
+                    emit(AppEvent::InstanceStatusChanged {
+                        id: uuid.to_compact_string(),
+                        status: InstanceStatus::Off,
+                    });
                     // Reopen immediately: log draining can take up to two seconds and
                     // must not delay the launcher. Crash detection still waits for the
                     // logs below, so `clean_shutdown` is observed before deciding.

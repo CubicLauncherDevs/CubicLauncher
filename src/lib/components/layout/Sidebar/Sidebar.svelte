@@ -43,7 +43,9 @@
 	let instanceToActOn = $state<InstanceDto | null>(null);
 	let ctxMenu = $state<ReturnType<typeof SidebarContextMenu> | undefined>();
 
-	let activeUser = $derived(getActiveUser());
+	// `getActiveUser` only returns the settings entry as is; deriving over the
+	// function would produce a new snapshot on every render pass.
+	let activeUser = $derived.by(() => getActiveUser());
 	let username = $derived(activeUser?.username ?? "Steve");
 	let isPremium = $derived(activeUser?.user_type === "Microsoft");
 	let isYggdrasil = $derived(activeUser?.user_type === "Yggdrasil");

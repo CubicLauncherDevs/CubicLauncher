@@ -425,24 +425,16 @@
 	});
 
 	$effect(() => {
+		// The store entry is the live copy: the instance view resolves it by UUID,
+		// so the snapshot only needs replacing on delete or a new overrides object.
 		const instances = launcherStore.loadedInstances;
 		const sel = selectedInstance;
-		if (sel) {
-			const updated = instances.find((i) => i.uuid === sel.uuid);
-			if (
-				updated &&
-				(updated.status !== sel.status ||
-					updated.name !== sel.name ||
-					updated.loader !== sel.loader ||
-					updated.version !== sel.version ||
-					updated.last_played !== sel.last_played ||
-					updated.playtime_seconds !== sel.playtime_seconds ||
-					updated.icon !== sel.icon)
-			) {
-				selectedInstance = updated;
-			} else if (!updated) {
-				selectedInstance = null;
-			}
+		if (!sel) return;
+		const updated = instances.find((i) => i.uuid === sel.uuid);
+		if (updated && updated.overrides !== sel.overrides) {
+			selectedInstance = updated;
+		} else if (!updated) {
+			selectedInstance = null;
 		}
 	});
 

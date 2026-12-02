@@ -294,6 +294,13 @@ export type AppEvent =
 			};
 	  }
 	| {
+			type: "InstanceStatusChanged";
+			data: {
+				id: string;
+				status: InstState;
+			};
+	  }
+	| {
 			type: "InstanceEdited";
 			data: {
 				id: string;
