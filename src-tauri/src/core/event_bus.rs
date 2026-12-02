@@ -1,4 +1,4 @@
-use crate::services::InstanceDto;
+use crate::services::{InstanceDto, InstanceStatus};
 use compact_str::CompactString;
 use serde::Serialize;
 use std::borrow::Cow;
@@ -13,6 +13,10 @@ pub enum AppEvent {
     InstanceEdited {
         id: CompactString,
         dto: Option<InstanceDto>,
+    },
+    InstanceStatusChanged {
+        id: CompactString,
+        status: InstanceStatus,
     },
     InstanceCreated {
         id: CompactString,

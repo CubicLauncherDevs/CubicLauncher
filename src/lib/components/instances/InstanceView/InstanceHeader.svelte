@@ -11,6 +11,7 @@
 	import { animateWidth } from "#lib/utils/animateWidth.js";
 	import { animDuration } from "#lib/utils/animations.js";
 	import { formatPlaytime, hasPlaytime } from "#lib/utils/playtime.js";
+	import { writeLiveText, type LiveTextState } from "#lib/utils/liveText.js";
 
 	let {
 		instance,
@@ -77,8 +78,10 @@
 		formatPlaytime(instance.playtime_seconds, t),
 	);
 
-	let lastLog = $state("");
 	let visible = $state(true);
+	// Up to one line every 80 ms while the game runs: writing it as state
+	// re-rendered the whole header on each one, next to Minecraft's CPU use.
+	let lastLog: LiveTextState = { el: null, title: "title" };
 	const lockedActions = new SvelteSet<string>();
 	onMount(() => {
 		const update = () => {
@@ -91,7 +94,7 @@
 
 	$effect(() => {
 		void instance.uuid;
-		lastLog = "";
+		writeLiveText(lastLog, "");
 	});
 
 	$effect(() => {
@@ -103,7 +106,7 @@
 		)
 			return;
 		return subscribeLogPreview(id, (line) => {
-			lastLog = line;
+			writeLiveText(lastLog, line);
 		});
 	});
 
@@ -292,9 +295,8 @@
 								>{t("instanceView.status.offlineLog")}</span
 							>
 						{:else}
-							<span class="log-snippet" title={lastLog}
-								>{lastLog}</span
-							>
+							<span class="log-snippet" bind:this={lastLog.el}
+							></span>
 						{/if}
 					</span>
 				</div>

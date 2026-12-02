@@ -3,7 +3,7 @@
 	import { InstState, type InstanceDto } from "#lib/types/types.js";
 	import { launchInstance } from "#lib/api/cubicApi.js";
 	import { t } from "#lib/i18n/index.js";
-	import { showError } from "#lib/state/state.svelte.js";
+	import { launcherStore, showError } from "#lib/state/state.svelte.js";
 	import { lazyComponent } from "#lib/utils/lazyComponent.svelte.js";
 	import { fade } from "svelte/transition";
 	import { killInst } from "#lib/api/launcherService.js";
@@ -25,6 +25,13 @@
 	import MarketCatalogSkeleton from "#lib/components/market/MarketCatalogSkeleton.svelte";
 
 	let { selectedInstance }: { selectedInstance: InstanceDto } = $props();
+	// The store entry is the live copy; the prop can be a snapshot taken before
+	// a launch (stale status, playtime and icon).
+	const instance = $derived(
+		launcherStore.loadedInstances.find(
+			(i) => i.uuid === selectedInstance.uuid,
+		) ?? selectedInstance,
+	);
 	let activeSection = $state("detalles");
 	let tabContentEl: HTMLDivElement | undefined = $state();
 
@@ -34,32 +41,30 @@
 		}
 	});
 	let bannerState = $derived.by(() => {
-		if (selectedInstance.status === InstState.Started) return "Started";
-		if (selectedInstance.status === InstState.Off) return "Idle";
-		if (selectedInstance.status === InstState.Error) return "Error";
-		if (selectedInstance.status === InstState.Starting) return "Starting";
+		if (instance.status === InstState.Started) return "Started";
+		if (instance.status === InstState.Off) return "Idle";
+		if (instance.status === InstState.Error) return "Error";
+		if (instance.status === InstState.Starting) return "Starting";
 		return "Idle";
 	});
-	const loaderLower = $derived(selectedInstance.loader.toLowerCase());
+	const loaderLower = $derived(instance.loader.toLowerCase());
 	// Disable Market (mods browser) for Vanilla and OptiFine; allow for others.
 	const supportsMods = $derived(
 		loaderLower !== "vanilla" && loaderLower !== "optifine",
 	);
 	// Shaders/resources are allowed for all non-Vanilla loaders, including OptiFine.
 	const supportsShaders = $derived(loaderLower !== "vanilla");
-	const modpackDownloadId = $derived(`modpack-${selectedInstance.uuid}`);
+	const modpackDownloadId = $derived(`modpack-${instance.uuid}`);
 	const downloadKind = $derived(
 		isVersionDownloading(modpackDownloadId)
 			? "mods"
-			: isVersionDownloading(selectedInstance.version)
+			: isVersionDownloading(instance.version)
 				? "version"
 				: null,
 	);
 	const downloadProgress = $derived.by(() => {
 		const item = downloads.get(
-			downloadKind === "mods"
-				? modpackDownloadId
-				: selectedInstance.version,
+			downloadKind === "mods" ? modpackDownloadId : instance.version,
 		);
 		return item ? Math.min(100, Math.max(0, getOverallPct(item))) : 0;
 	});
@@ -146,16 +151,16 @@
 
 	function handlePlay() {
 		if (bannerState === "Started") {
-			killInst(selectedInstance.uuid);
+			killInst(instance.uuid);
 		} else if (!downloadKind) {
-			launchInstance(selectedInstance);
+			launchInstance(instance);
 		}
 	}
 </script>
 
 <div class="instance-view">
 	<InstanceHeader
-		instance={selectedInstance}
+		{instance}
 		{bannerState}
 		{downloadKind}
 		{downloadProgress}
@@ -163,9 +168,9 @@
 		onPlay={handlePlay}
 	>
 		{#snippet modpack()}
-			{#key selectedInstance.uuid}
+			{#key instance.uuid}
 				<InstanceModpack
-					id={selectedInstance.uuid}
+					id={instance.uuid}
 					busy={bannerState === "Started" ||
 						bannerState === "Starting" ||
 						!!downloadKind}
@@ -310,10 +315,10 @@
 		{:else}
 			<div class="subview-section" in:fade={{ duration: 400 }}>
 				{#if marketContentType}
-					{#key `${selectedInstance.uuid}:${marketContentType}`}
+					{#key `${instance.uuid}:${marketContentType}`}
 						{#if Market}
 							<Market
-								instance={selectedInstance}
+								{instance}
 								contentType={marketContentType}
 							/>
 						{:else}
@@ -323,10 +328,8 @@
 						{/if}
 					{/key}
 				{:else if activeSection === "worlds"}
-					{#key selectedInstance.uuid}
-						{#if WorldsTab}<WorldsTab
-								instance={selectedInstance}
-							/>{:else}
+					{#key instance.uuid}
+						{#if WorldsTab}<WorldsTab {instance} />{:else}
 							<div class="fallback-panel">
 								<ListSkeleton
 									rows={6}
@@ -337,10 +340,8 @@
 						{/if}
 					{/key}
 				{:else if activeSection === "servers"}
-					{#key selectedInstance.uuid}
-						{#if ServersTab}<ServersTab
-								instance={selectedInstance}
-							/>{:else}
+					{#key instance.uuid}
+						{#if ServersTab}<ServersTab {instance} />{:else}
 							<div class="fallback-panel">
 								<ListSkeleton
 									rows={6}
@@ -352,10 +353,10 @@
 						{/if}
 					{/key}
 				{:else if activeSection === "diagnostics"}
-					{#key selectedInstance.uuid}
+					{#key instance.uuid}
 						{#if InstanceDiagnostics}
 							<InstanceDiagnostics
-								instance={selectedInstance}
+								{instance}
 								active={activeSection === "diagnostics"}
 								onopenmods={openMods}
 								onopenworlds={openWorlds}
@@ -371,7 +372,7 @@
 					{/key}
 				{:else if activeSection === "screenshots"}
 					{#if ScreenshotsTab}
-						<ScreenshotsTab instance={selectedInstance} />
+						<ScreenshotsTab {instance} />
 					{:else}
 						<div class="fallback-panel">
 							<PanelSkeleton
