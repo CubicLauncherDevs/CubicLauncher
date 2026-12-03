@@ -7,7 +7,7 @@ use aqua::{
     DownloadBatch, DownloadManager, DownloadProgress, JreBatch, JreVendor, java_runtime_preferences,
 };
 use compact_str::CompactString;
-use dashmap::DashMap;
+use dashmap::{DashMap, DashSet};
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -62,6 +62,7 @@ impl DownloadState {
 pub struct DownloadQueue {
     sender: mpsc::Sender<Arc<str>>,
     active: DashMap<Arc<str>, DownloadState>,
+    force_official: DashSet<Arc<str>>,
     pending_batches: DashMap<
         Arc<str>,
         (
@@ -95,6 +96,7 @@ impl DownloadQueue {
         let queue = Arc::new(Self {
             sender: tx,
             active: DashMap::new(),
+            force_official: DashSet::new(),
             pending_batches: DashMap::new(),
         });
 
@@ -108,6 +110,14 @@ impl DownloadQueue {
     }
 
     pub async fn enqueue(&self, version: impl Into<Arc<str>>) {
+        self.enqueue_with(version, false).await;
+    }
+
+    pub(crate) async fn enqueue_official(&self, version: impl Into<Arc<str>>) {
+        self.enqueue_with(version, true).await;
+    }
+
+    async fn enqueue_with(&self, version: impl Into<Arc<str>>, official: bool) {
         let version: Arc<str> = version.into();
         if let Err(e) = zellkern::path_security::validate_version(&version) {
             emit(AppEvent::DError {
@@ -150,6 +160,10 @@ impl DownloadQueue {
             dashmap::mapref::entry::Entry::Vacant(entry) => {
                 entry.insert(DownloadState::new(version.clone()));
             }
+        }
+
+        if official {
+            self.force_official.insert(version.clone());
         }
 
         emit(AppEvent::DEnqueue {
@@ -239,7 +253,11 @@ impl DownloadQueue {
     }
 
     async fn process_version(queue: &Arc<DownloadQueue>, version: Arc<str>) {
-        apply_download_provider();
+        if queue.force_official.remove(&version).is_some() {
+            aqua::set_download_provider(aqua::DownloadProvider::Official);
+        } else {
+            apply_download_provider();
+        }
         let _shared_guard = super::shared_storage::acquire().await;
         let shared_dir = PathManager::get().get_shared_dir();
         let manager = DownloadManager::new(shared_dir.clone());

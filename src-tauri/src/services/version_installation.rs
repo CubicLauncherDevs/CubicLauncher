@@ -6,8 +6,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
+use tracing::{info, warn};
+use zellkern::{GameVersion, Loader, VersionManifest};
+
 const PENDING: &str = ".cubic-installing";
 const COMPLETE: &str = ".cubic-complete";
+const FREETYPE_ARTIFACT: &str = "org.lwjgl:lwjgl-freetype:";
+const PATCHED_FREETYPE_MARKER: &str = "-mojang-2.15.0";
 
 #[derive(PartialEq, Eq)]
 struct VersionStamp {
@@ -32,6 +37,123 @@ static INSTALLED_VERSIONS_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn version_dir(shared: &Path, version: &str) -> PathBuf {
     shared.join("versions").join(version)
+}
+
+fn freetype_artifact(manifest: &VersionManifest) -> Option<&str> {
+    manifest
+        .libraries
+        .as_ref()?
+        .iter()
+        .find(|library| {
+            library.name.starts_with(FREETYPE_ARTIFACT) && !library.name.contains(":natives-")
+        })
+        .map(|library| library.name.as_str())
+}
+
+fn freetype_needs_patch(local: &VersionManifest, remote: &VersionManifest) -> bool {
+    let Some(local_name) = freetype_artifact(local) else {
+        return false;
+    };
+    let Some(remote_name) = freetype_artifact(remote) else {
+        return false;
+    };
+    !local_name.contains(PATCHED_FREETYPE_MARKER)
+        && remote_name.contains(PATCHED_FREETYPE_MARKER)
+        && local_name != remote_name
+}
+
+pub(crate) fn remove_version_dirs(shared: &Path, version: &str) -> io::Result<()> {
+    for dependency in zellkern::resolve_dependencies(version) {
+        let dir = version_dir(shared, &dependency);
+        if dir.exists() {
+            info!("Eliminando directorio de versión: {:?}", dir);
+            std::fs::remove_dir_all(&dir)?;
+        }
+        // `extract_jar` compara solo el tamaño antes de sobrescribir una native
+        // ya extraída, así que una reparación debe forzar la re-extracción.
+        let natives = shared.join("natives").join(&dependency);
+        if natives.exists() {
+            info!("Eliminando nativos de versión: {:?}", natives);
+            std::fs::remove_dir_all(&natives)?;
+        }
+    }
+    invalidate_installed_versions_cache();
+    Ok(())
+}
+
+/// Reinstala versiones instaladas con el FreeType vulnerable de Minecraft2Shell
+/// cuando Mojang ya publicó el artefacto parcheado. Sin red no hace nada.
+pub(crate) async fn repair_vulnerable_freetype() {
+    let shared = crate::core::PathManager::get().get_shared_dir();
+    let mut candidates = Vec::new();
+    for version in installed_versions(&shared) {
+        if !matches!(
+            GameVersion::from_version_id(&version).loader,
+            Loader::Vanilla
+        ) {
+            continue;
+        }
+        let Ok(local) = VersionManifest::from_file(
+            version_dir(&shared, &version).join(format!("{version}.json")),
+        ) else {
+            continue;
+        };
+        if freetype_artifact(&local).is_some_and(|name| !name.contains(PATCHED_FREETYPE_MARKER)) {
+            candidates.push((version, local));
+        }
+    }
+    if candidates.is_empty() {
+        return;
+    }
+
+    let mut outdated = Vec::new();
+    for (version, local) in candidates {
+        let remote_json = match aqua::resolve_version_data_official(&version).await {
+            Ok((_, json)) => json,
+            Err(_) => match aqua::resolve_version_data(&version).await {
+                Ok((_, json)) => json,
+                Err(_) => continue,
+            },
+        };
+        let Ok(remote) = VersionManifest::from_bytes(&remote_json) else {
+            continue;
+        };
+        if freetype_needs_patch(&local, &remote) {
+            outdated.push(version);
+        }
+    }
+    if outdated.is_empty() {
+        return;
+    }
+
+    let Ok(exclusive) = super::shared_storage::try_exclusive() else {
+        warn!("No se pudo reparar FreeType: el almacenamiento compartido está en uso");
+        return;
+    };
+    let mut removed = Vec::new();
+    for version in outdated {
+        let shared = shared.clone();
+        let requested = version.clone();
+        let result =
+            tokio::task::spawn_blocking(move || remove_version_dirs(&shared, &requested)).await;
+        match result {
+            Ok(Ok(())) => removed.push(version),
+            Ok(Err(error)) => {
+                warn!("No se pudo preparar la reparación de {}: {error}", version);
+                break;
+            }
+            Err(error) => {
+                warn!("No se pudo preparar la reparación de {}: {error}", version);
+                break;
+            }
+        }
+    }
+    drop(exclusive);
+
+    for version in removed {
+        info!("Reinstalando {} por FreeType vulnerable", version);
+        super::DownloadQueue::get().enqueue_official(version).await;
+    }
 }
 
 pub(crate) async fn begin(shared: &Path, version: &str) -> io::Result<()> {

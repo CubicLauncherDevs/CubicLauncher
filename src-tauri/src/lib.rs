@@ -271,6 +271,9 @@ pub fn run() {
                 theme_watcher::ThemeWatcher::watch(
                     settings.theme.strip_prefix("user:").map(str::to_owned),
                 );
+                tauri::async_runtime::spawn(
+                    services::version_installation::repair_vulnerable_freetype(),
+                );
             });
             Ok(())
         })

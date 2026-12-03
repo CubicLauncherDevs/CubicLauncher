@@ -587,19 +587,13 @@ pub async fn reinstall_version(version: String) -> Result<(), String> {
         let exclusive = exclusive;
         info!("Reinstalando versión: {}", version);
         let shared_dir = PathManager::get().get_shared_dir();
-        let deps = zellkern::resolve_dependencies(&version);
-
-        for dep in &deps {
-            let version_dir = shared_dir.join(format!("versions/{}", dep));
-            if version_dir.exists() {
-                info!("Eliminando directorio de versión: {:?}", version_dir);
-                tokio::fs::remove_dir_all(&version_dir).await.map_err(|e| {
-                    error!("Error eliminando versión {}: {}", dep, e);
-                    e.to_string()
-                })?;
-            }
-        }
-        crate::services::version_installation::invalidate_installed_versions_cache();
+        let remove_version = version.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::services::version_installation::remove_version_dirs(&shared_dir, &remove_version)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
 
         drop(exclusive);
         crate::services::DownloadQueue::get()

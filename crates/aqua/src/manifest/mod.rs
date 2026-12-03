@@ -30,6 +30,24 @@ async fn fetch_manifest_v2(client: &Client) -> Result<ManifestV2, AquaError> {
     Ok(resp)
 }
 
+async fn fetch_official(client: &Client, url: &str) -> Result<reqwest::Response, AquaError> {
+    let response = client.get(url).send().await?;
+    if !response.status().is_success() {
+        return Err(AquaError::Other(format!(
+            "HTTP {} para {url}",
+            response.status()
+        )));
+    }
+    Ok(response)
+}
+
+async fn fetch_manifest_v2_official(client: &Client) -> Result<ManifestV2, AquaError> {
+    Ok(fetch_official(client, MOJANG_MANIFEST_URL)
+        .await?
+        .json::<ManifestV2>()
+        .await?)
+}
+
 async fn fetch_version_json(
     client: &Client,
     url: &str,
@@ -42,20 +60,42 @@ async fn fetch_version_json(
     Ok((manifest, bytes.to_vec()))
 }
 
-pub async fn resolve_version_data(
-    version_id: &str,
-) -> Result<(NormalizedVersion, Vec<u8>), AquaError> {
-    let manifest = fetch_manifest_v2(&HTTP_CLIENT).await?;
-
-    let entry = manifest
+fn find_version(manifest: ManifestV2, version_id: &str) -> Result<ManifestEntry, AquaError> {
+    manifest
         .versions
         .into_iter()
         .find(|v| v.id == version_id)
-        .ok_or_else(|| AquaError::VersionNotFound(version_id.to_string()))?;
+        .ok_or_else(|| AquaError::VersionNotFound(version_id.to_string()))
+}
 
-    let (version, raw_json) = fetch_version_json(&HTTP_CLIENT, &entry.url).await?;
-    let normalized = resolve_normalized(version)?;
-    Ok((normalized, raw_json))
+fn finish_version(
+    version: VersionManifest,
+    raw_json: Vec<u8>,
+) -> Result<(NormalizedVersion, Vec<u8>), AquaError> {
+    Ok((resolve_normalized(version)?, raw_json))
+}
+
+pub async fn resolve_version_data(
+    version_id: &str,
+) -> Result<(NormalizedVersion, Vec<u8>), AquaError> {
+    let manifest = find_version(fetch_manifest_v2(&HTTP_CLIENT).await?, version_id)?;
+    let (version, raw_json) = fetch_version_json(&HTTP_CLIENT, &manifest.url).await?;
+    finish_version(version, raw_json)
+}
+
+/// Igual que `resolve_version_data`, pero ignorando el espejo configurado.
+/// Las comprobaciones de seguridad no deben depender de metadata que el espejo
+/// todavía no actualizó.
+pub async fn resolve_version_data_official(
+    version_id: &str,
+) -> Result<(NormalizedVersion, Vec<u8>), AquaError> {
+    let manifest = find_version(fetch_manifest_v2_official(&HTTP_CLIENT).await?, version_id)?;
+    let bytes = fetch_official(&HTTP_CLIENT, &manifest.url)
+        .await?
+        .bytes()
+        .await?;
+    let version = VersionManifest::from_bytes(&bytes)?;
+    finish_version(version, bytes.to_vec())
 }
 
 fn resolve_normalized(version: VersionManifest) -> Result<NormalizedVersion, AquaError> {

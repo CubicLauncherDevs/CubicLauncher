@@ -16,7 +16,7 @@ pub use downloaders::{
 };
 pub use errors::AquaError;
 pub use jre::{ArchiveFormat, JrePackage, JreProviderChain, JreStatus, JreVendor};
-pub use manifest::resolve_version_data;
+pub use manifest::{resolve_version_data, resolve_version_data_official};
 pub use progress::{DownloadProgress, DownloadReporter, DownloadStage, ProgressSender};
 pub use provider::{DownloadProvider, download_provider, set_download_provider};
 pub use types::*;

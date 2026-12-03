@@ -143,6 +143,41 @@ async fn traversal_versions_never_create_or_remove_receipts() {
     assert_eq!(std::fs::read(outside.join(PENDING)).unwrap(), b"sentinel");
 }
 
+fn freetype_manifest(name: &str) -> VersionManifest {
+    let json = format!(r#"{{"id":"26.3","libraries":[{{"name":"{name}"}}]}}"#);
+    VersionManifest::from_bytes(json.as_bytes()).unwrap()
+}
+
+#[test]
+fn patched_freetype_metadata_triggers_a_repair() {
+    let vulnerable = freetype_manifest("org.lwjgl:lwjgl-freetype:3.4.3");
+    let patched = freetype_manifest("org.lwjgl:lwjgl-freetype:3.4.3-mojang-2.15.0");
+    assert!(freetype_needs_patch(&vulnerable, &patched));
+    assert!(!freetype_needs_patch(&patched, &patched));
+}
+
+#[test]
+fn unpatched_remote_freetype_is_not_a_reason_to_reinstall() {
+    let vulnerable = freetype_manifest("org.lwjgl:lwjgl-freetype:3.3.3");
+    assert!(!freetype_needs_patch(&vulnerable, &vulnerable));
+}
+
+#[test]
+fn repair_removes_the_loader_and_its_base_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path();
+    let loader = "fabric-loader-0.16.0-1.21";
+    profile(shared, "1.21", serde_json::json!({}));
+    profile(shared, loader, serde_json::json!({"inheritsFrom": "1.21"}));
+    std::fs::create_dir_all(shared.join("natives/1.21/linux")).unwrap();
+
+    remove_version_dirs(shared, loader).unwrap();
+
+    assert!(!version_dir(shared, "1.21").exists());
+    assert!(!version_dir(shared, loader).exists());
+    assert!(!shared.join("natives/1.21").exists());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn receipts_do_not_follow_symlinked_version_directories() {
