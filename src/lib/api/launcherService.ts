@@ -437,4 +437,3 @@ export async function getVersions(): Promise<void> {
 		}
 	}
 }
-	
