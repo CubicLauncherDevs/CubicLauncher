@@ -354,6 +354,7 @@ fn preset_icon(file: &str) -> Option<&'static [u8]> {
         .map(|(_, bytes)| *bytes)
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn home_dir() -> Result<PathBuf, String> {
     directories::UserDirs::new()
         .map(|dirs| dirs.home_dir().to_path_buf())
