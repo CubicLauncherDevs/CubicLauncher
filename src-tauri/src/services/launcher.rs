@@ -520,6 +520,12 @@ pub struct Launcher {
     app_handle: std::sync::Mutex<Option<tauri::AppHandle>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchMode {
+    Interactive,
+    Shortcut,
+}
+
 struct LaunchAttempt(InstanceHandle);
 
 impl LaunchAttempt {
@@ -563,6 +569,7 @@ impl Launcher {
         self: &Arc<Self>,
         handle: InstanceHandle,
         server: Option<super::server_status::ServerAddress>,
+        mode: LaunchMode,
     ) -> Result<(), AppError> {
         trace!("=== CubicLaunchwerk ===");
         let shared_guard = super::shared_storage::acquire().await;
@@ -583,7 +590,9 @@ impl Launcher {
         // A confirmed launch owns preparation through the hand-off to its process
         // supervisor, even if the requesting WebView is destroyed meanwhile.
         tokio::spawn(async move {
-            let result = launcher.launch_inner(handle, server, shared_guard).await;
+            let result = launcher
+                .launch_inner(handle, server, mode, shared_guard)
+                .await;
             attempt.finish(&result);
             result
         })
@@ -595,9 +604,11 @@ impl Launcher {
         &self,
         handle: InstanceHandle,
         server: Option<super::server_status::ServerAddress>,
+        mode: LaunchMode,
         shared_guard: super::shared_storage::SharedGuard,
     ) -> Result<(), AppError> {
         let settings_m = SettingsManager::launch_snapshot();
+        let headless = mode == LaunchMode::Shortcut;
         let hide_on_launch = SettingsManager::read().hide_on_launch;
 
         let version = handle.get_version().await;
@@ -978,6 +989,21 @@ impl Launcher {
             }
         }
 
+        let app_handle = self
+            .app_handle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        // A shortcut launched while the launcher is already open must not hide it,
+        // but a cold shortcut start leaves the main window hidden from the start.
+        let hidden_main = app_handle
+            .as_ref()
+            .and_then(|app| app.get_webview_window("main"))
+            .and_then(|window| window.is_visible().ok())
+            .map(|visible| !visible)
+            .unwrap_or(true);
+        let hide_on_launch = hide_on_launch || (headless && hidden_main);
+
         // Resolve the root per launch, after storage admission, rather than
         // retaining the directory that was active when the launcher started.
         let legacy_hide_delay = legacy_readiness_delay(
@@ -989,12 +1015,12 @@ impl Launcher {
         let lw_handle = lw.prepare(manifest, options, instance_dir);
         handle.update_last_played().await;
 
-        let app_handle = self
-            .app_handle
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let session = LaunchSession::new(app_handle.clone(), hide_on_launch);
+        let session = LaunchSession::new(
+            app_handle.clone(),
+            hide_on_launch,
+            headless,
+            headless && hidden_main,
+        );
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         // Se activa cuando el cliente registra su cierre normal (`Stopping!`).
         // Un apagado lento puede disparar el watchdog de Minecraft y terminar el
@@ -1043,7 +1069,7 @@ impl Launcher {
 
                 if app_handle.is_some() {
                     let id = handle.uuid.clone();
-                    if settings_m.open_console_on_launch {
+                    if settings_m.open_console_on_launch && !headless {
                         spawn_open_log_window(
                             app_handle.clone(),
                             id.to_string(),
@@ -1144,6 +1170,7 @@ impl Launcher {
                 });
             }
             Err(e) => {
+                session.keep_main_window();
                 lw.remove(lw_handle.id());
                 drop(lw_handle);
                 finish_io_forwarding(io_task).await;

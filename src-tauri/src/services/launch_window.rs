@@ -13,22 +13,29 @@ struct WindowLifecycle {
     sessions: HashMap<u64, Session>,
     closing_main: bool,
     reopen_pending: bool,
+    close_main_on_idle: bool,
 }
 
 struct Session {
     close_on_ready: bool,
     restore_on_exit: bool,
     restored: bool,
+    headless: bool,
+    cleanup_hidden_main: bool,
+    stopped: bool,
 }
 
 impl WindowLifecycle {
-    fn start(&mut self, id: u64, close_on_ready: bool) {
+    fn start(&mut self, id: u64, close_on_ready: bool, headless: bool, cleanup_hidden_main: bool) {
         self.sessions.insert(
             id,
             Session {
                 close_on_ready,
                 restore_on_exit: false,
                 restored: false,
+                headless,
+                cleanup_hidden_main,
+                stopped: false,
             },
         );
     }
@@ -37,8 +44,13 @@ impl WindowLifecycle {
         let Some(session) = self.sessions.get_mut(&id) else {
             return false; // A queued log notification can arrive after process exit.
         };
-        if !session.close_on_ready || session.restore_on_exit {
+        if session.stopped || !session.close_on_ready || session.restore_on_exit {
             return false;
+        }
+        if session.headless {
+            // Close the hidden window, but never recreate it when the game exits.
+            session.restored = true;
+            return true;
         }
         session.restore_on_exit = true;
         true
@@ -47,6 +59,9 @@ impl WindowLifecycle {
     fn finish(&mut self, id: u64) {
         if let Some(session) = self.sessions.remove(&id) {
             self.reopen_pending |= session.restore_on_exit && !session.restored;
+            // A shortcut whose game never reached readiness still owns the hidden
+            // main window created at cold start.
+            self.close_main_on_idle |= session.cleanup_hidden_main && !session.restored;
         }
     }
 
@@ -64,7 +79,7 @@ impl WindowLifecycle {
 
     fn stop_readiness(&mut self, id: u64) {
         if let Some(session) = self.sessions.get_mut(&id) {
-            session.close_on_ready = false;
+            session.stopped = true;
         }
     }
 
@@ -89,7 +104,7 @@ pub(crate) fn should_keep_alive() -> bool {
 }
 
 /// Used both at startup and after a game exits, so configuration stays identical.
-pub(crate) fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+pub(crate) fn create_main_window(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
     let config = app
         .config()
         .app
@@ -98,33 +113,49 @@ pub(crate) fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow
         .find(|w| w.label == "main")
         .expect("main window configuration is required");
     WebviewWindowBuilder::from_config(app, config)?
+        .visible(visible)
         .devtools(cfg!(debug_assertions))
         .build()
 }
 
 fn restore_or_exit(app: &AppHandle) {
     if LIFECYCLE.lock().can_restore() {
-        let result = app
-            .get_webview_window("main")
-            .map(Ok)
-            .unwrap_or_else(|| create_main_window(app));
-        match result {
-            Ok(window) => {
-                if let Err(err) = window
-                    .show()
-                    .and_then(|_| window.unminimize())
-                    .and_then(|_| window.set_focus())
-                {
-                    warn!("No se pudo activar la ventana principal: {err}");
-                }
-            }
-            Err(err) => error!("No se pudo recrear la ventana principal: {err}"),
-        }
+        show_main_window(app);
         // Never leave an invisible, immortal backend if window creation failed.
         LIFECYCLE.lock().reopen_pending = false;
     }
-    if !should_keep_alive() && app.webview_windows().is_empty() {
+    let should_exit = {
+        let state = LIFECYCLE.lock();
+        !state.should_keep_alive() && (state.close_main_on_idle || app.webview_windows().is_empty())
+    };
+    if should_exit {
         app.exit(0);
+    }
+}
+
+pub(crate) fn show_main_window(app: &AppHandle) {
+    {
+        let mut state = LIFECYCLE.lock();
+        state.close_main_on_idle = false;
+        for session in state.sessions.values_mut() {
+            session.cleanup_hidden_main = false;
+        }
+    }
+    let result = app
+        .get_webview_window("main")
+        .map(Ok)
+        .unwrap_or_else(|| create_main_window(app, true));
+    match result {
+        Ok(window) => {
+            if let Err(err) = window
+                .show()
+                .and_then(|_| window.unminimize())
+                .and_then(|_| window.set_focus())
+            {
+                warn!("No se pudo activar la ventana principal: {err}");
+            }
+        }
+        Err(err) => error!("No se pudo recrear la ventana principal: {err}"),
     }
 }
 
@@ -150,9 +181,16 @@ pub(crate) struct LaunchSession {
 }
 
 impl LaunchSession {
-    pub(crate) fn new(app: Option<AppHandle>, close_on_ready: bool) -> Self {
+    pub(crate) fn new(
+        app: Option<AppHandle>,
+        close_on_ready: bool,
+        headless: bool,
+        cleanup_hidden_main: bool,
+    ) -> Self {
         let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
-        LIFECYCLE.lock().start(id, close_on_ready);
+        LIFECYCLE
+            .lock()
+            .start(id, close_on_ready, headless, cleanup_hidden_main);
         Self { id, app }
     }
 
@@ -180,6 +218,13 @@ impl LaunchSession {
 
     pub(crate) fn process_exited(&self) {
         LIFECYCLE.lock().stop_readiness(self.id);
+    }
+
+    pub(crate) fn keep_main_window(&self) {
+        if let Some(session) = LIFECYCLE.lock().sessions.get_mut(&self.id) {
+            session.cleanup_hidden_main = false;
+            session.restored = true;
+        }
     }
 
     /// Restores the window as soon as the game exits, without waiting for log

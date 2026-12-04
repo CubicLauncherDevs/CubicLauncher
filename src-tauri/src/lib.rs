@@ -4,8 +4,39 @@ mod services;
 pub(crate) mod theme_watcher;
 
 pub use services::InstanceManager;
+
+use std::sync::{LazyLock, Mutex};
+
+static PENDING_SHORTCUT_LAUNCH: LazyLock<Mutex<Option<String>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+fn queue_shortcut_launch(app: &tauri::AppHandle, uuid: String) {
+    if InstanceManager::try_get().is_none() {
+        *PENDING_SHORTCUT_LAUNCH
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(uuid);
+        return;
+    }
+    spawn_shortcut_launch(app.clone(), uuid);
+}
+
+fn spawn_shortcut_launch(app: tauri::AppHandle, uuid: String) {
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = services::shortcut::launch_instance_from_shortcut(&uuid).await {
+            services::launch_window::show_main_window(&app);
+            use tauri_plugin_dialog::DialogExt;
+            app.dialog()
+                .message(error)
+                .title("No se pudo iniciar la instancia")
+                .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                .show(|_| {});
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let startup_launch = core::cli::launch_instance_id(std::env::args_os());
     let mut context = tauri::generate_context!();
 
     {
@@ -28,6 +59,13 @@ pub fn run() {
     }
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(uuid) = core::cli::launch_instance_id(args) {
+                queue_shortcut_launch(app, uuid);
+            } else {
+                services::launch_window::show_main_window(app);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol(
@@ -69,6 +107,9 @@ pub fn run() {
             commands::instance::rename_instance,
             commands::instance::update_instance,
             commands::instance::pin_instance,
+            commands::instance::shortcut::create_instance_shortcut,
+            commands::instance::shortcut::list_instance_shortcuts,
+            commands::instance::shortcut::delete_instance_shortcut,
             commands::instance::options::apply_options_profile,
             commands::instance::options::set_instance_options_profile,
             commands::instance::get_installed_versions,
@@ -231,7 +272,7 @@ pub fn run() {
         ])
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_window_state::Builder::new().build())
-        .setup(|app| {
+        .setup(move |app| {
             if let Err(errors) = core::PathManager::ensure_dirs() {
                 use tauri_plugin_dialog::DialogExt;
                 let handle = app.handle().clone();
@@ -251,7 +292,10 @@ pub fn run() {
 
             commands::storage::allow_current_instances_asset_scope(app.handle())?;
 
-            let _window = services::launch_window::create_main_window(app.handle())?;
+            let _window = services::launch_window::create_main_window(
+                app.handle(),
+                startup_launch.is_none(),
+            )?;
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -274,6 +318,16 @@ pub fn run() {
                 tauri::async_runtime::spawn(
                     services::version_installation::repair_vulnerable_freetype(),
                 );
+                if let Some(uuid) = startup_launch {
+                    spawn_shortcut_launch(handle.clone(), uuid);
+                }
+                let pending = PENDING_SHORTCUT_LAUNCH
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .take();
+                if let Some(uuid) = pending {
+                    spawn_shortcut_launch(handle, uuid);
+                }
             });
             Ok(())
         })

@@ -33,6 +33,7 @@ mod server_performance_tests;
 pub mod server_status;
 pub(crate) mod settings_manager;
 pub mod shared_storage;
+pub mod shortcut;
 pub mod skin_closet_manager;
 pub(crate) mod storage_migration;
 pub(crate) mod version_installation;
@@ -48,3 +49,4 @@ pub use instance_manager::{
 };
 pub use launcher::Launcher;
 pub use settings_manager::{SettingsManager, SettingsSnapshot};
+pub use shortcut::ShortcutTarget;

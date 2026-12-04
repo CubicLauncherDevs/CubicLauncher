@@ -41,6 +41,9 @@ pub enum InstanceError {
     #[error("No hay ningun runtime de Java seteado, se necesita Java {0}.")]
     JreNotFound(String),
 
+    #[error("No se pudo crear el acceso directo: {0}")]
+    ShortcutFailed(String),
+
     #[error("No se pudo preparar minecraft.jar: {0}")]
     MinecraftJar(String),
 
@@ -88,6 +91,7 @@ impl InstanceError {
             Self::InstNameParse(_) => "INST_NAME_INVALID",
             Self::InvalidSourcePath => "INST_SRC_INVALID",
             Self::JreNotFound(_) => "INST_JRE_MISSING",
+            Self::ShortcutFailed(_) => "INST_SHORTCUT_FAILED",
             Self::MinecraftJar(_) => "INST_MINECRAFT_JAR",
             Self::LegacyAssets(_) => "INST_LEGACY_ASSETS",
             Self::ImportInstanceFormatUnknown => "INST_IMPORT_FORMAT_UNKNOWN",
@@ -106,6 +110,7 @@ impl InstanceError {
             Self::VersionNotFound(v) => vec![("version", v.clone())],
             Self::InstNameParse(s) => vec![("error", s.clone())],
             Self::JreNotFound(v) => vec![("version", v.clone())],
+            Self::ShortcutFailed(message) => vec![("error", message.clone())],
             Self::MinecraftJar(message) => vec![("error", message.clone())],
             Self::LegacyAssets(message) => vec![("error", message.clone())],
             Self::ImportInstanceArchiveInvalid(d) => vec![("error", d.clone())],

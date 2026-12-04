@@ -120,6 +120,10 @@ impl InstanceManager {
             .expect("BUG: InstanceManager usado antes de inicializar")
     }
 
+    pub fn try_get() -> Option<&'static Arc<InstanceManager>> {
+        INSTANCE_MANAGER.get()
+    }
+
     /// Directorio base actual de las instancias.
     pub(crate) fn base_dir(&self) -> PathBuf {
         self.instance_dir.read().clone()

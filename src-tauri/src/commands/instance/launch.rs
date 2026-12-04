@@ -28,7 +28,11 @@ pub async fn launch(instance_id: String, server_address: Option<String>) -> Resu
     };
 
     Launcher::get()
-        .launch(handle.clone(), server)
+        .launch(
+            handle.clone(),
+            server,
+            crate::services::launcher::LaunchMode::Interactive,
+        )
         .await
         .map_err(|e| {
             error!("Error lanzando instancia {}: {}", instance_id, e);

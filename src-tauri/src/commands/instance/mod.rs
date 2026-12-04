@@ -13,6 +13,7 @@ pub mod mrpack_export;
 pub mod options;
 pub mod screens;
 pub mod servers;
+pub mod shortcut;
 pub mod worlds;
 
 pub use launch::*;

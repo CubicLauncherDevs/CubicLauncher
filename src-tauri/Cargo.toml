@@ -36,6 +36,7 @@ tauri-plugin-updater = "=2.14.1"
 tauri-plugin-process = "=2.4.0"
 tauri-plugin-dialog = "=2.8.1"
 tauri-plugin-window-state = "2"
+tauri-plugin-single-instance = "2"
 thiserror = "2.0.18"
 futures = "0.3.32"
 zip = "9.0.5"
@@ -57,8 +58,14 @@ postcard = { version = "1", features = ["use-std"] }
 urlencoding = "2"
 url = "2"
 regex = "1"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
 fastnbt = "2"
 flate2 = "1"
 tempfile = "3"
 hickory-resolver = "0.26.3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+icns = { version = "0.5", default-features = false }
