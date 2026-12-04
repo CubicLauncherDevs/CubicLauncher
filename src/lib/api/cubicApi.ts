@@ -35,10 +35,9 @@ import {
 	type VersionIntegrity,
 	type VersionStatus,
 } from "../utils/versionUtils";
-import {
-	type DependencyRequest,
-	type DependencyResolutionResult,
-	type InstalledModRef,
+import type {
+	DependencyRequest,
+	DependencyResolutionResult,
 } from "../types/dependency";
 
 // ─────────────────────────────────────────────────────────────
@@ -1281,7 +1280,7 @@ export async function resolveModDependencies(
 	requests: DependencyRequest[],
 	loader: string,
 	gameVersion: string,
-	installed: InstalledModRef[] = [],
+	instanceId: string,
 ): Promise<DependencyResolutionResult> {
 	return (
 		(await invokeWithFallback<DependencyResolutionResult>(
@@ -1290,7 +1289,7 @@ export async function resolveModDependencies(
 				requests,
 				loader,
 				gameVersion,
-				installed,
+				instanceId,
 			},
 		)) ?? { tree: [], conflicts: [] }
 	);

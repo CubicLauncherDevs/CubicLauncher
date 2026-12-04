@@ -25,7 +25,7 @@
 	} from "#lib/types/market.js";
 	import type { ModrinthProjectFull } from "#lib/types/types.js";
 	import type {
-		DependencyConflict,
+		InstallConflict,
 		ResolvedDependency,
 	} from "#lib/types/dependency.js";
 
@@ -41,7 +41,7 @@
 		onRefreshVersions?: () => void;
 		onPrepareInstall: () => Promise<{
 			tree: ResolvedDependency[];
-			conflicts: DependencyConflict[];
+			conflicts: InstallConflict[];
 			installedProjectIds: Set<string>;
 		}>;
 		onInstallQueue: (queue: ModDownloadInfo[]) => Promise<void>;
@@ -83,7 +83,7 @@
 	let modalOpen = $state(false);
 	let resolvingDeps = $state(false);
 	let depTree = $state<ResolvedDependency[]>([]);
-	let depConflicts = $state<DependencyConflict[]>([]);
+	let depConflicts = $state<InstallConflict[]>([]);
 	let installedProjectIds = $state<Set<string>>(new Set());
 	let modalError = $state<string | null>(null);
 	let disposed = false;

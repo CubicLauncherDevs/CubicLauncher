@@ -96,20 +96,29 @@ pub async fn get_instance_mods(
     id: String,
     include_icons: Option<bool>,
 ) -> Result<Vec<ModDto>, String> {
-    if let Err(e) = validate_uuid(&id) {
+    let (instance_dir, mods) = list_instance_mods(&id, include_icons.unwrap_or(true)).await?;
+    annotate_pack_inventory(&instance_dir, "mods", mods).await
+}
+
+/// Mods of an instance straight from the catalog, without the pack metadata that
+/// the market listing needs.
+pub(crate) async fn list_instance_mods(
+    id: &str,
+    include_icons: bool,
+) -> Result<(PathBuf, Vec<ModDto>), String> {
+    if let Err(e) = validate_uuid(id) {
         warn!("{}", e);
         return Err(e);
     }
-    let manager = InstanceManager::get();
-    let Some(handle) = manager.get_handle(&id).await else {
+    let Some(handle) = InstanceManager::get().get_handle(id).await else {
         warn!("Instancia {} no encontrada para listar mods", id);
         return Err(InstanceError::NotFound.to_string());
     };
 
     let instance_dir = handle.get_instance_dir().await;
     let mods_dir = instance_dir.join("mods");
-    let mods = super::mod_catalog::list(id, mods_dir, include_icons.unwrap_or(true), handle).await;
-    annotate_pack_inventory(&instance_dir, "mods", mods).await
+    let mods = super::mod_catalog::list(id.to_string(), mods_dir, include_icons, handle).await;
+    Ok((instance_dir, mods))
 }
 
 pub(crate) async fn resolve_modrinth_hashes(

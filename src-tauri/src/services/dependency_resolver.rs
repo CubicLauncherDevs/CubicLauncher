@@ -95,6 +95,8 @@ pub struct InstalledModRef {
     pub filename: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -146,14 +148,37 @@ fn default_conflict_type() -> ConflictType {
     ConflictType::VersionMismatch
 }
 
+/// A resolver conflict checked against the instance inventory: what blocks the
+/// install or what the preview should warn about before downloading.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstallConflict {
+    pub project_id: String,
+    pub source: DependencySource,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
+    /// `unresolved`, `version_mismatch`, `disabled` or `incompatible`.
+    #[serde(rename = "type")]
+    pub conflict_type: String,
+    /// Blocks the install because the game would fail to load.
+    pub fatal: bool,
+    pub requested_by: Vec<DependencyOrigin>,
+    /// Readable label of the installed copy: its version or file name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_version: Option<String>,
+    pub installed_filename: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DependencyResolutionResult {
     #[serde(default)]
     pub tree: Vec<ResolvedDependency>,
     #[serde(default)]
-    pub conflicts: Vec<DependencyConflict>,
-    /// Projects any resolved node declares incompatible. The front compares
-    /// them with the installed mods because the resolver has no inventory.
+    pub conflicts: Vec<InstallConflict>,
+    /// Projects any resolved node declares incompatible; the front only needs
+    /// the ones that are actually installed, which come back in `conflicts`.
     #[serde(default)]
     pub incompatible: Vec<DependencyOrigin>,
 }
@@ -1041,49 +1066,18 @@ pub async fn resolve_dependencies(
         collector.solve(index);
     }
 
-    let tree = roots
+    let tree: Vec<ResolvedDependency> = roots
         .iter()
         .map(|&index| collector.build_node(index))
         .collect();
     let incompatible = collector.incompatible_projects();
+    let conflicts =
+        detect_install_conflicts(&tree, &collector.conflicts, &incompatible, &installed);
     Ok(DependencyResolutionResult {
         tree,
-        conflicts: annotate_installed_versions(collector.conflicts, &installed),
+        conflicts,
         incompatible,
     })
-}
-
-/// Fills `installed_version` with a human readable label: the metadata version
-/// when the installed file shares content with the selected version, the file
-/// name when the provider reports a different one, and the raw id only when
-/// nothing else identifies it.
-fn annotate_installed_versions(
-    conflicts: Vec<DependencyConflict>,
-    installed: &[InstalledModRef],
-) -> Vec<DependencyConflict> {
-    conflicts
-        .into_iter()
-        .map(|mut conflict| {
-            let Some(local) = installed.iter().find(|local| {
-                local.enabled
-                    && local.source == conflict.source
-                    && local.project_id == conflict.project_id
-            }) else {
-                return conflict;
-            };
-            // The label comes from the installed file: its metadata version,
-            // or its name when the provider did not record one.
-            conflict.installed_version = Some(
-                local
-                    .version
-                    .as_deref()
-                    .filter(|version| !version.trim().is_empty())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| display_filename(&local.filename)),
-            );
-            conflict
-        })
-        .collect()
 }
 
 fn display_filename(filename: &str) -> String {
@@ -1093,6 +1087,288 @@ fn display_filename(filename: &str) -> String {
         .to_string()
 }
 
+// ── Install conflicts ─────────────────────────────────────────────────────────
+
+/// Human label of the installed copy; provider version ids are opaque and are
+/// never shown on their own.
+fn installed_label(local: &InstalledModRef) -> String {
+    let filename = display_filename(&local.filename);
+    local
+        .version
+        .as_deref()
+        .filter(|version| !version.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            filename
+                .strip_suffix(".jar")
+                .unwrap_or(&filename)
+                .to_string()
+        })
+}
+
+/// Filename without the `.disabled` marker, lowercased.
+fn disabled_stem(filename: &str) -> String {
+    filename
+        .strip_suffix(".disabled")
+        .unwrap_or(filename)
+        .to_lowercase()
+}
+
+struct InstalledIndex<'a> {
+    by_project: HashMap<(DependencySource, &'a str), &'a InstalledModRef>,
+    by_filename: HashMap<String, &'a InstalledModRef>,
+    active_by_project: HashMap<(DependencySource, &'a str), &'a InstalledModRef>,
+}
+
+impl<'a> InstalledIndex<'a> {
+    fn new(installed: &'a [InstalledModRef]) -> Self {
+        let mut index = Self {
+            by_project: HashMap::new(),
+            by_filename: HashMap::new(),
+            active_by_project: HashMap::new(),
+        };
+        for local in installed {
+            if !local.project_id.is_empty() {
+                index
+                    .by_project
+                    .insert((local.source, local.project_id.as_str()), local);
+            }
+            index
+                .by_filename
+                .insert(disabled_stem(&local.filename), local);
+            if local.enabled
+                && !local.filename.to_ascii_lowercase().ends_with(".disabled")
+                && !local.project_id.is_empty()
+            {
+                index
+                    .active_by_project
+                    .insert((local.source, local.project_id.as_str()), local);
+            }
+        }
+        index
+    }
+
+    fn active(&self, source: DependencySource, project_id: &str) -> Option<&'a InstalledModRef> {
+        self.active_by_project.get(&(source, project_id)).copied()
+    }
+}
+
+/// Looks up the installed copy of a node by project id, falling back to the
+/// file name like the preview does.
+fn installed_copy<'a>(
+    index: &InstalledIndex<'a>,
+    node: &ResolvedDependency,
+) -> Option<&'a InstalledModRef> {
+    index
+        .by_project
+        .get(&(node.source, node.project_id.as_str()))
+        .copied()
+        .or_else(|| {
+            index
+                .by_filename
+                .get(&disabled_stem(&node.filename))
+                .copied()
+        })
+}
+
+/// Compares what the resolver wants to install with the instance inventory so
+/// the preview can warn about incompatibilities, missing or disabled
+/// dependencies and dependencies installed with a different version.
+fn detect_install_conflicts(
+    tree: &[ResolvedDependency],
+    conflicts: &[DependencyConflict],
+    incompatible: &[DependencyOrigin],
+    installed: &[InstalledModRef],
+) -> Vec<InstallConflict> {
+    let index = InstalledIndex::new(installed);
+
+    let mut titles = HashMap::new();
+    let mut required = HashSet::new();
+    let mut stack: Vec<&ResolvedDependency> = tree.iter().collect();
+    while let Some(node) = stack.pop() {
+        titles.insert((node.source, node.project_id.as_str()), node.title.as_str());
+        if node.kind == DependencyKind::Required {
+            required.insert((node.source, node.project_id.as_str()));
+        }
+        stack.extend(node.children.iter());
+    }
+
+    let mut found = Conflicts::default();
+
+    for_each_node(tree, &mut |node| {
+        if matches!(
+            node.kind,
+            DependencyKind::Incompatible | DependencyKind::Embedded
+        ) {
+            return;
+        }
+        let fresh = node.kind == DependencyKind::Required;
+        let Some(local) = installed_copy(&index, node) else {
+            return;
+        };
+        if !local.enabled || local.filename.to_ascii_lowercase().ends_with(".disabled") {
+            found.push(InstallConflict {
+                project_id: node.project_id.clone(),
+                source: node.source,
+                title: node.title.clone(),
+                icon_url: node.icon_url.clone(),
+                conflict_type: "disabled".into(),
+                fatal: fresh,
+                requested_by: Vec::new(),
+                installed_version: Some(installed_label(local)),
+                installed_filename: Some(local.filename.clone()),
+                reason: None,
+            });
+            return;
+        }
+        let same_version = node.version_id.is_none()
+            || local.version_id.is_none()
+            || local.version_id == node.version_id;
+        if !same_version {
+            found.push(InstallConflict {
+                project_id: node.project_id.clone(),
+                source: node.source,
+                title: node.title.clone(),
+                icon_url: node.icon_url.clone(),
+                conflict_type: "version_mismatch".into(),
+                fatal: fresh,
+                requested_by: Vec::new(),
+                installed_version: Some(installed_label(local)),
+                installed_filename: Some(local.filename.clone()),
+                reason: None,
+            });
+        }
+    });
+
+    for origin in incompatible {
+        let Some(local) = index.active(origin.source, &origin.project_id) else {
+            continue;
+        };
+        found.push(InstallConflict {
+            project_id: origin.project_id.clone(),
+            source: origin.source,
+            title: title_of(&titles, origin.source, &origin.project_id).to_string(),
+            icon_url: None,
+            conflict_type: "incompatible".into(),
+            // Disabling the installed mod is enough to avoid the crash.
+            fatal: false,
+            requested_by: Vec::new(),
+            installed_version: Some(installed_label(local)),
+            installed_filename: Some(local.filename.clone()),
+            reason: None,
+        });
+    }
+
+    let parents_of = |conflict: &DependencyConflict| {
+        conflict
+            .requested_by
+            .iter()
+            .filter(|origin| origin.project_id != conflict.project_id)
+            .map(|origin| DependencyOrigin {
+                project_id: title_of(&titles, origin.source, &origin.project_id).to_string(),
+                source: origin.source,
+                version_id: origin.version_id.clone(),
+            })
+            .collect()
+    };
+
+    for conflict in conflicts {
+        let is_required = required.contains(&(conflict.source, conflict.project_id.as_str()));
+        if conflict.kind == ConflictType::Unresolved
+            && index
+                .active(conflict.source, &conflict.project_id)
+                .is_some()
+        {
+            continue;
+        }
+        if conflict.kind == ConflictType::VersionMismatch
+            && found.reported(conflict.source, &conflict.project_id)
+        {
+            continue;
+        }
+        found.push(InstallConflict {
+            project_id: conflict.project_id.clone(),
+            source: conflict.source,
+            title: conflict.title.clone(),
+            icon_url: conflict.icon_url.clone(),
+            conflict_type: match conflict.kind {
+                ConflictType::Unresolved => "unresolved".into(),
+                ConflictType::VersionMismatch => "version_mismatch".into(),
+            },
+            fatal: is_required,
+            requested_by: parents_of(conflict),
+            installed_version: None,
+            installed_filename: None,
+            reason: conflict.reason.clone(),
+        });
+    }
+
+    // A required dependency with no compatible version must always block, even
+    // if the resolver did not report it in its own conflict list.
+    for_each_node(tree, &mut |node| {
+        if node.kind != DependencyKind::Required {
+            return;
+        }
+        let Some(reason) = &node.unresolved_reason else {
+            return;
+        };
+        found.push(InstallConflict {
+            project_id: node.project_id.clone(),
+            source: node.source,
+            title: node.title.clone(),
+            icon_url: node.icon_url.clone(),
+            conflict_type: "unresolved".into(),
+            fatal: true,
+            requested_by: Vec::new(),
+            installed_version: None,
+            installed_filename: None,
+            reason: Some(reason.clone()),
+        });
+    });
+
+    found.0
+}
+
+fn title_of<'a>(
+    titles: &'a HashMap<(DependencySource, &'a str), &'a str>,
+    source: DependencySource,
+    project_id: &'a str,
+) -> &'a str {
+    titles
+        .get(&(source, project_id))
+        .copied()
+        .unwrap_or(project_id)
+}
+
+fn for_each_node<'a>(
+    nodes: &'a [ResolvedDependency],
+    visit: &mut impl FnMut(&'a ResolvedDependency),
+) {
+    for node in nodes {
+        visit(node);
+        for_each_node(&node.children, visit);
+    }
+}
+
+/// Collector for the detected conflicts, which keeps the first entry of a
+/// project and remembers which projects it already explained.
+#[derive(Default)]
+struct Conflicts(Vec<InstallConflict>, HashSet<(DependencySource, String)>);
+
+impl Conflicts {
+    fn push(&mut self, conflict: InstallConflict) {
+        if self
+            .1
+            .insert((conflict.source, conflict.project_id.clone()))
+        {
+            self.0.push(conflict);
+        }
+    }
+
+    fn reported(&self, source: DependencySource, project_id: &str) -> bool {
+        self.1.contains(&(source, project_id.to_string()))
+    }
+}
 // ── Network helpers ───────────────────────────────────────────────────────────
 
 async fn fetch_modrinth_project(project_id: &str) -> Result<ModrinthProjectBrief, String> {

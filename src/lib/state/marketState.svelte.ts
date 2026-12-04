@@ -54,10 +54,6 @@ import { t } from "#lib/i18n/index.js";
 import { createLocalModIcons } from "#lib/state/localModIcons.js";
 import { requiredDownloadQueue } from "#lib/utils/marketQuickInstall.js";
 import {
-	detectInstallConflicts,
-	installedModRefs,
-} from "#lib/utils/marketConflicts.js";
-import {
 	canUpdateOwnMod,
 	latestModUpdate,
 	requiredUpdateVersions,
@@ -993,7 +989,7 @@ export function createMarketState(
 			[request],
 			filters.loader,
 			filters.gameVersion,
-			installedModRefs(mods),
+			instance.uuid,
 		);
 		if (disposed) throw new DOMException("Market closed", "AbortError");
 
@@ -1020,14 +1016,7 @@ export function createMarketState(
 			};
 			visit(result.tree);
 		}
-		// Resolver conflicts know the dependency graph; the inventory adds
-		// disabled, outdated and incompatible mods the resolver cannot see.
-		return {
-			...result,
-			conflicts: detectInstallConflicts(result, mods),
-			installedProjectIds,
-			installedMods: mods,
-		};
+		return { ...result, installedProjectIds, installedMods: mods };
 	}
 
 	async function projectVersions(
@@ -1415,7 +1404,7 @@ export function createMarketState(
 						[{ ...version, kind: "required" }],
 						loader,
 						gameVersion,
-						installedModRefs(fresh),
+						id,
 					);
 					if (disposed || cancelUpdates) break;
 					const downloads = requiredUpdateVersions(

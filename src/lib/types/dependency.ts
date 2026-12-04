@@ -2,8 +2,6 @@ export type DependencySource = "modrinth" | "curseforge";
 export type DependencyKind =
 	"required" | "optional" | "embedded" | "incompatible";
 
-export type ConflictType = "version_mismatch" | "unresolved";
-
 export interface DependencyRequest {
 	source: DependencySource;
 	project_id: string;
@@ -27,20 +25,6 @@ export interface ResolvedDependency {
 	children: ResolvedDependency[];
 }
 
-/** Installed copy of a project, sent so conflicts can name its version. */
-export interface InstalledModRef {
-	source: DependencySource;
-	project_id: string;
-	enabled: boolean;
-	filename: string;
-	version?: string | null;
-}
-
-export interface RequestedVersion {
-	version_id: string;
-	requested_by: string;
-}
-
 /** Project that asks for another one, and the version it ends up with. */
 export interface DependencyOrigin {
 	project_id: string;
@@ -48,26 +32,28 @@ export interface DependencyOrigin {
 	version_id?: string | null;
 }
 
-export interface DependencyConflict {
+export type DetectedConflictType =
+	"version_mismatch" | "incompatible" | "disabled" | "unresolved";
+
+/** A resolver conflict checked against the installed mods, ready to be shown. */
+export interface InstallConflict {
 	project_id: string;
 	source: DependencySource;
-	title?: string;
+	title: string;
 	icon_url?: string | null;
-	kind?: ConflictType;
-	/** `project_id` is the parent's title whenever it could be resolved. */
+	type: DetectedConflictType;
+	/** Blocks the install because the game would fail to load. */
+	fatal: boolean;
+	/** Projects demanding this one, named by their title. */
 	requested_by: DependencyOrigin[];
-	requested_versions?: RequestedVersion[];
-	reason?: string | null;
-	/** Label of the installed copy, e.g. its version number or file name. */
+	/** Readable label of the installed copy: its version or file name. */
 	installed_version?: string | null;
-	type?: string;
-	fatal?: boolean;
-	installed_version_id?: string | null;
 	installed_filename?: string | null;
+	reason?: string | null;
 }
 
 export interface DependencyResolutionResult {
 	tree: ResolvedDependency[];
-	conflicts: DependencyConflict[];
+	conflicts: InstallConflict[];
 	incompatible?: DependencyOrigin[];
 }

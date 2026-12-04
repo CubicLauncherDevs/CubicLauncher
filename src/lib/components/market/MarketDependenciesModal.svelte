@@ -4,15 +4,9 @@
 	import ModalBase from "#lib/components/layout/ModalBase.svelte";
 	import type { ModDownloadInfo } from "#lib/api/cubicApi.js";
 	import type {
-		DependencyConflict,
+		InstallConflict,
 		ResolvedDependency,
 	} from "#lib/types/dependency.js";
-	import {
-		hasFatalConflict,
-		toInstallConflicts,
-		type DetectedConflictType,
-		type InstallConflict,
-	} from "#lib/utils/marketConflicts.js";
 	import { SvelteSet } from "svelte/reactivity";
 
 	let {
@@ -33,7 +27,7 @@
 		projectTitle: string;
 		replacing?: boolean;
 		tree?: ResolvedDependency[];
-		conflicts?: DependencyConflict[];
+		conflicts?: InstallConflict[];
 		installedProjectIds?: Set<string>;
 		resolving?: boolean;
 		downloading?: boolean;
@@ -59,10 +53,6 @@
 					"market.detail.dependencies.conflictHint.incompatible",
 					{ name },
 				);
-			case "missing":
-				return t("market.detail.dependencies.conflictHint.missing", {
-					name,
-				});
 			case "disabled":
 				return t("market.detail.dependencies.conflictHint.disabled", {
 					name,
@@ -106,27 +96,9 @@
 		queue = computeQueue(tree);
 	});
 
-	const installConflicts = $derived(
-		toInstallConflicts(
-			conflicts.map((conflict) => ({
-				key: `${conflict.source}:${conflict.project_id}`,
-				type: (conflict.type ??
-					(conflict.kind === "unresolved"
-						? "unresolved"
-						: "version_mismatch")) as DetectedConflictType,
-				fatal: conflict.fatal ?? conflict.kind !== "unresolved",
-				projectId: conflict.project_id,
-				source: conflict.source,
-				title: conflict.title || conflict.project_id,
-				iconUrl: conflict.icon_url ?? null,
-				requestedBy: conflict.requested_by ?? [],
-				installedVersion: conflict.installed_version ?? null,
-				installedFilename: conflict.installed_filename ?? null,
-				reason: conflict.reason ?? null,
-			})),
-		),
+	const fatalConflict = $derived(
+		conflicts.some((conflict) => conflict.fatal),
 	);
-	const fatalConflict = $derived(hasFatalConflict(installConflicts));
 
 	function isInstalled(dep: ResolvedDependency): boolean {
 		return installedProjectIds.has(dep.project_id);
@@ -250,7 +222,7 @@
 				})}
 			</div>
 		{:else}
-			{#if installConflicts.length > 0}
+			{#if conflicts.length > 0}
 				<div class="market-conflicts-box" class:fatal={fatalConflict}>
 					<strong>
 						{fatalConflict
@@ -258,7 +230,7 @@
 							: t("market.detail.dependencies.conflictsTitle")}
 					</strong>
 					<ul>
-						{#each installConflicts as conflict (conflict.project_id + conflict.source)}
+						{#each conflicts as conflict (conflict.project_id + conflict.source)}
 							<li>
 								<span class="market-conflict-kind">
 									{conflictLabel(conflict)}

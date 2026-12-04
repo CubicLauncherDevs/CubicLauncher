@@ -8,7 +8,7 @@
 	import { createMarketState } from "#lib/state/marketState.svelte.js";
 	import type { ContentType, MarketProject } from "#lib/types/market.js";
 	import type {
-		DependencyConflict,
+		InstallConflict,
 		ResolvedDependency,
 	} from "#lib/types/dependency.js";
 	import type { ModDownloadInfo } from "#lib/api/cubicApi.js";
@@ -42,7 +42,7 @@
 		project: MarketProject;
 		open: boolean;
 		tree: ResolvedDependency[];
-		conflicts: DependencyConflict[];
+		conflicts: InstallConflict[];
 		installedProjectIds: Set<string>;
 		resolving: boolean;
 		downloading: boolean;

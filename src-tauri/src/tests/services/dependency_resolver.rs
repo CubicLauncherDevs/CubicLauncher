@@ -383,3 +383,231 @@ fn incompatibles_are_reported_separately_from_conflicts() {
     assert_eq!(incompatible[0].project_id, "optifine");
     assert!(collector.conflicts.is_empty());
 }
+
+fn resolved_node(
+    id: &str,
+    kind: DependencyKind,
+    children: Vec<ResolvedDependency>,
+) -> ResolvedDependency {
+    let (version_id, filename) = match kind {
+        DependencyKind::Optional if id == "missing" => (None, String::new()),
+        _ => (Some("v2".to_string()), format!("{id}.jar")),
+    };
+    ResolvedDependency {
+        project_id: id.into(),
+        version_id,
+        source: DependencySource::Modrinth,
+        title: id.into(),
+        icon_url: None,
+        filename,
+        download_url: None,
+        kind,
+        depth: 0,
+        unresolved_reason: None,
+        game_versions: Vec::new(),
+        loaders: Vec::new(),
+        children,
+    }
+}
+
+fn installed_mod(project_id: &str, enabled: bool, filename: &str) -> InstalledModRef {
+    InstalledModRef {
+        source: DependencySource::Modrinth,
+        project_id: project_id.into(),
+        enabled,
+        filename: filename.into(),
+        version: Some("1.0.0".into()),
+        version_id: Some("v1".into()),
+    }
+}
+
+fn detect(
+    tree: Vec<ResolvedDependency>,
+    conflicts: Vec<DependencyConflict>,
+    incompatible: Vec<DependencyOrigin>,
+    installed: Vec<InstalledModRef>,
+) -> Vec<InstallConflict> {
+    detect_install_conflicts(&tree, &conflicts, &incompatible, &installed)
+}
+
+#[test]
+fn outdated_required_dependency_is_labelled_and_blocks_the_install() {
+    let tree = vec![resolved_node(
+        "root",
+        DependencyKind::Required,
+        vec![resolved_node("library", DependencyKind::Required, vec![])],
+    )];
+
+    let conflicts = detect(
+        tree,
+        vec![],
+        vec![],
+        vec![installed_mod("library", true, "library.jar")],
+    );
+
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].conflict_type, "version_mismatch");
+    // The metadata version, never the opaque provider id.
+    assert_eq!(conflicts[0].installed_version.as_deref(), Some("1.0.0"));
+    assert!(conflicts[0].fatal);
+}
+
+#[test]
+fn installed_mod_without_metadata_version_uses_its_file_name() {
+    let tree = vec![resolved_node("library", DependencyKind::Required, vec![])];
+    let mut local = installed_mod("library", true, "sodium-fabric-0.5.8.jar");
+    local.version = None;
+
+    let conflicts = detect(tree, vec![], vec![], vec![local]);
+
+    assert_eq!(
+        conflicts[0].installed_version.as_deref(),
+        Some("sodium-fabric-0.5.8")
+    );
+}
+
+#[test]
+fn dependency_installed_with_the_requested_version_is_not_a_conflict() {
+    let tree = vec![resolved_node("library", DependencyKind::Required, vec![])];
+    let mut local = installed_mod("library", true, "library.jar");
+    local.version_id = Some("v2".into());
+
+    assert!(detect(tree, vec![], vec![], vec![local]).is_empty());
+}
+
+#[test]
+fn disabled_required_dependency_blocks_with_its_file_name() {
+    let tree = vec![resolved_node("library", DependencyKind::Required, vec![])];
+    let local = installed_mod("library", false, "library.jar.disabled");
+
+    let conflicts = detect(tree, vec![], vec![], vec![local]);
+
+    assert_eq!(conflicts[0].conflict_type, "disabled");
+    assert_eq!(
+        conflicts[0].installed_filename.as_deref(),
+        Some("library.jar.disabled")
+    );
+    assert!(conflicts[0].fatal);
+}
+
+#[test]
+fn disabled_optional_dependency_only_warns() {
+    let tree = vec![resolved_node(
+        "root",
+        DependencyKind::Required,
+        vec![resolved_node("extras", DependencyKind::Optional, vec![])],
+    )];
+    let local = installed_mod("extras", false, "extras.jar");
+
+    let conflicts = detect(tree, vec![], vec![], vec![local]);
+
+    assert_eq!(conflicts[0].conflict_type, "disabled");
+    assert!(!conflicts[0].fatal);
+}
+
+#[test]
+fn declared_incompatibilities_with_enabled_mods_are_warnings() {
+    let origin = DependencyOrigin {
+        project_id: "optifine".into(),
+        source: DependencySource::Modrinth,
+        version_id: None,
+    };
+
+    let conflicts = detect(
+        vec![],
+        vec![],
+        vec![origin],
+        vec![installed_mod("optifine", true, "optifine.jar")],
+    );
+
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].conflict_type, "incompatible");
+    assert!(!conflicts[0].fatal);
+}
+
+#[test]
+fn incompatibilities_with_absent_mods_are_ignored() {
+    let origin = DependencyOrigin {
+        project_id: "optifine".into(),
+        source: DependencySource::Modrinth,
+        version_id: None,
+    };
+    assert!(detect(vec![], vec![], vec![origin], vec![]).is_empty());
+}
+
+#[test]
+fn unresolved_required_dependency_blocks_and_names_its_parents() {
+    let mut missing = resolved_node("missing", DependencyKind::Required, vec![]);
+    missing.version_id = None;
+    missing.filename.clear();
+    missing.unresolved_reason = Some("No hay versión compatible".into());
+    let tree = vec![resolved_node(
+        "root",
+        DependencyKind::Required,
+        vec![missing],
+    )];
+    let conflict = DependencyConflict {
+        project_id: "missing".into(),
+        source: DependencySource::Modrinth,
+        title: "Missing mod".into(),
+        icon_url: None,
+        kind: ConflictType::Unresolved,
+        requested_by: vec![DependencyOrigin {
+            project_id: "root".into(),
+            source: DependencySource::Modrinth,
+            version_id: Some("v2".into()),
+        }],
+        requested_versions: Vec::new(),
+        installed_version: None,
+        reason: None,
+    };
+
+    let conflicts = detect(tree, vec![conflict], vec![], vec![]);
+
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].conflict_type, "unresolved");
+    assert_eq!(conflicts[0].title, "Missing mod");
+    assert_eq!(conflicts[0].requested_by[0].project_id, "root");
+    assert!(conflicts[0].fatal);
+}
+
+#[test]
+fn resolver_version_mismatches_keep_every_parent_that_asked() {
+    let conflict = DependencyConflict {
+        project_id: "library".into(),
+        source: DependencySource::Modrinth,
+        title: "Library".into(),
+        icon_url: None,
+        kind: ConflictType::VersionMismatch,
+        requested_by: vec![
+            DependencyOrigin {
+                project_id: "root".into(),
+                source: DependencySource::Modrinth,
+                version_id: Some("v1".into()),
+            },
+            DependencyOrigin {
+                project_id: "other".into(),
+                source: DependencySource::Modrinth,
+                version_id: Some("v2".into()),
+            },
+        ],
+        requested_versions: Vec::new(),
+        installed_version: None,
+        reason: None,
+    };
+
+    // The library is part of the plan, so the mismatch blocks the install.
+    let tree = vec![resolved_node("library", DependencyKind::Required, vec![])];
+
+    let conflicts = detect(tree, vec![conflict], vec![], vec![]);
+
+    assert_eq!(conflicts.len(), 1);
+    let parents: Vec<&str> = conflicts[0]
+        .requested_by
+        .iter()
+        .map(|origin| origin.project_id.as_str())
+        .collect();
+    assert_eq!(parents, ["root", "other"]);
+    assert_eq!(conflicts[0].conflict_type, "version_mismatch");
+    assert!(conflicts[0].fatal);
+}
