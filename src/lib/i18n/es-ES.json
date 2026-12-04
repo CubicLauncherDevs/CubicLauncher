@@ -624,6 +624,7 @@
 		"collapse": "Colapsar barra lateral",
 		"expand": "Expandir barra lateral",
 		"export": "Exportar",
+		"createShortcut": "Crear acceso directo",
 		"pin": "Anclar",
 		"unpin": "Desanclar",
 		"pinned": "Instancia anclada"
@@ -1359,6 +1360,25 @@
 		"acceptLicense": "Acepto los términos de la licencia",
 		"acceptLicenseNote": "Marcá la casilla para continuar."
 	},
+	"shortcut": {
+		"title": "Crear acceso directo",
+		"description": "Elegí dónde querés el acceso directo para iniciar esta instancia sin abrir el launcher.",
+		"desktop": "Escritorio",
+		"desktopHint": "Agrega un acceso directo en el escritorio.",
+		"applications": "Menú de aplicaciones",
+		"applicationsHint": "Agrega el acceso directo al menú de aplicaciones.",
+		"create": "Crear",
+		"cancel": "Cancelar",
+		"existing": "Accesos directos existentes",
+		"loading": "Cargando…",
+		"count": "{count} acceso(s) directo(s)",
+		"none": "Esta instancia todavía no tiene accesos directos.",
+		"delete": "Eliminar acceso directo",
+		"createdTitle": "Acceso directo creado",
+		"createdMessage": "Se creó el acceso directo para {name}.",
+		"deletedTitle": "Acceso directo eliminado",
+		"deletedMessage": "Se eliminó el acceso directo {name}."
+	},
 	"notifications": {
 		"exportTitle": "Exportar instancia",
 		"exportSuccess": "Instancia exportada a {path}",
@@ -1387,6 +1407,7 @@
 		"INST_NAME_INVALID": "Nombre de instancia inválido: {error}",
 		"INST_SRC_INVALID": "Ruta de origen inválida",
 		"INST_JRE_MISSING": "Java {version} no está instalado. Instálalo en Ajustes > Java.",
+		"INST_SHORTCUT_FAILED": "{error}",
 		"INST_MINECRAFT_JAR": "No se pudo preparar minecraft.jar: {error}",
 		"INST_LEGACY_ASSETS": "No se pudieron preparar los assets de esta versión: {error}",
 		"FS_READ_DIR": "No se pudo leer directorio '{path}': {error}",

@@ -624,6 +624,7 @@
 		"collapse": "Collapse sidebar",
 		"expand": "Expand sidebar",
 		"export": "Export",
+		"createShortcut": "Create shortcut",
 		"pin": "Pin",
 		"unpin": "Unpin",
 		"pinned": "Pinned instance"
@@ -1359,6 +1360,25 @@
 		"acceptLicense": "I accept the license terms",
 		"acceptLicenseNote": "Check the box to continue."
 	},
+	"shortcut": {
+		"title": "Create shortcut",
+		"description": "Choose where to place the shortcut that launches this instance without opening the launcher.",
+		"desktop": "Desktop",
+		"desktopHint": "Adds a shortcut to your desktop.",
+		"applications": "Applications menu",
+		"applicationsHint": "Adds the shortcut to the applications menu.",
+		"create": "Create",
+		"cancel": "Cancel",
+		"existing": "Existing shortcuts",
+		"loading": "Loading…",
+		"count": "{count} shortcut(s)",
+		"none": "This instance has no shortcuts yet.",
+		"delete": "Delete shortcut",
+		"createdTitle": "Shortcut created",
+		"createdMessage": "Created a shortcut for {name}.",
+		"deletedTitle": "Shortcut deleted",
+		"deletedMessage": "Deleted the shortcut {name}."
+	},
 	"notifications": {
 		"exportTitle": "Export instance",
 		"exportSuccess": "Instance exported to {path}",
@@ -1387,6 +1407,7 @@
 		"INST_NAME_INVALID": "Invalid instance name: {error}",
 		"INST_SRC_INVALID": "Invalid source path",
 		"INST_JRE_MISSING": "Java {version} is not installed. Install it in Settings > Java.",
+		"INST_SHORTCUT_FAILED": "{error}",
 		"INST_MINECRAFT_JAR": "Could not prepare minecraft.jar: {error}",
 		"INST_LEGACY_ASSETS": "Could not prepare this version's assets: {error}",
 		"FS_READ_DIR": "Could not read directory '{path}': {error}",

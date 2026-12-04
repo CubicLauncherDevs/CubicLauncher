@@ -13,6 +13,7 @@
 	import type ContextMenuComponent from "#lib/components/layout/ContextMenu.svelte";
 	import { save } from "@tauri-apps/plugin-dialog";
 	import MrpackExportModal from "./MrpackExportModal.svelte";
+	import ShortcutModal from "./ShortcutModal.svelte";
 
 	type ContextMenuConstructor = typeof ContextMenuComponent;
 
@@ -32,6 +33,8 @@
 	let loadPromise: Promise<void> | null = null;
 	let mrpackOpen = $state(false);
 	let mrpackInstanceId = $state("");
+	let shortcutOpen = $state(false);
+	let shortcutInstance = $state<InstanceDto | null>(null);
 
 	async function loadMenuComponent() {
 		if (MenuComponent) return;
@@ -102,6 +105,14 @@
 				action: () => openInstanceDir(instance.uuid),
 			},
 			{
+				label: t("sidebar.createShortcut"),
+				iconName: "instance:external-link",
+				action: () => {
+					shortcutInstance = instance;
+					shortcutOpen = true;
+				},
+			},
+			{
 				label: t("sidebar.export"),
 				iconName: "ui:download",
 				action: () => void handleExport(instance),
@@ -153,5 +164,11 @@
 {#if mrpackOpen}
 	{#key mrpackInstanceId}
 		<MrpackExportModal bind:open={mrpackOpen} id={mrpackInstanceId} />
+	{/key}
+{/if}
+
+{#if shortcutInstance}
+	{#key shortcutInstance.uuid}
+		<ShortcutModal bind:open={shortcutOpen} instance={shortcutInstance} />
 	{/key}
 {/if}

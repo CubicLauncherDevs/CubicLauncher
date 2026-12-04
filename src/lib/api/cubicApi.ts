@@ -288,6 +288,37 @@ export async function exportInstanceZip(
 	);
 }
 
+export type ShortcutTarget = "desktop" | "applications";
+
+export interface ShortcutEntry {
+	target: ShortcutTarget;
+	path: string;
+	label: string;
+}
+
+export async function createInstanceShortcut(
+	instanceId: string,
+	targets: ShortcutTarget[],
+): Promise<string[]> {
+	return invoke<string[]>("create_instance_shortcut", {
+		instanceId,
+		targets,
+	});
+}
+
+export async function listInstanceShortcuts(
+	instanceId: string,
+): Promise<ShortcutEntry[]> {
+	return invoke<ShortcutEntry[]>("list_instance_shortcuts", { instanceId });
+}
+
+export async function deleteInstanceShortcut(
+	instanceId: string,
+	path: string,
+): Promise<void> {
+	return invoke("delete_instance_shortcut", { instanceId, path });
+}
+
 export async function reinstallVersion(versionId: string): Promise<void> {
 	return invokeVoid("reinstall_version", { version: versionId });
 }
