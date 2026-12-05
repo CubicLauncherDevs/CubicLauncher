@@ -1754,7 +1754,7 @@
 				"java_unsupported_class": "The game requires a newer Java version",
 				"memory_out_of_memory": "Minecraft ran out of memory",
 				"java_missing_main": "Java could not start the game's main class",
-				"java_missing_native_lib": "Java could not load its native desktop libraries (libXtst/libXrender)",
+				"java_missing_native_lib": "The game's native libraries (LWJGL) were not found; reinstall the version",
 				"mods_mixin_failed": "A mod failed to apply its mixins",
 				"mods_duplicate": "The same mod is installed more than once",
 				"mods_missing_dependency": "A mod is missing a required dependency",

@@ -169,23 +169,36 @@ impl Library {
         self.evaluate()
     }
 
-    pub fn is_correct_arch(&self) -> bool {
+    /// Clasificador de nativos con sufijo de arquitectura
+    /// (`natives-macos-arm64`); `None` si no lo tiene.
+    fn native_arch(&self) -> Option<&str> {
         let name = self.name.to_lowercase();
-        let has_x86 = name.contains("natives-windows-x86") || name.contains("natives-linux-x86");
-        let has_arm64 = name.contains("natives-windows-arm64")
-            || name.contains("natives-macos-arm64")
-            || name.contains("natives-linux-aarch_64")
-            || name.contains("natives-linux-arm64");
-        let has_arm32 = name.contains("natives-linux-arm32");
+        [
+            "natives-windows-x86",
+            "natives-windows-arm64",
+            "natives-macos-arm64",
+            "natives-linux-x86",
+            "natives-linux-aarch_64",
+            "natives-linux-arm64",
+            "natives-linux-arm32",
+        ]
+        .into_iter()
+        .find(|classifier| name.contains(classifier))
+    }
 
-        if has_x86 {
-            return ARCH == "x86";
+    pub fn is_correct_arch(&self) -> bool {
+        let Some(classifier) = self.native_arch() else {
+            return true;
+        };
+        if classifier.contains("x86") {
+            return ARCH == "x86" || ARCH == "x86_64";
         }
-        if has_arm64 {
-            return ARCH == "aarch64";
-        }
-        if has_arm32 {
-            return ARCH == "arm";
+        if classifier.contains("arm") {
+            return if classifier.contains("arm32") {
+                ARCH == "arm"
+            } else {
+                ARCH == "aarch64"
+            };
         }
         true
     }

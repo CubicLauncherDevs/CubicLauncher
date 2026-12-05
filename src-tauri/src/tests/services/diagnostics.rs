@@ -98,6 +98,10 @@ fn each_rule_detects_its_signal() {
             "java_missing_native_lib",
             "Exception in thread \"main\" java.lang.UnsatisfiedLinkError: /home/user/.cubic/shared/runtimes/jre8/lib/amd64/libawt_xawt.so: libXtst.so.6: no se puede abrir el fichero del objeto compartido: No existe el fichero o el directorio",
         ),
+        (
+            "java_missing_native_lib",
+            "java.lang.UnsatisfiedLinkError: Failed to locate library: liblwjgl.dylib",
+        ),
     ];
 
     for (code, line) in cases {

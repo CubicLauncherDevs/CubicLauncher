@@ -89,8 +89,19 @@ impl<'a> ClasspathResolver<'a> {
                 debug!("Skipping native JAR: {}", lib.name);
                 continue;
             }
+            if !lib.is_correct_arch() {
+                debug!("Skipping library for another architecture: {}", lib.name);
+                continue;
+            }
+            // El clasificador es parte de la coordenada Maven: `oshi-core:6.6.5`
+            // y `oshi-core:6.6.5:macos` conviven. Deducir el archivo del nombre
+            // los fundiría en `oshi-core-6.6.5.jar`.
+            let rel_path = lib
+                .downloads
+                .as_ref()
+                .and_then(|downloads| downloads.artifact.as_ref())
+                .map_or_else(|| lib.get_path(), |artifact| PathBuf::from(&artifact.path));
 
-            let rel_path = lib.get_path();
             let full_path = self.lib_dir.join(&rel_path);
 
             if !full_path.exists() {
@@ -183,11 +194,22 @@ impl<'a> ClasspathResolver<'a> {
     }
 }
 
+/// Identidad de la dependencia sin variante de plataforma ni de nativos:
+/// `oshi-core:6.6.5:macos` y `lwjgl:3.4.3:natives-macos-arm64` comparten clave
+/// con su artefacto principal, y solo se carga el último que aparece.
 fn maven_key(name: &str) -> String {
     let parts: Vec<&str> = name.splitn(4, ':').collect();
     match parts.as_slice() {
-        [group, artifact, _, classifier] => format!("{group}:{artifact}:{classifier}"),
-        [group, artifact, ..] => format!("{group}:{artifact}"),
+        [group, artifact, version, classifier]
+            if classifier.starts_with("natives-")
+                || matches!(*classifier, "macos" | "windows" | "linux" | "unix") =>
+        {
+            format!("{group}:{artifact}:{version}")
+        }
+        [group, artifact, version, classifier] => {
+            format!("{group}:{artifact}:{version}:{classifier}")
+        }
+        [group, artifact, version] => format!("{group}:{artifact}:{version}"),
         _ => name.to_string(),
     }
 }
