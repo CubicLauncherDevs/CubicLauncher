@@ -104,7 +104,11 @@ fn platform_library_variants_keep_their_own_classpath_entry() {
     let variant = |suffix: &str| {
         let path = dir
             .path()
-            .join("com/github/oshi/oshi-core/6.6.5")
+            .join("com")
+            .join("github")
+            .join("oshi")
+            .join("oshi-core")
+            .join("6.6.5")
             .join(format!("oshi-core-6.6.5{suffix}.jar"));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"jar").unwrap();
