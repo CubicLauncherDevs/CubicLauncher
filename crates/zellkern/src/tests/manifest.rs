@@ -115,7 +115,9 @@ fn platform_library_variants_keep_their_own_classpath_entry() {
 
     let classpath =
         crate::resolvers::ClasspathResolver::new(&manifest, "1.21.8", dir.path()).build();
-    let entries: Vec<&str> = classpath.split(':').collect();
+    // En Windows el classpath usa `;` y cada ruta empieza por `C:`.
+    let separator = if cfg!(windows) { ';' } else { ':' };
+    let entries: Vec<&str> = classpath.split(separator).collect();
     let has = |path: &std::path::Path| entries.contains(&path.to_str().unwrap());
     if cfg!(target_os = "macos") {
         assert!(
