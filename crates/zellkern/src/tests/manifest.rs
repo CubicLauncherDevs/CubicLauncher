@@ -1,5 +1,6 @@
 use super::*;
 use crate::resolvers::natives::natives_subdir_for_id;
+use std::collections::HashMap;
 
 #[test]
 fn resolved_manifest_preserves_overrides_and_argument_order() {
@@ -223,6 +224,91 @@ fn rules_are_evaluated_sequentially_and_the_last_match_wins() {
         assert_eq!(allow_then_deny.get_if_applies(), ["--x"]);
         assert_eq!(deny_then_allow.get_if_applies(), ["--x"]);
     }
+}
+
+#[test]
+fn os_version_range_requires_a_known_compatible_build() {
+    let min_rule: Rule = serde_json::from_str(
+        r#"{"action":"allow","os":{"name":"windows","versionRange":{"min":"10.0.17134"}}}"#,
+    )
+    .unwrap();
+    assert!(min_rule.condition_matches_for(
+        "windows",
+        "x86_64",
+        Some("10.0.22631"),
+        &HashMap::new()
+    ));
+    assert!(min_rule.condition_matches_for(
+        "windows",
+        "x86_64",
+        Some("10.0.17134"),
+        &HashMap::new()
+    ));
+    assert!(!min_rule.condition_matches_for(
+        "windows",
+        "x86_64",
+        Some("10.0.15063"),
+        &HashMap::new()
+    ));
+    assert!(!min_rule.condition_matches_for("windows", "x86_64", None, &HashMap::new()));
+
+    let max_rule: Rule = serde_json::from_str(
+        r#"{"action":"allow","os":{"name":"windows","versionRange":{"max":"10.0.17134"}}}"#,
+    )
+    .unwrap();
+    assert!(max_rule.condition_matches_for(
+        "windows",
+        "x86_64",
+        Some("10.0.15063"),
+        &HashMap::new()
+    ));
+    assert!(!max_rule.condition_matches_for(
+        "windows",
+        "x86_64",
+        Some("10.0.22631"),
+        &HashMap::new()
+    ));
+}
+
+#[test]
+fn windows_default_user_jvm_picks_one_collector_per_build() {
+    let manifest = VersionManifest::from_bytes(
+        br#"{
+            "id":"26.3",
+            "arguments":{"default-user-jvm":[
+                {"value":["-Xms2G","-Xmx4G","-XX:+UseCompactObjectHeaders"]},
+                {"rules":[
+                    {"action":"allow","os":{"name":"osx"}},
+                    {"action":"allow","os":{"name":"linux"}},
+                    {"action":"allow","os":{"name":"windows","versionRange":{"min":"10.0.17134"}}}
+                ],"value":["-XX:+UseZGC"]},
+                {"rules":[
+                    {"action":"allow","os":{"name":"windows","versionRange":{"max":"10.0.17134"}}}
+                ],"value":["-XX:+UnlockExperimentalVMOptions","-XX:+UseG1GC"]}
+            ]}
+        }"#,
+    )
+    .unwrap();
+    let defaults = manifest.arguments.unwrap().default_user_jvm.unwrap();
+
+    let collect = |version: Option<&str>| -> Vec<String> {
+        defaults
+            .iter()
+            .flat_map(|arg| arg.get_if_applies_for("windows", "x86_64", version, &HashMap::new()))
+            .collect()
+    };
+
+    let modern = collect(Some("10.0.22631"));
+    assert!(modern.contains(&"-XX:+UseZGC".to_string()));
+    assert!(!modern.contains(&"-XX:+UseG1GC".to_string()));
+
+    let legacy = collect(Some("10.0.15063"));
+    assert!(legacy.contains(&"-XX:+UseG1GC".to_string()));
+    assert!(!legacy.contains(&"-XX:+UseZGC".to_string()));
+
+    let unknown = collect(None);
+    assert!(!unknown.contains(&"-XX:+UseZGC".to_string()));
+    assert!(!unknown.contains(&"-XX:+UseG1GC".to_string()));
 }
 
 #[test]

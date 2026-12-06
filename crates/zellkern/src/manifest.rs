@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::env::consts::{ARCH, OS};
 use std::path::{Path, PathBuf};
@@ -9,15 +10,49 @@ use crate::version::MCVersion;
 
 // ─── OS / arch rules ──────────────────────────────────────────────────────────
 
+// `RtlGetVersion` no miente aunque el manifiesto de la app declare
+// compatibilidad con una versión anterior de Windows.
+fn host_os_version() -> Option<String> {
+    #[cfg(windows)]
+    {
+        use windows::Wdk::System::SystemServices::RtlGetVersion;
+        use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+
+        let mut info = OSVERSIONINFOW {
+            dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+            ..Default::default()
+        };
+        let status = unsafe { RtlGetVersion(&mut info) };
+        if status.0 == 0 {
+            return Some(format!(
+                "{}.{}.{}",
+                info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber
+            ));
+        }
+    }
+    None
+}
+
 /// Evalúa una lista de reglas en orden: gana la última regla cuyo predicado
 /// coincida. Sin reglas (campo ausente o lista vacía) la entrada aplica.
 fn rules_allow(rules: &[Rule], features: &HashMap<String, bool>) -> bool {
+    let os_version = host_os_version();
+    rules_allow_for(rules, features, OS, ARCH, os_version.as_deref())
+}
+
+fn rules_allow_for(
+    rules: &[Rule],
+    features: &HashMap<String, bool>,
+    os: &str,
+    arch: &str,
+    os_version: Option<&str>,
+) -> bool {
     if rules.is_empty() {
         return true;
     }
     let mut result = false;
     for rule in rules {
-        if let Some(action) = rule.action_if_matches_with(features) {
+        if let Some(action) = rule.action_if_matches_for(features, os, arch, os_version) {
             result = matches!(action, RuleAction::Allow);
         }
     }
@@ -47,9 +82,50 @@ pub enum RuleAction {
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct OsRule {
     pub name: Option<String>,
     pub arch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_range: Option<VersionRange>,
+}
+
+/// Rango de builds de Windows del manifiesto (`10.0.17134` y similares).
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct VersionRange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<String>,
+}
+
+impl VersionRange {
+    fn contains(&self, version: &str) -> bool {
+        let within_min = self.min.as_deref().is_none_or(|min| {
+            compare_versions(version, min).is_some_and(|ordering| ordering != Ordering::Less)
+        });
+        let within_max = self.max.as_deref().is_none_or(|max| {
+            compare_versions(version, max).is_some_and(|ordering| ordering != Ordering::Greater)
+        });
+        within_min && within_max
+    }
+}
+
+fn compare_versions(left: &str, right: &str) -> Option<Ordering> {
+    let parse = |value: &str| -> Option<Vec<u64>> {
+        value.split('.').map(|part| part.parse().ok()).collect()
+    };
+    let left = parse(left)?;
+    let right = parse(right)?;
+    for index in 0..left.len().max(right.len()) {
+        let left = left.get(index).copied().unwrap_or(0);
+        let right = right.get(index).copied().unwrap_or(0);
+        match left.cmp(&right) {
+            Ordering::Equal => {}
+            ordering => return Some(ordering),
+        }
+    }
+    Some(Ordering::Equal)
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -68,19 +144,36 @@ impl Rule {
     }
 
     pub fn condition_matches_with(&self, features: &HashMap<String, bool>) -> bool {
+        let os_version = host_os_version();
+        self.condition_matches_for(OS, ARCH, os_version.as_deref(), features)
+    }
+
+    fn condition_matches_for(
+        &self,
+        os: &str,
+        arch: &str,
+        os_version: Option<&str>,
+        features: &HashMap<String, bool>,
+    ) -> bool {
         let os_matches = match &self.os {
             Some(os_rule) => {
-                let os_matches = match os_rule.name.as_deref() {
-                    Some("osx") => OS == "macos",
-                    Some(name) => OS == name,
+                let name_matches = match os_rule.name.as_deref() {
+                    Some("osx") => os == "macos",
+                    Some(name) => os == name,
                     None => true,
                 };
                 let arch_matches = match os_rule.arch.as_deref() {
-                    Some("x86") => ARCH == "x86" || ARCH == "x86_64",
-                    Some(arch) => ARCH == arch,
+                    Some("x86") => arch == "x86" || arch == "x86_64",
+                    Some(expected) => arch == expected,
                     None => true,
                 };
-                os_matches && arch_matches
+                // Sin build de host no se puede afirmar que cumple el rango:
+                // no aplicar la regla deja el GC por defecto del JVM.
+                let version_matches = os_rule
+                    .version_range
+                    .as_ref()
+                    .is_none_or(|range| os_version.is_some_and(|version| range.contains(version)));
+                name_matches && arch_matches && version_matches
             }
             None => true,
         };
@@ -110,7 +203,18 @@ impl Rule {
     }
 
     pub fn action_if_matches_with(&self, features: &HashMap<String, bool>) -> Option<RuleAction> {
-        if self.condition_matches_with(features) {
+        let os_version = host_os_version();
+        self.action_if_matches_for(features, OS, ARCH, os_version.as_deref())
+    }
+
+    fn action_if_matches_for(
+        &self,
+        features: &HashMap<String, bool>,
+        os: &str,
+        arch: &str,
+        os_version: Option<&str>,
+    ) -> Option<RuleAction> {
+        if self.condition_matches_for(os, arch, os_version, features) {
             Some(self.action.clone())
         } else {
             None
@@ -145,9 +249,20 @@ impl Argument {
     }
 
     pub fn get_if_applies_with(&self, features: &HashMap<String, bool>) -> Vec<String> {
+        let os_version = host_os_version();
+        self.get_if_applies_for(OS, ARCH, os_version.as_deref(), features)
+    }
+
+    fn get_if_applies_for(
+        &self,
+        os: &str,
+        arch: &str,
+        os_version: Option<&str>,
+        features: &HashMap<String, bool>,
+    ) -> Vec<String> {
         match self {
             Argument::WithRule { rules, value } => {
-                if rules_allow(rules, features) {
+                if rules_allow_for(rules, features, os, arch, os_version) {
                     match value {
                         ArgumentValue::Single(s) => vec![s.clone()],
                         ArgumentValue::Many(v) => v.clone(),

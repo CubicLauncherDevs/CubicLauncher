@@ -19,7 +19,7 @@ pub use loader::Loader;
 pub use manifest::{
     Argument, ArgumentValue, AssetIndex, DownloadEntry, JavaVersion, Library, LibraryArtifact,
     LibraryDownloads, Natives, OsRule, Rule, RuleAction, VersionArgType, VersionDownloads,
-    VersionManifest,
+    VersionManifest, VersionRange,
 };
 pub use resolvers::{
     ClasspathResolver, CommandBuilder, extract_jar, extract_natives, is_native_file,
