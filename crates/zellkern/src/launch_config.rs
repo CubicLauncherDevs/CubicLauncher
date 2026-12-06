@@ -27,6 +27,9 @@ pub struct LaunchConfig {
     /// Directory the game reads assets from instead of `assets_dir`
     /// (`resources` on pre-1.6, the virtual index root on legacy snapshots).
     pub game_assets: Option<PathBuf>,
+    /// Explicit feature flags used to evaluate manifest `rules.features`
+    /// (e.g. `has_custom_resolution`, `has_quick_plays_support`).
+    pub features: HashMap<String, bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -58,6 +61,7 @@ impl Default for LaunchConfig {
             yggdrasil_metadata_b64: None,
             minecraft_jar: None,
             game_assets: None,
+            features: HashMap::new(),
         }
     }
 }
@@ -65,6 +69,26 @@ impl Default for LaunchConfig {
 impl LaunchConfig {
     pub fn builder() -> LaunchConfigBuilder {
         LaunchConfigBuilder::new()
+    }
+
+    /// Feature flags visible to manifest `rules.features`. The launch state
+    /// (demo mode, quick play target) is authoritative over the explicit map.
+    pub fn active_features(&self) -> HashMap<String, bool> {
+        let mut features = self.features.clone();
+        features.insert("is_demo_user".into(), self.demo_mode);
+        features.insert(
+            "is_quick_play_singleplayer".into(),
+            matches!(self.quick_play, Some(QuickPlay::Singleplayer(_))),
+        );
+        features.insert(
+            "is_quick_play_multiplayer".into(),
+            matches!(self.quick_play, Some(QuickPlay::Multiplayer(_))),
+        );
+        features.insert(
+            "is_quick_play_realms".into(),
+            matches!(self.quick_play, Some(QuickPlay::Realms(_))),
+        );
+        features
     }
 }
 
@@ -140,6 +164,14 @@ impl LaunchConfigBuilder {
     }
     pub fn game_assets(mut self, p: impl Into<PathBuf>) -> Self {
         self.0.game_assets = Some(p.into());
+        self
+    }
+    pub fn feature(mut self, name: impl Into<String>, enabled: bool) -> Self {
+        self.0.features.insert(name.into(), enabled);
+        self
+    }
+    pub fn features(mut self, features: HashMap<String, bool>) -> Self {
+        self.0.features.extend(features);
         self
     }
     pub fn build(self) -> LaunchConfig {

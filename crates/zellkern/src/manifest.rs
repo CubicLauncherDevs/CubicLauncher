@@ -9,21 +9,33 @@ use crate::version::MCVersion;
 
 // ─── OS / arch rules ──────────────────────────────────────────────────────────
 
+/// Evalúa una lista de reglas en orden: gana la última regla cuyo predicado
+/// coincida. Sin reglas (campo ausente o lista vacía) la entrada aplica.
+fn rules_allow(rules: &[Rule], features: &HashMap<String, bool>) -> bool {
+    if rules.is_empty() {
+        return true;
+    }
+    let mut result = false;
+    for rule in rules {
+        if let Some(action) = rule.action_if_matches_with(features) {
+            result = matches!(action, RuleAction::Allow);
+        }
+    }
+    result
+}
+
 trait Evaluable {
     fn rules(&self) -> Option<&Vec<Rule>>;
 
     fn evaluate(&self) -> bool {
-        let rules = match self.rules() {
-            Some(r) => r,
-            None => return true,
-        };
-        let mut result = false;
-        for rule in rules {
-            if let Some(action) = rule.action_if_matches() {
-                result = matches!(action, RuleAction::Allow);
-            }
+        self.evaluate_with(&HashMap::new())
+    }
+
+    fn evaluate_with(&self, features: &HashMap<String, bool>) -> bool {
+        match self.rules() {
+            Some(rules) => rules_allow(rules, features),
+            None => true,
         }
-        result
     }
 }
 
@@ -44,11 +56,19 @@ pub struct OsRule {
 pub struct Rule {
     pub action: RuleAction,
     pub os: Option<OsRule>,
+    /// Condiciones sobre funcionalidades del lanzamiento (`is_demo_user`,
+    /// `has_custom_resolution`, `is_quick_play_*`, ...). Todas deben cumplirse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features: Option<HashMap<String, bool>>,
 }
 
 impl Rule {
     pub fn condition_matches(&self) -> bool {
-        match &self.os {
+        self.condition_matches_with(&HashMap::new())
+    }
+
+    pub fn condition_matches_with(&self, features: &HashMap<String, bool>) -> bool {
+        let os_matches = match &self.os {
             Some(os_rule) => {
                 let os_matches = match os_rule.name.as_deref() {
                     Some("osx") => OS == "macos",
@@ -63,15 +83,34 @@ impl Rule {
                 os_matches && arch_matches
             }
             None => true,
-        }
+        };
+
+        let features_match = self.features.as_ref().is_none_or(|required| {
+            required.iter().all(|(feature, expected)| {
+                features.get(feature).copied().unwrap_or(false) == *expected
+            })
+        });
+
+        os_matches && features_match
     }
 
     pub fn evaluate(&self) -> bool {
-        matches!(self.action_if_matches(), Some(RuleAction::Allow))
+        self.evaluate_with(&HashMap::new())
+    }
+
+    pub fn evaluate_with(&self, features: &HashMap<String, bool>) -> bool {
+        matches!(
+            self.action_if_matches_with(features),
+            Some(RuleAction::Allow)
+        )
     }
 
     pub fn action_if_matches(&self) -> Option<RuleAction> {
-        if self.condition_matches() {
+        self.action_if_matches_with(&HashMap::new())
+    }
+
+    pub fn action_if_matches_with(&self, features: &HashMap<String, bool>) -> Option<RuleAction> {
+        if self.condition_matches_with(features) {
             Some(self.action.clone())
         } else {
             None
@@ -92,6 +131,8 @@ pub enum ArgumentValue {
 #[serde(untagged)]
 pub enum Argument {
     WithRule {
+        /// Opcional: las entradas `{"value": [...]}` aplican siempre.
+        #[serde(default)]
         rules: Vec<Rule>,
         value: ArgumentValue,
     },
@@ -100,9 +141,13 @@ pub enum Argument {
 
 impl Argument {
     pub fn get_if_applies(&self) -> Vec<String> {
+        self.get_if_applies_with(&HashMap::new())
+    }
+
+    pub fn get_if_applies_with(&self, features: &HashMap<String, bool>) -> Vec<String> {
         match self {
             Argument::WithRule { rules, value } => {
-                if rules.iter().all(|r| r.evaluate()) {
+                if rules_allow(rules, features) {
                     match value {
                         ArgumentValue::Single(s) => vec![s.clone()],
                         ArgumentValue::Many(v) => v.clone(),
@@ -164,43 +209,73 @@ impl Evaluable for Library {
     }
 }
 
+/// Arquitectura a la que apunta un clasificador `natives-*`.
+///
+/// Los manifiestos no filtran por arquitectura en `rules` (solo por sistema
+/// operativo), así que la decisión recae en el clasificador. El clasificador
+/// "pelado" (`natives-macos`, `natives-linux`, `natives-windows`) es la build
+/// de 64 bits; las variantes ARM llevan sufijo explícito.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NativeArch {
+    X86,
+    X86_64,
+    Arm,
+    Arm64,
+}
+
+fn required_native_arch(name: &str) -> Option<NativeArch> {
+    let name = name.to_ascii_lowercase();
+
+    // ARM64 primero: "natives-macos-arm64" también contiene "natives-macos".
+    if name.contains("natives-windows-arm64")
+        || name.contains("natives-macos-arm64")
+        || name.contains("natives-linux-arm64")
+        || name.contains("natives-linux-aarch_64")
+        || name.contains("natives-linux-aarch64")
+    {
+        return Some(NativeArch::Arm64);
+    }
+    if name.contains("natives-linux-arm32") || name.contains("natives-windows-arm32") {
+        return Some(NativeArch::Arm);
+    }
+    // x86_64 explícito antes que el x86 de 32 bits (que es su prefijo).
+    if name.contains("natives-windows-x86_64")
+        || name.contains("natives-macos-x86_64")
+        || name.contains("natives-linux-x86_64")
+    {
+        return Some(NativeArch::X86_64);
+    }
+    if name.contains("natives-windows-x86")
+        || name.contains("natives-macos-x86")
+        || name.contains("natives-linux-x86")
+    {
+        return Some(NativeArch::X86);
+    }
+    // Clasificador pelado = build de 64 bits en escritorio.
+    if name.contains("natives-windows")
+        || name.contains("natives-macos")
+        || name.contains("natives-linux")
+    {
+        return Some(NativeArch::X86_64);
+    }
+    None
+}
+
 impl Library {
     pub fn should_include(&self) -> bool {
         self.evaluate()
     }
 
-    /// Clasificador de nativos con sufijo de arquitectura
-    /// (`natives-macos-arm64`); `None` si no lo tiene.
-    fn native_arch(&self) -> Option<&str> {
-        let name = self.name.to_lowercase();
-        [
-            "natives-windows-x86",
-            "natives-windows-arm64",
-            "natives-macos-arm64",
-            "natives-linux-x86",
-            "natives-linux-aarch_64",
-            "natives-linux-arm64",
-            "natives-linux-arm32",
-        ]
-        .into_iter()
-        .find(|classifier| name.contains(classifier))
-    }
-
     pub fn is_correct_arch(&self) -> bool {
-        let Some(classifier) = self.native_arch() else {
-            return true;
-        };
-        if classifier.contains("x86") {
-            return ARCH == "x86" || ARCH == "x86_64";
+        match required_native_arch(&self.name) {
+            None => true,
+            // En x86 de 32 bits se permite el clasificador pelado para no
+            // romper versiones legacy; en ARM queda excluido.
+            Some(NativeArch::X86_64) => matches!(ARCH, "x86_64" | "x86"),
+            Some(NativeArch::X86) => ARCH == "x86",
+            Some(NativeArch::Arm64) => ARCH == "aarch64",
+            Some(NativeArch::Arm) => ARCH == "arm",
         }
-        if classifier.contains("arm") {
-            return if classifier.contains("arm32") {
-                ARCH == "arm"
-            } else {
-                ARCH == "aarch64"
-            };
-        }
-        true
     }
 
     pub fn get_path(&self) -> PathBuf {
@@ -310,7 +385,14 @@ pub struct AssetIndex {
 pub struct VersionArgType {
     pub game: Option<Vec<Argument>>,
     pub jvm: Option<Vec<Argument>>,
-    #[serde(default)]
+    /// 26.2+ usa la clave kebab-case `default-user-jvm`; se acepta también la
+    /// variante camelCase por compatibilidad.
+    #[serde(
+        default,
+        rename = "default-user-jvm",
+        alias = "defaultUserJvm",
+        alias = "default_user_jvm"
+    )]
     pub default_user_jvm: Option<Vec<Argument>>,
 }
 

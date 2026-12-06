@@ -1,4 +1,5 @@
 use super::*;
+use crate::resolvers::natives::natives_subdir_for_id;
 
 #[test]
 fn resolved_manifest_preserves_overrides_and_argument_order() {
@@ -33,7 +34,7 @@ fn resolved_manifest_preserves_overrides_and_argument_order() {
         serde_json::json!({
             "jvm":["-Dparent=true", "-Dchild=true"],
             "game":["--parent", "--child"],
-            "defaultUserJvm": null
+            "default-user-jvm": null
         })
     );
     let libraries = resolved.libraries.unwrap();
@@ -41,6 +42,60 @@ fn resolved_manifest_preserves_overrides_and_argument_order() {
     assert_eq!(libraries[1].name, "example:child:1");
     assert_eq!(parent.libraries.unwrap().len(), 1);
     assert_eq!(child.libraries.unwrap().len(), 1);
+}
+
+#[test]
+fn native_classifiers_map_to_the_architecture_they_target() {
+    // El clasificador pelado es la build x86_64; ARM lleva sufijo explícito.
+    assert_eq!(
+        required_native_arch("org.lwjgl:lwjgl:3.4.3:natives-macos"),
+        Some(NativeArch::X86_64)
+    );
+    assert_eq!(
+        required_native_arch("org.lwjgl:lwjgl:3.4.3:natives-macos-arm64"),
+        Some(NativeArch::Arm64)
+    );
+    assert_eq!(
+        required_native_arch("org.lwjgl:lwjgl:3.4.3:natives-linux"),
+        Some(NativeArch::X86_64)
+    );
+    assert_eq!(
+        required_native_arch("org.lwjgl:lwjgl:3.4.3:natives-linux-aarch_64"),
+        Some(NativeArch::Arm64)
+    );
+    assert_eq!(
+        required_native_arch("org.lwjgl:lwjgl:3.4.3:natives-windows-x86"),
+        Some(NativeArch::X86)
+    );
+    assert_eq!(
+        required_native_arch("org.lwjgl:lwjgl:3.4.3:natives-windows-x86_64"),
+        Some(NativeArch::X86_64)
+    );
+    // Sin clasificador reconocible no se restringe la arquitectura.
+    assert_eq!(required_native_arch("cpw.mods:modlauncher:11.0.0"), None);
+}
+
+#[test]
+fn plain_macos_native_is_not_selected_on_apple_silicon() {
+    let lib: Library = serde_json::from_str(
+        r#"{
+            "name": "org.lwjgl:lwjgl:3.4.3:natives-macos",
+            "downloads": {
+                "artifact": {
+                    "path": "org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3-natives-macos.jar"
+                }
+            },
+            "rules": [{"action":"allow","os":{"name":"osx"}}]
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        required_native_arch(&lib.name),
+        Some(NativeArch::X86_64),
+        "natives-macos debe clasificarse como x86_64, no como universal"
+    );
+    #[cfg(target_arch = "aarch64")]
+    assert!(!lib.is_correct_arch());
 }
 
 #[test]
@@ -136,4 +191,102 @@ fn platform_library_variants_keep_their_own_classpath_entry() {
         assert!(has(&plain), "falta el artefacto principal: {classpath}");
         assert!(!has(&macos));
     }
+}
+
+#[test]
+fn parses_kebab_case_default_user_jvm_with_entries_without_rules() {
+    let manifest = VersionManifest::from_bytes(
+        br#"{
+            "id":"26.3",
+            "arguments":{
+                "jvm":["-Djava.library.path=${natives_directory}/java"],
+                "default-user-jvm":[{"value":["-Xms2G","-Xmx4G","-XX:+UseCompactObjectHeaders"]}]
+            }
+        }"#,
+    )
+    .unwrap();
+
+    let defaults = manifest
+        .arguments
+        .expect("arguments parsed")
+        .default_user_jvm
+        .expect("default-user-jvm parsed");
+    assert_eq!(
+        defaults[0].get_if_applies(),
+        ["-Xms2G", "-Xmx4G", "-XX:+UseCompactObjectHeaders"]
+    );
+}
+
+#[test]
+fn accepts_default_user_jvm_camel_case_alias() {
+    let manifest = VersionManifest::from_bytes(
+        br#"{"id":"1.21.1","arguments":{"defaultUserJvm":[{"value":"-Xmx2G"}]}}"#,
+    )
+    .unwrap();
+    let defaults = manifest.arguments.unwrap().default_user_jvm.unwrap();
+    assert_eq!(defaults[0].get_if_applies(), ["-Xmx2G"]);
+}
+
+#[test]
+fn arguments_without_rules_always_apply() {
+    let arg: Argument = serde_json::from_str(r#"{"value":["--flag","value"]}"#).unwrap();
+    assert_eq!(arg.get_if_applies(), ["--flag", "value"]);
+}
+
+#[test]
+fn feature_rules_require_the_feature_to_be_enabled() {
+    let arg: Argument = serde_json::from_str(
+        r#"{"rules":[{"action":"allow","features":{"is_quick_play_multiplayer":true}}],"value":["--quickPlayMultiplayer","host"]}"#,
+    )
+    .unwrap();
+
+    assert!(arg.get_if_applies().is_empty());
+    assert_eq!(
+        arg.get_if_applies_with(&std::collections::HashMap::from([(
+            "is_quick_play_multiplayer".to_string(),
+            true
+        )])),
+        ["--quickPlayMultiplayer", "host"]
+    );
+    assert!(
+        arg.get_if_applies_with(&std::collections::HashMap::from([(
+            "is_quick_play_multiplayer".to_string(),
+            false
+        )]))
+        .is_empty()
+    );
+}
+
+#[test]
+fn rules_are_evaluated_sequentially_and_the_last_match_wins() {
+    let allow_then_deny: Argument = serde_json::from_str(
+        r#"{"rules":[{"action":"allow"},{"action":"disallow","os":{"name":"linux"}}],"value":"--x"}"#,
+    )
+    .unwrap();
+    let deny_then_allow: Argument = serde_json::from_str(
+        r#"{"rules":[{"action":"disallow","os":{"name":"linux"}},{"action":"allow"}],"value":"--x"}"#,
+    )
+    .unwrap();
+
+    #[cfg(target_os = "linux")]
+    {
+        assert!(allow_then_deny.get_if_applies().is_empty());
+        assert_eq!(deny_then_allow.get_if_applies(), ["--x"]);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        assert_eq!(allow_then_deny.get_if_applies(), ["--x"]);
+        assert_eq!(deny_then_allow.get_if_applies(), ["--x"]);
+    }
+}
+
+#[test]
+fn natives_subdir_uses_the_base_version_id() {
+    assert_eq!(natives_subdir_for_id("26.3"), "java");
+    assert_eq!(natives_subdir_for_id("26.2-snapshot-5"), "java");
+    assert_eq!(natives_subdir_for_id("27.0"), "java");
+    assert_eq!(natives_subdir_for_id("1.21.1"), "");
+    // Los ids de loader no son versiones de Minecraft: el llamador debe pasar
+    // el id base resuelto, que sí se traduce correctamente.
+    assert_eq!(natives_subdir_for_id("fabric-loader-0.16.0-26.3"), "");
 }

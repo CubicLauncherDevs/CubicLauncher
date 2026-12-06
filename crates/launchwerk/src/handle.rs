@@ -12,7 +12,7 @@ use tokio::sync::Mutex;
 use tokio::sync::broadcast::{self, Receiver, Sender};
 use uuid::Uuid;
 use zellkern::resolvers::CommandBuilder;
-use zellkern::resolvers::natives::natives_subdir;
+use zellkern::resolvers::natives::natives_subdir_for_id;
 use zellkern::{LaunchConfig, extract_natives};
 
 // ─── Internal state ───────────────────────────────────────────────────────────
@@ -94,7 +94,7 @@ impl InstanceHandle {
             .inherits_from
             .as_deref()
             .unwrap_or(&inner.manifest.id_raw);
-        let sub = natives_subdir(&inner.manifest.id);
+        let sub = natives_subdir_for_id(base_id);
         let natives_dir = inner.shared_dir.join("natives").join(base_id).join(sub);
         debug!("Natives dir (base_id={base_id}): {}", natives_dir.display());
 

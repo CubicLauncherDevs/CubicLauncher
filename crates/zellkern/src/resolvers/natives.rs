@@ -16,6 +16,18 @@ pub fn natives_subdir(version: &MCVersion) -> &'static str {
     }
 }
 
+/// Like [`natives_subdir`], but from a raw version id such as `26.3`.
+///
+/// Use the resolved *base* version id here: loader ids (`fabric-loader-*`,
+/// `quilt-loader-*`, ...) do not parse as a Minecraft version and would
+/// otherwise select the legacy (empty) subdirectory.
+pub fn natives_subdir_for_id(version_id: &str) -> &'static str {
+    match crate::parse_version(version_id) {
+        Some(version) => natives_subdir(&version),
+        None => "",
+    }
+}
+
 pub fn extract_natives(
     manifest: &VersionManifest,
     lib_dir: &Path,
@@ -28,7 +40,7 @@ pub fn extract_natives(
     };
 
     for lib in libraries {
-        if !lib.should_include() {
+        if !lib.should_include() || !lib.is_correct_arch() {
             continue;
         }
 
@@ -125,7 +137,7 @@ pub fn list_native_jars(manifest: &VersionManifest, lib_dir: &Path) -> Vec<PathB
     };
     libraries
         .iter()
-        .filter(|l| l.should_include() && l.is_native())
+        .filter(|l| l.should_include() && l.is_correct_arch() && l.is_native())
         .map(|l| lib_dir.join(l.get_path()))
         .collect()
 }

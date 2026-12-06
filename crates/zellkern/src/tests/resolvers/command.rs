@@ -318,6 +318,109 @@ fn legacy_manifests_keep_their_own_arguments_and_modern_defaults_stay_away() {
     }
 }
 
+fn jvm_args(manifest: &VersionManifest, config: &LaunchConfig) -> Vec<String> {
+    let builder = CommandBuilder::new(manifest, Path::new("."), Path::new("."), config);
+    let mut args = Vec::new();
+    builder.add_jvm_flags(&mut args, Path::new("/natives"), &HashMap::new(), manifest);
+    args
+}
+
+#[test]
+fn default_user_jvm_is_added_without_overriding_launcher_ram() {
+    let manifest = VersionManifest::from_bytes(
+        br#"{
+            "id":"26.3",
+            "arguments":{
+                "jvm":["-XX:+UseZGC"],
+                "default-user-jvm":[{"value":["-Xms2G","-Xmx4G","-XX:+AlwaysPreTouch"]}]
+            }
+        }"#,
+    )
+    .unwrap();
+    let config = LaunchConfig::builder().ram("512M", "8G").build();
+
+    let args = jvm_args(&manifest, &config);
+    assert!(args.contains(&"-XX:+UseZGC".to_string()));
+    assert!(args.contains(&"-XX:+AlwaysPreTouch".to_string()));
+    assert!(args.contains(&"-Xms512M".to_string()));
+    assert!(args.contains(&"-Xmx8G".to_string()));
+    assert!(!args.contains(&"-Xms2G".to_string()));
+    assert!(!args.contains(&"-Xmx4G".to_string()));
+}
+
+#[test]
+fn game_feature_rules_follow_the_launch_config() {
+    let manifest = VersionManifest::from_bytes(
+        br#"{
+            "id":"26.3",
+            "arguments":{"game":[
+                "--username","${auth_player_name}",
+                {"rules":[{"action":"allow","features":{"is_quick_play_multiplayer":true}}],"value":["--quickPlayMultiplayer","${quickPlayMultiplayer}"]},
+                {"rules":[{"action":"allow","features":{"is_demo_user":true}}],"value":"--demo"}
+            ]}
+        }"#,
+    )
+    .unwrap();
+
+    let quick_play = LaunchConfig::builder()
+        .quick_play(crate::QuickPlay::Multiplayer("play.example:25565".into()))
+        .build();
+    assert_eq!(
+        game_args(&manifest, &quick_play),
+        [
+            "--username",
+            "Player",
+            "--quickPlayMultiplayer",
+            "play.example:25565"
+        ]
+    );
+
+    let demo = LaunchConfig::builder().demo(true).build();
+    assert_eq!(
+        game_args(&manifest, &demo),
+        ["--username", "Player", "--demo"]
+    );
+}
+
+#[test]
+fn loader_natives_dir_uses_the_resolved_base_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("versions").join("26.3");
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(
+        base.join("26.3.json"),
+        br#"{"id":"26.3","mainClass":"net.minecraft.client.main.Main"}"#,
+    )
+    .unwrap();
+    std::fs::write(base.join("26.3.jar"), []).unwrap();
+
+    let manifest = VersionManifest::from_bytes(
+        br#"{"id":"fabric-loader-0.16.0-26.3","inheritsFrom":"26.3","mainClass":"example.Loader"}"#,
+    )
+    .unwrap();
+    let config = LaunchConfig::builder()
+        .java_path(std::env::current_exe().unwrap())
+        .build();
+
+    let args = CommandBuilder::new(&manifest, dir.path(), dir.path(), &config)
+        .build()
+        .unwrap();
+    let expected = format!(
+        "-Djava.library.path={}",
+        dir.path()
+            .join("natives")
+            .join("26.3")
+            .join("java")
+            .display()
+    );
+    assert!(args.contains(&expected), "{args:?}");
+    assert!(
+        !args
+            .iter()
+            .any(|arg| arg.contains("fabric-loader-0.16.0-26.3") && arg.contains("natives"))
+    );
+}
+
 #[test]
 fn modern_manifests_still_receive_default_arguments() {
     let value = serde_json::json!({

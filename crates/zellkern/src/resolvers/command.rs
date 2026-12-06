@@ -8,7 +8,7 @@ use crate::Error;
 use crate::launch_config::LaunchConfig;
 use crate::manifest::{Argument, ArgumentValue, VersionManifest};
 use crate::resolvers::ClasspathResolver;
-use crate::resolvers::natives::natives_subdir;
+use crate::resolvers::natives::natives_subdir_for_id;
 
 pub struct CommandBuilder<'a> {
     manifest: &'a VersionManifest,
@@ -99,7 +99,7 @@ impl<'a> CommandBuilder<'a> {
             )));
         }
 
-        let sub = natives_subdir(&final_manifest.id);
+        let sub = natives_subdir_for_id(base_id);
         let natives_dir = self.shared_dir.join("natives").join(base_id).join(sub);
         if !natives_dir.exists() {
             std::fs::create_dir_all(&natives_dir)?;
@@ -134,7 +134,7 @@ impl<'a> CommandBuilder<'a> {
 
         let lib_dir = self.shared_dir.join("libraries");
         let assets_dir = self.shared_dir.join("assets");
-        let sub = natives_subdir(&final_manifest.id);
+        let sub = natives_subdir_for_id(&base_id);
         let natives_dir = self.shared_dir.join("natives").join(&base_id).join(sub);
         let natives_base = self.shared_dir.join("natives").join(&base_id);
 
@@ -258,31 +258,15 @@ impl<'a> CommandBuilder<'a> {
         cmd.push(format!("-Xms{}", self.config.min_ram));
         cmd.push(format!("-Xmx{}", self.config.max_ram));
 
-        let mut skip_next_cp_value = false;
-        if let Some(args) = manifest.arguments.as_ref().and_then(|a| a.jvm.as_ref()) {
-            for arg in args {
-                let tokens = arg.get_if_applies();
-                if tokens.is_empty() {
-                    continue;
-                }
-                if tokens[0] == "-cp" {
-                    skip_next_cp_value = true;
-                    continue;
-                }
-                if skip_next_cp_value {
-                    skip_next_cp_value = false;
-                    continue;
-                }
-                if tokens.iter().any(|t| t.contains("${classpath}")) {
-                    continue;
-                }
-                for token in tokens {
-                    let resolved = replace_vars(&token, vars);
-                    if resolved.contains("${classpath}") {
-                        continue;
-                    }
-                    cmd.push(resolved);
-                }
+        let features = self.config.active_features();
+        if let Some(args) = manifest.arguments.as_ref() {
+            if let Some(jvm) = &args.jvm {
+                self.append_manifest_jvm_args(cmd, jvm, vars, &features, true);
+            }
+            // 26.2+ separates launcher-safe defaults from the version's JVM
+            // args. Add them, but never let them override the launcher's heap.
+            if let Some(defaults) = &args.default_user_jvm {
+                self.append_manifest_jvm_args(cmd, defaults, vars, &features, false);
             }
         }
 
@@ -291,6 +275,46 @@ impl<'a> CommandBuilder<'a> {
             for arg in &self.config.extra_jvm_args {
                 debug!("  extra: {arg}");
                 cmd.push(arg.clone());
+            }
+        }
+    }
+
+    fn append_manifest_jvm_args(
+        &self,
+        cmd: &mut Vec<String>,
+        args: &[Argument],
+        vars: &HashMap<String, String>,
+        features: &HashMap<String, bool>,
+        skip_classpath: bool,
+    ) {
+        let mut skip_next_cp_value = false;
+        for arg in args {
+            let tokens = arg.get_if_applies_with(features);
+            if tokens.is_empty() {
+                continue;
+            }
+            if skip_classpath && tokens[0] == "-cp" {
+                skip_next_cp_value = true;
+                continue;
+            }
+            if skip_next_cp_value {
+                skip_next_cp_value = false;
+                continue;
+            }
+            if skip_classpath && tokens.iter().any(|t| t.contains("${classpath}")) {
+                continue;
+            }
+            for token in tokens {
+                // El launcher controla la RAM; los defaults no pueden pisarla.
+                if !skip_classpath && is_heap_flag(&token) {
+                    debug!("Ignoring default-user-jvm heap flag: {token}");
+                    continue;
+                }
+                let resolved = replace_vars(&token, vars);
+                if skip_classpath && resolved.contains("${classpath}") {
+                    continue;
+                }
+                cmd.push(resolved);
             }
         }
     }
@@ -318,8 +342,9 @@ impl<'a> CommandBuilder<'a> {
             }
         };
         if let Some(args) = manifest.arguments.as_ref().and_then(|a| a.game.as_ref()) {
+            let features = self.config.active_features();
             for arg in args {
-                for s in arg.get_if_applies() {
+                for s in arg.get_if_applies_with(&features) {
                     append(&s);
                 }
             }
@@ -534,6 +559,10 @@ fn supports_multiplayer_quick_play(manifest: &VersionManifest) -> bool {
                 },
             })
         })
+}
+
+fn is_heap_flag(token: &str) -> bool {
+    token.starts_with("-Xms") || token.starts_with("-Xmx")
 }
 
 fn replace_vars(s: &str, vars: &HashMap<String, String>) -> String {

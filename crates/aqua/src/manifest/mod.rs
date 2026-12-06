@@ -229,8 +229,12 @@ fn resolve_normalized(version: VersionManifest) -> Result<NormalizedVersion, Aqu
 
         if let Some(default_args) = &args.default_user_jvm {
             for arg in default_args {
-                let tokens = arg.get_if_applies();
-                arguments.jvm.extend(tokens);
+                arguments.jvm.extend(
+                    arg.get_if_applies()
+                        .into_iter()
+                        // La RAM la decide el lanzador, no el manifiesto.
+                        .filter(|token| !token.starts_with("-Xms") && !token.starts_with("-Xmx")),
+                );
             }
         }
     } else if let Some(legacy) = &version.minecraft_arguments {
