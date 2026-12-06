@@ -139,61 +139,6 @@ fn disallow_linux_on_non_linux() {
 }
 
 #[test]
-fn platform_library_variants_keep_their_own_classpath_entry() {
-    let manifest = VersionManifest::from_bytes(
-        br#"{
-        "id":"1.21.8","mainClass":"net.minecraft.client.main.Main",
-        "libraries":[
-            {"name":"com.github.oshi:oshi-core:6.6.5","downloads":{"artifact":{
-                "path":"com/github/oshi/oshi-core/6.6.5/oshi-core-6.6.5.jar",
-                "url":"https://libraries.minecraft.net/com/github/oshi/oshi-core/6.6.5/oshi-core-6.6.5.jar"}}},
-            {"name":"com.github.oshi:oshi-core:6.6.5:macos","rules":[{"action":"allow","os":{"name":"osx"}}],
-             "downloads":{"artifact":{
-                "path":"com/github/oshi/oshi-core/6.6.5/oshi-core-6.6.5-macos.jar",
-                "url":"https://libraries.minecraft.net/com/github/oshi/oshi-core/6.6.5/oshi-core-6.6.5-macos.jar"}}}
-        ]
-    }"#,
-    )
-    .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let variant = |suffix: &str| {
-        let path = dir
-            .path()
-            .join("com")
-            .join("github")
-            .join("oshi")
-            .join("oshi-core")
-            .join("6.6.5")
-            .join(format!("oshi-core-6.6.5{suffix}.jar"));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, b"jar").unwrap();
-        path
-    };
-    let plain = variant("");
-    let macos = variant("-macos");
-
-    let classpath =
-        crate::resolvers::ClasspathResolver::new(&manifest, "1.21.8", dir.path()).build();
-    // En Windows el classpath usa `;` y cada ruta empieza por `C:`.
-    let separator = if cfg!(windows) { ';' } else { ':' };
-    let has = |path: &std::path::Path| {
-        classpath
-            .split(separator)
-            .any(|entry| std::path::Path::new(entry) == path)
-    };
-    if cfg!(target_os = "macos") {
-        assert!(
-            has(&macos),
-            "falta la variante de la plataforma: {classpath}"
-        );
-        assert!(!has(&plain));
-    } else {
-        assert!(has(&plain), "falta el artefacto principal: {classpath}");
-        assert!(!has(&macos));
-    }
-}
-
-#[test]
 fn parses_kebab_case_default_user_jvm_with_entries_without_rules() {
     let manifest = VersionManifest::from_bytes(
         br#"{

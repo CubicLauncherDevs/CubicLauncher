@@ -259,14 +259,21 @@ impl<'a> CommandBuilder<'a> {
         cmd.push(format!("-Xmx{}", self.config.max_ram));
 
         let features = self.config.active_features();
+        let user_selects_gc = self
+            .config
+            .extra_jvm_args
+            .iter()
+            .any(|arg| is_gc_selection_flag(arg));
         if let Some(args) = manifest.arguments.as_ref() {
             if let Some(jvm) = &args.jvm {
-                self.append_manifest_jvm_args(cmd, jvm, vars, &features, true);
+                self.append_manifest_jvm_args(cmd, jvm, vars, &features, true, user_selects_gc);
             }
             // 26.2+ separates launcher-safe defaults from the version's JVM
-            // args. Add them, but never let them override the launcher's heap.
+            // args. Add them, but never let them override the launcher's heap
+            // or select a second garbage collector.
             if let Some(defaults) = &args.default_user_jvm {
-                self.append_manifest_jvm_args(cmd, defaults, vars, &features, false);
+                let skip_gc = user_selects_gc || cmd.iter().any(|arg| is_gc_selection_flag(arg));
+                self.append_manifest_jvm_args(cmd, defaults, vars, &features, false, skip_gc);
             }
         }
 
@@ -286,6 +293,7 @@ impl<'a> CommandBuilder<'a> {
         vars: &HashMap<String, String>,
         features: &HashMap<String, bool>,
         skip_classpath: bool,
+        skip_gc: bool,
     ) {
         let mut skip_next_cp_value = false;
         for arg in args {
@@ -305,6 +313,10 @@ impl<'a> CommandBuilder<'a> {
                 continue;
             }
             for token in tokens {
+                if skip_gc && is_gc_selection_flag(&token) {
+                    debug!("Ignoring manifest GC flag: {token}");
+                    continue;
+                }
                 // El launcher controla la RAM; los defaults no pueden pisarla.
                 if !skip_classpath && is_heap_flag(&token) {
                     debug!("Ignoring default-user-jvm heap flag: {token}");
@@ -563,6 +575,13 @@ fn supports_multiplayer_quick_play(manifest: &VersionManifest) -> bool {
 
 fn is_heap_flag(token: &str) -> bool {
     token.starts_with("-Xms") || token.starts_with("-Xmx")
+}
+
+fn is_gc_selection_flag(token: &str) -> bool {
+    token
+        .strip_prefix("-XX:+")
+        .or_else(|| token.strip_prefix("-XX:-"))
+        .is_some_and(|name| name.starts_with("Use") && name.ends_with("GC"))
 }
 
 fn replace_vars(s: &str, vars: &HashMap<String, String>) -> String {

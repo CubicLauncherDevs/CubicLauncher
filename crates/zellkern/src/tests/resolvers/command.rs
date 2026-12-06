@@ -349,6 +349,68 @@ fn default_user_jvm_is_added_without_overriding_launcher_ram() {
 }
 
 #[test]
+fn user_gc_overrides_default_user_jvm_collector() {
+    let manifest = VersionManifest::from_bytes(
+        br#"{
+            "id":"26.2",
+            "arguments":{
+                "default-user-jvm":[
+                    {"value":["-Xms2G","-Xmx4G","-XX:+AlwaysPreTouch","-XX:+UseStringDeduplication"]},
+                    {"value":["-XX:+UseZGC"]}
+                ]
+            }
+        }"#,
+    )
+    .unwrap();
+    let config = LaunchConfig::builder()
+        .ram("512M", "8G")
+        .extra_jvm_args(vec!["-XX:+UseG1GC".into()])
+        .build();
+
+    let args = jvm_args(&manifest, &config);
+    assert!(args.contains(&"-XX:+UseG1GC".to_string()));
+    assert!(!args.contains(&"-XX:+UseZGC".to_string()));
+    assert!(args.contains(&"-XX:+AlwaysPreTouch".to_string()));
+    assert!(args.contains(&"-XX:+UseStringDeduplication".to_string()));
+    assert!(args.contains(&"-Xms512M".to_string()));
+    assert!(args.contains(&"-Xmx8G".to_string()));
+}
+
+#[test]
+fn manifest_jvm_gc_wins_over_default_user_jvm_collector() {
+    let manifest = VersionManifest::from_bytes(
+        br#"{
+            "id":"26.2",
+            "arguments":{
+                "jvm":["-XX:+UseG1GC"],
+                "default-user-jvm":[{"value":["-XX:+UseZGC","-XX:+AlwaysPreTouch"]}]
+            }
+        }"#,
+    )
+    .unwrap();
+    let config = LaunchConfig::builder().build();
+
+    let args = jvm_args(&manifest, &config);
+    assert!(args.contains(&"-XX:+UseG1GC".to_string()));
+    assert!(!args.contains(&"-XX:+UseZGC".to_string()));
+    assert!(args.contains(&"-XX:+AlwaysPreTouch".to_string()));
+}
+
+#[test]
+fn default_user_jvm_gc_applies_without_user_override() {
+    let manifest = VersionManifest::from_bytes(
+        br#"{
+            "id":"26.2",
+            "arguments":{"default-user-jvm":[{"value":["-XX:+UseZGC"]}]}
+        }"#,
+    )
+    .unwrap();
+    let config = LaunchConfig::builder().build();
+
+    assert!(jvm_args(&manifest, &config).contains(&"-XX:+UseZGC".to_string()));
+}
+
+#[test]
 fn game_feature_rules_follow_the_launch_config() {
     let manifest = VersionManifest::from_bytes(
         br#"{

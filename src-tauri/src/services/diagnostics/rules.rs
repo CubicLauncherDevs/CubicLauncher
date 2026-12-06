@@ -322,9 +322,6 @@ const RULES: &[Rule] = &[
             Needle::All(&["unsatisfiedlinkerror", "libawt"]),
             Needle::All(&["unsatisfiedlinkerror", "libxtst"]),
             Needle::All(&["unsatisfiedlinkerror", "libxrender"]),
-            // `Failed to locate library: liblwjgl.dylib` es el extractor de
-            // nativos que nunca copió las bibliotecas de la plataforma.
-            Needle::All(&["unsatisfiedlinkerror", "failed to locate library"]),
         ],
         action: None,
         loaders: Loaders::Any,
