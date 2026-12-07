@@ -1705,6 +1705,7 @@
 		"checks": {
 			"version_missing": "Faltan archivos de la versión {version}",
 			"java_missing": "Java no está instalado (se necesita Java {version})",
+			"java_outdated": "La instancia usa Java {current}, pero esta versión necesita Java {required}",
 			"worlds_metadata_error": "{count} mundos tienen un level.dat ilegible",
 			"mods_duplicate_project": "{count} proyectos de mods están instalados dos veces",
 			"mods_duplicate_sha1": "{count} mods están duplicados por contenido",
@@ -1720,9 +1721,33 @@
 			"reinstallVersion": "Reinstalar versión",
 			"reinstallConfirm": "¿Eliminar y volver a descargar la versión {version}?",
 			"installJava": "Instalar Java {version}",
+			"selectJava": "Elegir Java {version}",
 			"generic": "Resolver",
 			"openMods": "Abrir mods",
 			"openWorlds": "Abrir mundos"
+		},
+		"help": {
+			"title": "Cómo solucionarlo",
+			"openNatives": "Abrir carpeta de natives",
+			"nativeLibraries": {
+				"updateLauncher": {
+					"title": "Actualizar el launcher a 38.0.2 o superior"
+				},
+				"deleteNatives": {
+					"title": "Borrar las librerías nativas"
+				},
+				"repairInstance": {
+					"title": "Reparar la instancia"
+				},
+				"steps": {
+					"update": "Instalá CubicLauncher 38.0.2 o superior: desde esa versión las librerías nativas se vuelven a extraer solas al arrancar.",
+					"repairOpen": "Abrí Ajustes de la instancia y pulsá Reparar.",
+					"repairRun": "Se borra y se descarga de nuevo la versión {version}; las librerías nativas se extraen otra vez.",
+					"nativesPath": "Cerrá el juego y abrí la carpeta {nativesDir}.",
+					"deleteFolder": "Borrá la carpeta de la versión {version} dentro de natives.",
+					"relaunch": "Volvé a iniciar el juego: el launcher extrae de nuevo las librerías nativas desde los archivos de la versión."
+				}
+			}
 		},
 		"reports": {
 			"title": "Crash reports",
@@ -1763,6 +1788,7 @@
 				"mods_missing_dependency": "A un mod le falta una dependencia obligatoria",
 				"mods_incompatible": "El conjunto de mods no es compatible",
 				"graphics_opengl": "El controlador gráfico no pudo inicializar OpenGL",
+				"graphics_native_failed": "El juego no pudo cargar una librería nativa (LWJGL o AWT)",
 				"graphics_xrandr_missing": "No se encontró el comando xrandr, necesario para detectar los modos de pantalla",
 				"network_download": "Falló una descarga de red",
 				"world_corrupt": "Un archivo de mundo parece estar corrupto",

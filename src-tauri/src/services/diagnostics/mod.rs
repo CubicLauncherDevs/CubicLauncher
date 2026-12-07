@@ -28,10 +28,49 @@ impl DiagnosticSeverity {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DiagnosticAction {
-    ReinstallVersion { version: String },
-    InstallJava { version: u8 },
+    ReinstallVersion {
+        version: String,
+    },
+    InstallJava {
+        version: u8,
+    },
+    /// Busca el runtime de Java con la versión pedida en la instancia.
+    SelectJava {
+        version: u8,
+    },
     OpenMods,
     OpenWorlds,
+}
+
+/// Pasos manuales para una causa que el diagnóstico no puede arreglar solo. El
+/// frontend los completa con `params` (rutas, versión de la instancia).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "variants", rename_all = "camelCase")]
+pub enum DiagnosticHelp {
+    /// `variants` lista por qué pasos empezar, en orden.
+    NativeLibraries(Vec<NativeFix>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NativeFix {
+    UpdateLauncher,
+    RepairInstance,
+    /// Borrar `shared/natives/<versión>`; el arranque las vuelve a extraer.
+    DeleteNatives,
+}
+
+impl DiagnosticHelp {
+    /// La causa es clara y los pasos no cambian con el arranque concreto.
+    pub(super) fn native_libraries() -> Self {
+        Self::NativeLibraries(vec![
+            NativeFix::UpdateLauncher,
+            // Desde 38.0.2 el launcher re-extrae las natives al arrancar, así
+            // que borrarlas basta sin reparar la versión entera.
+            NativeFix::DeleteNatives,
+            NativeFix::RepairInstance,
+        ])
+    }
 }
 
 /// El texto se resuelve en el frontend a partir de `id` y `params`.
@@ -44,6 +83,8 @@ pub struct DiagnosticCheck {
     pub details: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<DiagnosticAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub help: Option<DiagnosticHelp>,
 }
 
 impl DiagnosticCheck {
@@ -54,6 +95,7 @@ impl DiagnosticCheck {
             params: BTreeMap::new(),
             details: Vec::new(),
             action: None,
+            help: None,
         }
     }
 
@@ -69,6 +111,11 @@ impl DiagnosticCheck {
 
     pub(super) fn action(mut self, action: DiagnosticAction) -> Self {
         self.action = Some(action);
+        self
+    }
+
+    pub(super) fn help(mut self, help: DiagnosticHelp) -> Self {
+        self.help = Some(help);
         self
     }
 }

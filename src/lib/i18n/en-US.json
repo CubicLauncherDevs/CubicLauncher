@@ -1704,6 +1704,7 @@
 		"checks": {
 			"version_missing": "Missing version files for {version}",
 			"java_missing": "Java is not installed (Java {version} is required)",
+			"java_outdated": "This instance uses Java {current}, but this version needs Java {required}",
 			"worlds_metadata_error": "{count} worlds have an unreadable level.dat",
 			"mods_duplicate_project": "{count} mod projects are installed twice",
 			"mods_duplicate_sha1": "{count} mods are duplicated by content",
@@ -1719,9 +1720,33 @@
 			"reinstallVersion": "Reinstall version",
 			"reinstallConfirm": "Delete and download version {version} again?",
 			"installJava": "Install Java {version}",
+			"selectJava": "Choose Java {version}",
 			"generic": "Fix",
 			"openMods": "Open mods",
 			"openWorlds": "Open worlds"
+		},
+		"help": {
+			"title": "How to fix it",
+			"openNatives": "Open the natives folder",
+			"nativeLibraries": {
+				"updateLauncher": {
+					"title": "Update the launcher to 38.0.2 or newer"
+				},
+				"deleteNatives": {
+					"title": "Delete the native libraries"
+				},
+				"repairInstance": {
+					"title": "Repair the instance"
+				},
+				"steps": {
+					"update": "Install CubicLauncher 38.0.2 or newer: from that version the native libraries are extracted again on launch.",
+					"repairOpen": "Open the instance settings and press Repair.",
+					"repairRun": "Version {version} is deleted and downloaded again; the native libraries are extracted once more.",
+					"nativesPath": "Close the game and open the folder {nativesDir}.",
+					"deleteFolder": "Delete the folder for version {version} inside natives.",
+					"relaunch": "Launch the game again: the launcher extracts the native libraries again from the version files."
+				}
+			}
 		},
 		"reports": {
 			"title": "Crash reports",
@@ -1762,6 +1787,7 @@
 				"mods_missing_dependency": "A mod is missing a required dependency",
 				"mods_incompatible": "The mod set is not compatible",
 				"graphics_opengl": "The graphics driver could not initialize OpenGL",
+				"graphics_native_failed": "The game could not load a native library (LWJGL or AWT)",
 				"graphics_xrandr_missing": "The xrandr command was not found; it is required to detect display modes",
 				"network_download": "A network download failed",
 				"world_corrupt": "A world file appears to be corrupted",

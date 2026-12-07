@@ -1,6 +1,6 @@
 //! Reglas de detección de causas de crash sobre líneas ya saneadas.
 
-use super::DiagnosticAction;
+use super::{DiagnosticAction, DiagnosticHelp};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -28,6 +28,8 @@ pub struct CrashFinding {
     pub evidence: Vec<CrashEvidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<DiagnosticAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub help: Option<DiagnosticHelp>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,6 +171,7 @@ struct Rule {
     /// `line` en minúsculas, como el resto de needles.
     needles: &'static [Needle],
     action: Option<fn() -> DiagnosticAction>,
+    help: Option<fn() -> DiagnosticHelp>,
     loaders: Loaders,
     /// Se descarta si el contexto cumple algún [`ContextSignal`].
     suppressed_by: &'static [ContextSignal],
@@ -183,6 +186,7 @@ const RULES: &[Rule] = &[
             "compiled by a more recent version",
         ])],
         action: Some(|| DiagnosticAction::InstallJava { version: 21 }),
+        help: None,
         loaders: Loaders::Any,
         suppressed_by: &[],
     },
@@ -199,6 +203,7 @@ const RULES: &[Rule] = &[
             "invalid initial heap size",
         ])],
         action: None,
+        help: None,
         loaders: Loaders::Any,
         suppressed_by: &[],
     },
@@ -212,6 +217,7 @@ const RULES: &[Rule] = &[
             "gc overhead limit exceeded",
         ])],
         action: None,
+        help: None,
         loaders: Loaders::Any,
         suppressed_by: &[],
     },
@@ -224,6 +230,7 @@ const RULES: &[Rule] = &[
             "error: could not open",
         ])],
         action: None,
+        help: None,
         loaders: Loaders::Any,
         suppressed_by: &[],
     },
@@ -236,6 +243,7 @@ const RULES: &[Rule] = &[
             "mixin.invalid",
         ])],
         action: Some(|| DiagnosticAction::OpenMods),
+        help: None,
         // Un `trying to apply mixin` de un crash de mods es un mod sin
         // actualizar, no una causa de mixin propia.
         loaders: Loaders::Plain,
@@ -246,6 +254,7 @@ const RULES: &[Rule] = &[
         severity: CrashSeverity::Error,
         needles: &[Needle::Any(&["duplicate mods:", "found duplicate mod"])],
         action: Some(|| DiagnosticAction::OpenMods),
+        help: None,
         loaders: Loaders::Any,
         suppressed_by: &[],
     },
@@ -260,6 +269,7 @@ const RULES: &[Rule] = &[
             Needle::All(&["mod file", "requires", "currently missing"]),
         ],
         action: Some(|| DiagnosticAction::OpenMods),
+        help: None,
         loaders: Loaders::Any,
         suppressed_by: &[],
     },
@@ -273,6 +283,7 @@ const RULES: &[Rule] = &[
             "no functional mod set",
         ])],
         action: Some(|| DiagnosticAction::OpenMods),
+        help: None,
         // Un mod puede romper también el arranque vanilla al que se copió, así
         // que no se descarta por formato. Se retira si hay una causa concreta.
         loaders: Loaders::Any,
@@ -294,6 +305,7 @@ const RULES: &[Rule] = &[
             ]),
         ],
         action: Some(|| DiagnosticAction::OpenMods),
+        help: None,
         loaders: Loaders::Modded,
         suppressed_by: &[],
     },
@@ -310,6 +322,7 @@ const RULES: &[Rule] = &[
             "failed to parse recipe",
         ])],
         action: Some(|| DiagnosticAction::OpenMods),
+        help: None,
         loaders: Loaders::Any,
         suppressed_by: &[],
     },
@@ -324,6 +337,27 @@ const RULES: &[Rule] = &[
             Needle::All(&["unsatisfiedlinkerror", "libxrender"]),
         ],
         action: None,
+        help: None,
+        loaders: Loaders::Any,
+        suppressed_by: &[ContextSignal::GraphicsLibraryLoad],
+    },
+    Rule {
+        code: "graphics_native_failed",
+        severity: CrashSeverity::Error,
+        // LWJGL dice que la native existe en `java.library.path` pero el sistema
+        // no la puede abrir: una extracción a medias o rota, no un JDK sin AWT.
+        needles: &[
+            Needle::All(&["unsatisfiedlinkerror", "java.library.path"]),
+            Needle::Any(&[
+                "can't load library",
+                "can't find dependent libraries",
+                "no se puede abrir el fichero del objeto compartido",
+                "cannot open shared object",
+                "is not a valid win32 application",
+            ]),
+        ],
+        action: None,
+        help: Some(DiagnosticHelp::native_libraries),
         loaders: Loaders::Any,
         suppressed_by: &[ContextSignal::GraphicsLibraryLoad],
     },
@@ -337,6 +371,7 @@ const RULES: &[Rule] = &[
             "opengl 3.2",
         ])],
         action: None,
+        help: None,
         loaders: Loaders::Any,
         suppressed_by: &[],
     },
@@ -350,6 +385,7 @@ const RULES: &[Rule] = &[
             "exception in xrandr.populate()",
         ])],
         action: None,
+        help: None,
         loaders: Loaders::Any,
         suppressed_by: &[],
     },
@@ -365,6 +401,7 @@ const RULES: &[Rule] = &[
             "failed to compile shader",
         ])],
         action: None,
+        help: None,
         loaders: Loaders::Modded,
         suppressed_by: &[],
     },
@@ -378,6 +415,7 @@ const RULES: &[Rule] = &[
             "connection refused",
         ])],
         action: None,
+        help: None,
         loaders: Loaders::Any,
         suppressed_by: &[],
     },
@@ -389,6 +427,7 @@ const RULES: &[Rule] = &[
             Needle::All(&["chunk file", "corrupt"]),
         ],
         action: Some(|| DiagnosticAction::OpenWorlds),
+        help: None,
         loaders: Loaders::Any,
         // Un pack o shader roto hace saltar lecturas corruptas de archivos que
         // nunca son del guardado.
@@ -413,6 +452,7 @@ const RULES: &[Rule] = &[
             "pack.mcmeta",
         ])],
         action: None,
+        help: None,
         loaders: Loaders::Any,
         suppressed_by: &[],
     },
@@ -425,6 +465,7 @@ const RULES: &[Rule] = &[
             "user not authenticated",
         ])],
         action: None,
+        help: None,
         loaders: Loaders::Any,
         suppressed_by: &[],
     },
@@ -441,6 +482,7 @@ const RULES: &[Rule] = &[
             "textures.minecraft.net",
         ])],
         action: None,
+        help: None,
         loaders: Loaders::Any,
         suppressed_by: &[],
     },
@@ -457,6 +499,7 @@ const RULES: &[Rule] = &[
             "optifine",
         ])],
         action: Some(|| DiagnosticAction::OpenMods),
+        help: None,
         // Sin Sodium ni OptiFine, el fallo gráfico es del driver.
         loaders: Loaders::Plain,
         suppressed_by: &[],
@@ -546,6 +589,7 @@ fn analyze_lines_with(
             params: Default::default(),
             evidence,
             action: rule.action.map(|build| build()),
+            help: rule.help.map(|build| build()),
         });
     }
 
@@ -576,6 +620,7 @@ pub fn unknown_finding(description: Option<&str>) -> Option<CrashFinding> {
         params,
         evidence: Vec::new(),
         action: None,
+        help: None,
     })
 }
 

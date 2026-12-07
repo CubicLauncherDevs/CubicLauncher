@@ -107,6 +107,8 @@ pub fn run() {
             commands::instance::rename_instance,
             commands::instance::update_instance,
             commands::instance::pin_instance,
+            commands::instance::select_instance_java,
+            commands::instance::open_instance_natives,
             commands::instance::shortcut::create_instance_shortcut,
             commands::instance::shortcut::list_instance_shortcuts,
             commands::instance::shortcut::delete_instance_shortcut,

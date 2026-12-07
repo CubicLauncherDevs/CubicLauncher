@@ -1,7 +1,7 @@
 //! Comprobaciones locales del estado de una instancia. Ninguna escribe nada.
 
-use super::rules::CrashSeverity;
-use super::{DiagnosticAction, DiagnosticCheck, DiagnosticReport, DiagnosticSeverity, last_crash};
+use super::{DiagnosticAction, DiagnosticCheck, DiagnosticReport, DiagnosticSeverity};
+use super::{last_crash, rules::CrashSeverity};
 use crate::services::instance_manager::InstanceStatus;
 use crate::services::java_resolution;
 use crate::services::{InstanceHandle, SettingsManager};
@@ -159,6 +159,9 @@ fn check_last_crash(crash: &last_crash::CrashFacts) -> DiagnosticCheck {
     if let Some(action) = cause.and_then(|finding| finding.action.clone()) {
         check = check.action(action);
     }
+    if let Some(help) = cause.and_then(|finding| finding.help.clone()) {
+        check = check.help(help);
+    }
     check
 }
 
@@ -197,9 +200,34 @@ fn check_version_and_java(context: &InstanceContext) -> Vec<DiagnosticCheck> {
                 .detail(java.path.to_string_lossy().into_owned())
                 .action(DiagnosticAction::InstallJava { version }),
         );
+    } else {
+        // Con un Java viejo la primera native que falla puede ser la de AWT; los
+        // pasos de natives no arreglan un runtime que no corresponde al juego.
+        let required = version_manifest_java(context);
+        if java.major < required {
+            checks.push(
+                DiagnosticCheck::new("java_outdated", DiagnosticSeverity::Warning)
+                    .param("current", java.major.to_string())
+                    .param("required", required.to_string())
+                    .action(DiagnosticAction::SelectJava { version: required }),
+            );
+        }
     }
 
     checks
+}
+
+/// Java que pide el manifiesto de la versión (el mismo que usa el launcher para
+/// resolver el runtime). Sin manifiesto legible no hay nada que comparar.
+fn version_manifest_java(context: &InstanceContext) -> u8 {
+    let path = context
+        .shared_dir
+        .join("versions")
+        .join(&context.version)
+        .join(format!("{}.json", context.version));
+    zellkern::VersionManifest::from_file(&path)
+        .map(|manifest| manifest.java_major_version())
+        .unwrap_or(0)
 }
 
 fn check_memory(context: &InstanceContext, checks: &mut Vec<DiagnosticCheck>) {

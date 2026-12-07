@@ -112,6 +112,42 @@ fn each_rule_detects_its_signal() {
 }
 
 #[test]
+fn native_library_load_failures_offer_manual_steps() {
+    let lines = [
+        "Exception in thread \"Render thread\" java.lang.UnsatisfiedLinkError: /home/u/.cubic/shared/natives/1.20.1/liblwjgl.so: libGL.so.1: cannot open shared object file: No such file or directory",
+        "[LWJGL] Failed to load a library. Possible solutions:",
+    ];
+    let findings = rules::analyze_lines(&lines);
+    let finding = findings
+        .iter()
+        .find(|finding| finding.code == "graphics_native_failed")
+        .expect("la native rota tiene que ser su propia causa");
+    let help = finding.help.as_ref().expect("con pasos para el usuario");
+    assert_eq!(
+        help,
+        &DiagnosticHelp::NativeLibraries(vec![
+            NativeFix::UpdateLauncher,
+            NativeFix::DeleteNatives,
+            NativeFix::RepairInstance,
+        ])
+    );
+}
+
+#[test]
+fn shader_native_errors_are_not_native_library_failures() {
+    let lines = [
+        "java.lang.UnsatisfiedLinkError: Error looking up function 'glShaderSource'",
+        "Caused by: unable to load native lwjgl library",
+        "Caused by: org.lwjgl.LWJGLException: Stack trace unavailable (stack parse error)",
+    ];
+    let codes = detected_codes(&lines);
+    assert!(
+        !codes.contains(&"graphics_native_failed".to_string()),
+        "{codes:?}"
+    );
+}
+
+#[test]
 fn mod_native_link_errors_are_not_reported_as_missing_desktop_libraries() {
     let lines = [
         "java.lang.UnsatisfiedLinkError: no lwjgl in java.library.path",

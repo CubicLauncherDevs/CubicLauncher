@@ -5,8 +5,23 @@ export type DiagnosticSeverity = "error" | "warning";
 export type DiagnosticAction =
 	| { kind: "reinstallVersion"; version: string }
 	| { kind: "installJava"; version: number }
+	| { kind: "selectJava"; version: number }
 	| { kind: "openMods" }
 	| { kind: "openWorlds" };
+
+/** Paso manual de una causa que el launcher no repara solo. */
+export type NativeFix = "updateLauncher" | "repairInstance" | "deleteNatives";
+
+export interface DiagnosticHelp {
+	kind: "nativeLibraries";
+	variants: NativeFix[];
+}
+
+/** Datos que el frontend añade al texto de `DiagnosticHelp`. */
+export interface DiagnosticHelpParams {
+	version: string;
+	nativesDir: string;
+}
 
 export interface DiagnosticCheck {
 	id: string;
@@ -14,6 +29,7 @@ export interface DiagnosticCheck {
 	params: Record<string, string>;
 	details: string[];
 	action?: DiagnosticAction;
+	help?: DiagnosticHelp;
 }
 
 export interface DiagnosticReport {
@@ -37,6 +53,7 @@ export interface CrashFinding {
 	params: Record<string, string>;
 	evidence: CrashEvidence[];
 	action?: DiagnosticAction;
+	help?: DiagnosticHelp;
 }
 
 export type CrashSource = "crash_report" | "ring" | "latest_log";

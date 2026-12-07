@@ -11,6 +11,7 @@
 	import CopyIcon from "#lib/icons/CopyIcon.svelte";
 	import ChevronDownIcon from "#lib/icons/ChevronDownIcon.svelte";
 	import { showError, showSuccess } from "#lib/state/state.svelte.js";
+	import DiagnosticHelp from "./DiagnosticHelp.svelte";
 
 	let {
 		analysis,
@@ -20,6 +21,7 @@
 		onevidence,
 		onaction,
 		onexpand,
+		onopenNatives,
 	}: {
 		analysis: CrashAnalysis | null;
 		loading?: boolean;
@@ -28,6 +30,7 @@
 		onevidence?: (evidence: { line: number; text: string }) => void;
 		onaction?: (action: DiagnosticAction) => void;
 		onexpand?: () => void;
+		onopenNatives?: () => void;
 	} = $props();
 
 	let collapsed = $state(false);
@@ -84,6 +87,10 @@
 				return t("diagnostics.actions.reinstallVersion");
 			case "installJava":
 				return t("diagnostics.actions.installJava", {
+					version: action.version,
+				});
+			case "selectJava":
+				return t("diagnostics.actions.selectJava", {
 					version: action.version,
 				});
 			case "openMods":
@@ -283,6 +290,13 @@
 										</li>
 									{/each}
 								</ul>
+							{/if}
+							{#if finding.help && analysis.context.minecraftVersion && onopenNatives}
+								<DiagnosticHelp
+									help={finding.help}
+									version={analysis.context.minecraftVersion}
+									{onopenNatives}
+								/>
 							{/if}
 						</li>
 					{/each}

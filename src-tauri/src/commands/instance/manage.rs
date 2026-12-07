@@ -130,6 +130,61 @@ pub async fn open_instance_dir(id: String, sub_dir: Option<String>) -> Result<()
     Ok(())
 }
 
+/// Abre, en el gestor de archivos, la carpeta donde el launcher extrae las
+/// natives de la versión de esta instancia.
+#[tauri::command]
+pub async fn open_instance_natives(id: String) -> Result<(), String> {
+    validate_uuid(&id)?;
+    let manager = InstanceManager::get();
+    let Some(handle) = manager.get_handle(&id).await else {
+        return Err(InstanceError::NotFound.to_string());
+    };
+    let version = handle.get_version().await;
+    zellkern::path_security::validate_version(&version).map_err(|e| e.to_string())?;
+    let path = PathManager::get()
+        .get_shared_dir()
+        .join("natives")
+        .join(version.as_ref());
+    if !path.exists()
+        && let Err(e) = tokio::fs::create_dir_all(&path).await
+    {
+        return Err(FsError::CreateDir {
+            path: path.to_string_lossy().to_string(),
+            source: e,
+        }
+        .to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::process::Command;
+        Command::new("explorer")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Command;
+        Command::new("xdg-open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::Command;
+        Command::new("open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn rename_instance(id: String, new_name: String) -> Result<(), String> {
     validate_uuid(&id)?;
@@ -161,6 +216,36 @@ pub async fn update_instance(
         .await;
     if let Err(ref e) = result {
         error!("Error actualizando instancia {}: {}", id, e);
+    }
+    result
+}
+
+/// Cambia solo el runtime de Java de la instancia, conservando sus overrides de
+/// memoria y argumentos. El diagnóstico lo ofrece cuando el Java resuelto es
+/// anterior al que pide la versión.
+#[tauri::command]
+pub async fn select_instance_java(id: String, version: u8) -> Result<(), String> {
+    validate_uuid(&id)?;
+    let manager = InstanceManager::get();
+    let Some(handle) = manager.get_handle(&id).await else {
+        return Err(InstanceError::NotFound.to_string());
+    };
+    if handle.is_busy() {
+        return Err(InstanceError::Busy.to_string());
+    }
+    let mut overrides = handle.get_overrides().await.unwrap_or(InstOverrides {
+        java_version: None,
+        memory: None,
+        jvm_args: None,
+    });
+    overrides.java_version = Some(version);
+    handle.set_overrides(Some(overrides)).await;
+    let result = handle
+        .save_if_dirty()
+        .await
+        .map_err(|error| error.to_string());
+    if let Err(ref e) = result {
+        error!("Error guardando el Java de la instancia {}: {}", id, e);
     }
     result
 }

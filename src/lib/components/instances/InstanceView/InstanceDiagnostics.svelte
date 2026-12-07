@@ -30,6 +30,7 @@
 	import Icon from "#lib/icons/Icon.svelte";
 	import Loading from "#lib/icons/Loading.svelte";
 	import CrashAnalysisView from "./CrashAnalysis.svelte";
+	import DiagnosticHelp from "./DiagnosticHelp.svelte";
 
 	const REPORT_MAX_AGE_MS = 5 * 60_000;
 
@@ -44,7 +45,6 @@
 		onopenmods: () => void;
 		onopenworlds: () => void;
 	} = $props();
-
 	let report = $state<DiagnosticReport | null>(null);
 	let running = $state(false);
 	let error = $state("");
@@ -237,7 +237,7 @@
 	function actionLabel(action: DiagnosticAction): string {
 		const key = `diagnostics.actions.${action.kind}`;
 		const params =
-			action.kind === "installJava"
+			action.kind === "installJava" || action.kind === "selectJava"
 				? { version: action.version }
 				: undefined;
 		const label = t(key, params);
@@ -286,6 +286,25 @@
 			case "openWorlds":
 				onopenworlds();
 				return;
+			case "selectJava":
+				try {
+					await invoke("select_instance_java", {
+						id: instance.uuid,
+						version: action.version,
+					});
+					await runDiagnosis();
+				} catch (err) {
+					showError(t("errors.title"), String(err));
+				}
+				return;
+		}
+	}
+
+	async function openNatives() {
+		try {
+			await invoke("open_instance_natives", { id: instance.uuid });
+		} catch (err) {
+			showError(t("errors.title"), String(err));
 		}
 	}
 
@@ -382,6 +401,13 @@
 										>
 									{/if}
 								</div>
+								{#if check.help}
+									<DiagnosticHelp
+										help={check.help}
+										version={instance.version}
+										onopenNatives={openNatives}
+									/>
+								{/if}
 								{#if check.details.length > 0}
 									<ul class="details">
 										{#each check.details as detail (detail)}
@@ -402,6 +428,7 @@
 						loading={analyzing}
 						onanalyze={() => analyze(analysisName ?? undefined)}
 						onaction={runAction}
+						onopenNatives={openNatives}
 					/>
 				</div>
 			{:else if analysisAttempted && !analyzing}
