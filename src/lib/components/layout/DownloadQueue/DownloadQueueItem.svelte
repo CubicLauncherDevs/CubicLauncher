@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { t } from "#lib/i18n/index.js";
 	import CheckIcon from "#lib/icons/CheckIcon.svelte";
-	import { launcherStore } from "#lib/state/state.svelte.js";
+	import { downloadDisplayName } from "#lib/state/downloadQueueState.svelte.js";
 
 	let {
 		version,
@@ -17,15 +17,7 @@
 		statusLabel: string | null;
 	} = $props();
 
-	const downloadLabel = $derived(
-		version.startsWith("modpack-")
-			? (launcherStore.loadedInstances.find(
-					(instance) => `modpack-${instance.uuid}` === version,
-				)?.name ?? t("sidebar.downloadingMods"))
-			: version === "mods"
-				? t("sidebar.downloadingMods")
-				: version,
-	);
+	const downloadLabel = $derived(downloadDisplayName(version));
 </script>
 
 <div class="sd-item" class:done class:error>

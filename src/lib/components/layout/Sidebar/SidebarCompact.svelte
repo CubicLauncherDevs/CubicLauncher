@@ -1,24 +1,30 @@
 <script lang="ts">
 	import { deleteInst, getActiveUser } from "#lib/api/launcherService.js";
 	import { pinInstance } from "#lib/api/cubicApi.js";
-	import { launcherStore } from "#lib/state/state.svelte.js";
+	import {
+		launcherStore,
+		addNotification,
+		removeNotification,
+		showError,
+		showSuccess,
+		updateNotification,
+	} from "#lib/state/state.svelte.js";
 	import {
 		fetchAvatarSvg,
 		DEFAULT_AVATAR_SVG,
 	} from "#lib/state/avatarCache.svelte.js";
 	import {
+		downloadDisplayName,
 		downloads,
 		getActiveDownloadCount,
-		getDoneDownloadCount,
 		getOverallPct,
 		getStatusLabel,
 	} from "#lib/state/downloadQueueState.svelte.js";
-	import DownloadQueueHeader from "../DownloadQueue/DownloadQueueHeader.svelte";
-	import DownloadQueueItem from "../DownloadQueue/DownloadQueueItem.svelte";
 	import type { InstanceDto } from "#lib/types/types.js";
 	import { t } from "#lib/i18n/index.js";
-	import { tick } from "svelte";
+	import { onDestroy, tick, untrack } from "svelte";
 	import type { Component, Snippet } from "svelte";
+	import { SvelteMap, SvelteSet } from "svelte/reactivity";
 	import { getDisplayIconSrc } from "#lib/icons/logos.js";
 	import Icon from "#lib/icons/Icon.svelte";
 	import DeleteInstanceModal from "./DeleteInstanceModal.svelte";
@@ -52,11 +58,55 @@
 	let instanceToActOn = $state<InstanceDto | null>(null);
 	let activeUser = $derived(getActiveUser());
 	let activeDownloads = $derived(getActiveDownloadCount());
-	let doneDownloads = $derived(getDoneDownloadCount());
-	let downloadsOpen = $state(false);
+
+	const downloadNotifications = new SvelteMap<string, string>();
+	const finishedDownloads = new SvelteSet<string>();
 
 	$effect(() => {
-		if (activeDownloads > 0 || doneDownloads > 0) downloadsOpen = true;
+		for (const [version, item] of downloads) {
+			const id = untrack(() => downloadNotifications.get(version));
+			if (item.done || item.error) {
+				if (id) {
+					removeNotification(id);
+					untrack(() => downloadNotifications.delete(version));
+				}
+				if (untrack(() => finishedDownloads.has(version))) continue;
+				untrack(() => finishedDownloads.add(version));
+				if (item.error) {
+					showError(t("sidebar.downloadFailed"), item.error);
+				} else {
+					showSuccess(
+						t("sidebar.downloadComplete"),
+						downloadDisplayName(version),
+					);
+				}
+				continue;
+			}
+			untrack(() => finishedDownloads.delete(version));
+			const progress = getOverallPct(item);
+			const status = item.activeType
+				? getStatusLabel(item.activeType)
+				: t("sidebar.downloading");
+			if (id) {
+				updateNotification(id, { message: status, progress });
+			} else {
+				untrack(() =>
+					downloadNotifications.set(
+						version,
+						addNotification(
+							downloadDisplayName(version),
+							status,
+							"info",
+							0,
+						),
+					),
+				);
+			}
+		}
+	});
+
+	onDestroy(() => {
+		for (const id of downloadNotifications.values()) removeNotification(id);
 	});
 
 	type SidebarContextMenuProps = {
@@ -305,37 +355,6 @@
 						</div>
 					{/snippet}
 				</VirtualList>
-			{/if}
-		</div>
-		<div class="sc-downloads">
-			<DownloadQueueHeader
-				bind:open={downloadsOpen}
-				activeCount={activeDownloads}
-				doneCount={doneDownloads}
-			/>
-			{#if downloadsOpen}
-				<div class="sc-downloads-body">
-					{#if downloads.size === 0}
-						<div class="sc-downloads-empty">
-							{t("sidebar.noDownloadDesc")}
-						</div>
-					{:else}
-						{#each [...downloads.values()] as item (item.version)}
-							{@const overall = getOverallPct(item)}
-							{@const label =
-								!item.done && !item.error && item.activeType
-									? getStatusLabel(item.activeType)
-									: null}
-							<DownloadQueueItem
-								version={item.version}
-								{overall}
-								done={item.done}
-								error={item.error}
-								statusLabel={label}
-							/>
-						{/each}
-					{/if}
-				</div>
 			{/if}
 		</div>
 	</div>
@@ -676,39 +695,6 @@
 		justify-content: center;
 		border: 2px solid var(--bg-sidebar);
 		z-index: 1;
-	}
-
-	.sc-downloads {
-		padding: 0 6px;
-	}
-
-	.sc-downloads :global(.sd-header) {
-		justify-content: center;
-	}
-
-	.sc-downloads :global(.sd-header-left),
-	.sc-downloads :global(.sd-chevron) {
-		display: none;
-	}
-
-	.sc-downloads-body {
-		overflow: hidden;
-		border: 1px solid var(--border-color);
-		border-radius: var(--border-radius-sm);
-		margin-bottom: 6px;
-		text-align: left;
-	}
-
-	.sc-downloads-body :global(.sd-item) {
-		padding: 8px;
-	}
-
-	.sc-downloads-empty {
-		padding: 10px 8px;
-		font-size: 0.68rem;
-		line-height: 1.4;
-		text-align: center;
-		color: var(--text-muted);
 	}
 
 	.sc-user {

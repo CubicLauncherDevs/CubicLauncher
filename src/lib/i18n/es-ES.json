@@ -603,6 +603,8 @@
 		"downloading": "descargando",
 		"completed": "completadas",
 		"failed": "error",
+		"downloadComplete": "Descarga completada",
+		"downloadFailed": "Descarga fallida",
 		"noDownloads": "Sin descargas",
 		"noDownloadDesc": "Las versiones descargadas aparecerán aquí",
 		"noDownloadsActive": "No hay descargas activas",

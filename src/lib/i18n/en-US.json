@@ -603,6 +603,8 @@
 		"downloading": "downloading",
 		"completed": "completed",
 		"failed": "failed",
+		"downloadComplete": "Download complete",
+		"downloadFailed": "Download failed",
 		"noDownloads": "No downloads",
 		"noDownloadDesc": "Downloaded versions will appear here",
 		"noDownloadsActive": "No active downloads",

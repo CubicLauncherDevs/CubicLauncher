@@ -2,6 +2,7 @@ import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { getDownloadQueue } from "#lib/api/cubicApi.js";
 import { onAppEvent } from "#lib/api/launcherService.js";
 import { t } from "#lib/i18n/index.js";
+import { launcherStore } from "#lib/state/state.svelte.js";
 
 type SegKey =
 	| "Library"
@@ -90,6 +91,17 @@ export function hasDownloads(): boolean {
 
 export function getDownloadQueueItems(): DownloadQueueItem[] {
 	return [...downloads.values()];
+}
+
+export function downloadDisplayName(version: string): string {
+	if (version.startsWith("modpack-")) {
+		return (
+			launcherStore.loadedInstances.find(
+				(instance) => `modpack-${instance.uuid}` === version,
+			)?.name ?? t("sidebar.downloadingMods")
+		);
+	}
+	return version === "mods" ? t("sidebar.downloadingMods") : version;
 }
 
 function removeDownload(version: string, delay: number): void {
