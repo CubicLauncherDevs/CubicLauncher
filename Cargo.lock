@@ -6963,6 +6963,7 @@ version = "0.1.0"
 dependencies = [
  "cap-primitives",
  "cap-std",
+ "crc32fast",
  "log",
  "md5",
  "serde",

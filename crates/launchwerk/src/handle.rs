@@ -88,17 +88,16 @@ impl InstanceHandle {
 
         // ── Extract natives ───────────────────────────────────────────────
         let lib_dir = inner.shared_dir.join("libraries");
-        // Resolve base_id: for Forge, inherits_from points to the vanilla version
-        let base_id = inner
-            .manifest
-            .inherits_from
-            .as_deref()
-            .unwrap_or(&inner.manifest.id_raw);
-        let sub = natives_subdir_for_id(base_id);
-        let natives_dir = inner.shared_dir.join("natives").join(base_id).join(sub);
+        // El perfil del loader solo lista sus propias librerías; las natives
+        // (LWJGL, etc.) viven en el manifiesto base. Sin resolver la cadena no
+        // se validan ni se reparan al arrancar.
+        let (resolved, base_id) =
+            VersionManifest::resolve_chain(&inner.manifest, &inner.shared_dir)?;
+        let sub = natives_subdir_for_id(&base_id);
+        let natives_dir = inner.shared_dir.join("natives").join(&base_id).join(sub);
         debug!("Natives dir (base_id={base_id}): {}", natives_dir.display());
 
-        extract_natives(&inner.manifest, &lib_dir, &natives_dir)?;
+        extract_natives(&resolved, &lib_dir, &natives_dir)?;
 
         // ── Build the command ─────────────────────────────────────────────
         let cmd_args = CommandBuilder::new(
