@@ -180,10 +180,10 @@
 		repairing = true;
 		const version = finalVersionId;
 		try {
+			if (version !== instance.version) await handleSave();
 			if (isVersionInstalled(version)) {
 				await reinstallVersion(version);
 			} else {
-				await handleSave();
 				await addToQueue(version);
 			}
 			onclose?.();

@@ -8,6 +8,7 @@
 	import Select from "#lib/components/layout/Select.svelte";
 	import Icon from "#lib/icons/Icon.svelte";
 	import { t } from "#lib/i18n/index.js";
+	import { launcherStore } from "#lib/state/state.svelte.js";
 	import {
 		getFabricLoaderVersions,
 		getQuiltLoaderVersions,
@@ -41,6 +42,8 @@
 	let remoteLoaderVersions = $state<string[]>([]);
 	let remoteLoaderKey = $state("");
 	let sourceError = $state("");
+	const showSnapshots = $derived(launcherStore.settings.show_snapshots);
+	const showAlpha = $derived(launcherStore.settings.show_alpha);
 	const loadingMc = $derived(
 		versionsState.loading ||
 			(includeAvailable && catalogLoader !== selectedLoader),
@@ -65,7 +68,9 @@
 		catalogLoader = "";
 		catalog = null;
 		catalogCache
-			.get(loader, () => getSelectionCatalog(loader))
+			.get(`${loader}:${showSnapshots}:${showAlpha}`, () =>
+				getSelectionCatalog(loader, { showSnapshots, showAlpha }),
+			)
 			.then((result) => {
 				if (!cancelled) catalog = result;
 			})
