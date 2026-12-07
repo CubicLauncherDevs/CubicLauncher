@@ -38,7 +38,7 @@
 rustPlatform.buildRustPackage rec {
   # Identidad y versión del paquete.
   pname = "cubiclauncher";
-  version = "38.0.2-beta.1";
+  version = "38.0.2-beta.2";
 
   # Código fuente del proyecto, excluyendo los archivos que Nix
   # considera innecesarios mediante cleanSource.
