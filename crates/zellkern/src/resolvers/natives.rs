@@ -105,18 +105,55 @@ pub fn extract_jar(jar_path: &Path, dest_dir: &Path) -> Result<(), Error> {
 
         let out_path = dest_dir.join(&file_name);
 
-        if out_path.exists() && out_path.metadata().map(|m| m.len()).unwrap_or(0) == entry.size() {
+        // El tamaño coincide en un DLL truncado por una escritura a medias, así
+        // que hay que comprobar el contenido: Windows lo rechaza con el error
+        // 193 (ERROR_BAD_EXE_FORMAT) al cargarlo.
+        if matches_entry(&out_path, entry.size(), entry.crc32()) {
             debug!("Native already extracted: {}", out_path.display());
             continue;
         }
 
         let mut buf = Vec::with_capacity(entry.size() as usize);
         entry.read_to_end(&mut buf)?;
-        fs::write(&out_path, &buf)?;
+
+        // Escribir en el destino final dejaba natives a medio escribir si el
+        // proceso moría durante la extracción; el rename es atómico.
+        let tmp_path = dest_dir.join(format!("{file_name}.{}.cubic-tmp", uuid::Uuid::new_v4()));
+        if let Err(error) = fs::write(&tmp_path, &buf) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(error.into());
+        }
+        if let Err(error) = fs::rename(&tmp_path, &out_path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(error.into());
+        }
         info!("Extracted native: {} -> {}", file_name, dest_dir.display());
     }
 
     Ok(())
+}
+
+fn matches_entry(path: &Path, size: u64, crc32: u32) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != size {
+        return false;
+    }
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+
+    let mut hasher = crc32fast::Hasher::new();
+    let mut buf = [0u8; 1 << 16];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(read) => hasher.update(&buf[..read]),
+            Err(_) => return false,
+        }
+    }
+    hasher.finalize() == crc32
 }
 
 pub fn is_native_file(name: &str) -> bool {
@@ -141,3 +178,7 @@ pub fn list_native_jars(manifest: &VersionManifest, lib_dir: &Path) -> Vec<PathB
         .map(|l| lib_dir.join(l.get_path()))
         .collect()
 }
+
+#[cfg(test)]
+#[path = "../tests/resolvers/natives.rs"]
+mod tests;
