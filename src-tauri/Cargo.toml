@@ -1,6 +1,6 @@
 [package]
 name = "cubiclauncher"
-version = "38.0.2-beta.2"
+version = "38.0.2"
 description = "The open source Minecraft Launcher."
 authors = ["Mitkomm (Santiagolxx)", "Not_staff"]
 license = "GPL-3.0-only"
