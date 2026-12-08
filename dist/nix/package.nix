@@ -46,7 +46,7 @@ rustPlatform.buildRustPackage rec {
 
   # Hash de las dependencias de Rust gestionadas por Cargo.
   # Debe actualizarse cuando cambie el conjunto de dependencias.
-  cargoHash = "sha256-ZLbPEitc00XY4bJPFpRgAXJsyS+bTsvD3qVxivpbqZI=";
+  cargoHash = "sha256-DUcFxuvVbxY918QduZwGL0lnwAwdsoV4VqRuv6fo1/o=";
 
   # Derivación independiente para las dependencias del frontend.
   #
