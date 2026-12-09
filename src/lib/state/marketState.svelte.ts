@@ -52,7 +52,10 @@ import type {
 import { showWarning } from "#lib/state/state.svelte.js";
 import { t } from "#lib/i18n/index.js";
 import { createLocalModIcons } from "#lib/state/localModIcons.js";
-import { requiredDownloadQueue } from "#lib/utils/marketQuickInstall.js";
+import {
+	projectAlias,
+	requiredDownloadQueue,
+} from "#lib/utils/marketQuickInstall.js";
 import {
 	canUpdateOwnMod,
 	latestModUpdate,
@@ -1000,10 +1003,14 @@ export function createMarketState(
 						node.project_id !== projectId &&
 						mods.some(
 							(mod) =>
-								mod.source === node.source &&
-								mod.project_id === node.project_id &&
-								mod.version_id === node.version_id &&
-								mod.enabled,
+								mod.enabled &&
+								((mod.source === node.source &&
+									mod.project_id === node.project_id &&
+									mod.version_id === node.version_id) ||
+									(!!node.slug &&
+										mod.source !== node.source &&
+										projectAlias(mod.slug ?? mod.name) ===
+											projectAlias(node.slug))),
 						)
 					) {
 						installedProjectIds.add(node.project_id);
@@ -1102,6 +1109,27 @@ export function createMarketState(
 		return queue;
 	}
 
+	async function resolveCurseForgeDownloadUrls(
+		nodes: DependencyResolutionResult["tree"],
+	) {
+		for (const node of nodes) {
+			if (
+				node.source === "curseforge" &&
+				node.kind === "required" &&
+				!node.download_url &&
+				node.version_id
+			) {
+				const url = await getCurseForgeFileDownloadUrl(
+					Number(node.project_id),
+					Number(node.version_id),
+					node.filename,
+				);
+				if (url) node.download_url = url;
+			}
+			await resolveCurseForgeDownloadUrls(node.children);
+		}
+	}
+
 	async function buildSingleDownload(
 		project: MarketProject,
 		version: MarketVersion,
@@ -1146,6 +1174,7 @@ export function createMarketState(
 		}
 
 		const resolution = await prepareInstall(project, version);
+		await resolveCurseForgeDownloadUrls(resolution.tree);
 		const source =
 			project.source === "curseforge" ? "curseforge" : "modrinth";
 		const projectId =
@@ -1253,6 +1282,8 @@ export function createMarketState(
 						version,
 						true,
 					);
+					if (abandoned()) return;
+					await resolveCurseForgeDownloadUrls(resolution.tree);
 					if (abandoned()) return;
 					queue = requiredDownloadQueue(
 						resolution,

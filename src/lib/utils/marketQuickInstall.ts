@@ -7,6 +7,11 @@ import type {
 import type { ModDto } from "#lib/types/types.js";
 import { t } from "#lib/i18n/index.js";
 
+/** Provider-agnostic key: CurseForge and Modrinth use different slug/id formats. */
+export function projectAlias(value: string): string {
+	return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
 /** Required-only installation: never silently overwrite an existing local file. */
 export function requiredDownloadQueue(
 	resolution: DependencyResolutionResult,
@@ -19,6 +24,11 @@ export function requiredDownloadQueue(
 			.filter((mod) => mod.project_id)
 			.map((mod) => [identity(mod.source, mod.project_id!), mod]),
 	);
+	const installedByAlias = new Map<string, ModDto>();
+	for (const mod of installed) {
+		for (const alias of [mod.slug, mod.name])
+			if (alias) installedByAlias.set(projectAlias(alias), mod);
+	}
 	const filenames = new Set(
 		installed.map((mod) =>
 			mod.filename.replace(/\.disabled$/i, "").toLowerCase(),
@@ -32,7 +42,14 @@ export function requiredDownloadQueue(
 		for (const node of nodes) {
 			if (node.kind === "optional" || node.kind === "embedded") continue;
 			const key = identity(node.source, node.project_id);
-			const local = existing.get(key);
+			const aliased = node.slug
+				? installedByAlias.get(projectAlias(node.slug))
+				: undefined;
+			const local =
+				existing.get(key) ??
+				(aliased && aliased.source !== node.source
+					? aliased
+					: undefined);
 			if (node.kind === "incompatible") {
 				if (local && local.enabled)
 					throw new Error(

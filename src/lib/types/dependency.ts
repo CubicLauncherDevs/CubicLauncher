@@ -14,6 +14,7 @@ export interface ResolvedDependency {
 	version_id: string | null;
 	source: DependencySource;
 	title: string;
+	slug?: string | null;
 	icon_url: string | null;
 	filename: string;
 	download_url: string | null;

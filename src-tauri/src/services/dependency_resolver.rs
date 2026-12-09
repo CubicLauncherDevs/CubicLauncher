@@ -6,6 +6,16 @@ use crate::services::curseforge_api::{CurseForgeClient, CurseForgeFile, CurseFor
 
 const MODRINTH_API_BASE: &str = "https://api.modrinth.com/v2";
 const MAX_DEPENDENCY_DEPTH: u32 = 10;
+/// CurseForge reports these labels in `game_versions`; `modules` lists JAR
+/// entries instead, so it must not be used to detect the loader.
+const CURSEFORGE_LOADERS: [&str; 6] = [
+    "forge",
+    "neoforge",
+    "fabric",
+    "quilt",
+    "liteloader",
+    "cauldron",
+];
 /// Root requests have no parent node but still need to pin their version.
 const ROOT_PARENT: usize = usize::MAX;
 /// Modrinth resolves `version_files` lookups in batches of this size.
@@ -67,6 +77,8 @@ pub struct ResolvedDependency {
     pub version_id: Option<String>,
     pub source: DependencySource,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slug: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_url: Option<String>,
     pub filename: String,
@@ -221,6 +233,8 @@ struct ModrinthVersionBrief {
 #[derive(Debug, Clone, Deserialize)]
 struct ModrinthProjectBrief {
     title: String,
+    #[serde(default)]
+    slug: Option<String>,
     #[serde(default)]
     icon_url: Option<String>,
 }
@@ -380,19 +394,11 @@ fn is_minecraft_version_label(value: &str) -> bool {
 }
 
 fn curseforge_file_loaders(file: &CurseForgeFile) -> Vec<String> {
-    if let Some(modules) = &file.modules
-        && !modules.is_empty()
-    {
-        let mut loaders: Vec<String> = modules.iter().map(|m| m.name.to_lowercase()).collect();
-        loaders.sort();
-        loaders.dedup();
-        return loaders;
-    }
     let mut loaders: Vec<String> = file
         .game_versions
         .iter()
-        .filter(|v| !is_minecraft_version_label(v))
         .map(|v| v.to_lowercase())
+        .filter(|v| CURSEFORGE_LOADERS.contains(&v.as_str()))
         .collect();
     loaders.sort();
     loaders.dedup();
@@ -951,6 +957,16 @@ impl Collector {
         let mut download_url = None;
         let mut game_versions = Vec::new();
         let mut loaders = Vec::new();
+        let slug = match info.source {
+            DependencySource::Modrinth => self
+                .modrinth_projects
+                .get(&info.project_id)
+                .and_then(|project| project.slug.clone()),
+            DependencySource::Curseforge => self
+                .curseforge_projects
+                .get(&info.project_id)
+                .map(|project| project.slug.clone()),
+        };
         match info.source {
             DependencySource::Modrinth => {
                 let version = state
@@ -992,6 +1008,7 @@ impl Collector {
                 .title
                 .clone()
                 .unwrap_or_else(|| info.project_id.clone()),
+            slug,
             icon_url: info.icon_url.clone(),
             filename,
             download_url,

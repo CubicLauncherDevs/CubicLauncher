@@ -157,6 +157,7 @@ async fn collect_modrinth_pins_the_requested_root_version() {
         "root".into(),
         ModrinthProjectBrief {
             title: "Root".into(),
+            slug: Some("root".into()),
             icon_url: None,
         },
     );
@@ -188,7 +189,7 @@ fn minecraft_version_labels_are_separated_from_loaders() {
 }
 
 #[test]
-fn curseforge_loaders_and_versions_are_split() {
+fn curseforge_loaders_come_from_game_versions_not_jar_modules() {
     let file = CurseForgeFile {
         id: 1,
         game_id: None,
@@ -203,19 +204,40 @@ fn curseforge_loaders_and_versions_are_split() {
         file_length: 10,
         download_count: 0,
         download_url: None,
-        game_versions: vec!["1.20.1".into(), "Fabric".into()],
+        game_versions: vec![
+            "Client".into(),
+            "1.20.1".into(),
+            "Fabric".into(),
+            "Server".into(),
+        ],
         sortable_game_versions: None,
         dependencies: vec![],
         alternate_file_id: 0,
         is_server_pack: false,
         file_fingerprint: 0,
-        modules: None,
+        modules: Some(vec![
+            crate::services::curseforge_api::CurseForgeFileModule {
+                name: "META-INF".into(),
+                fingerprint: 1,
+            },
+            crate::services::curseforge_api::CurseForgeFileModule {
+                name: "fabric.mod.json".into(),
+                fingerprint: 2,
+            },
+        ]),
     };
     assert_eq!(
         curseforge_player_versions(&file),
         vec!["1.20.1".to_string()]
     );
     assert_eq!(curseforge_file_loaders(&file), vec!["fabric".to_string()]);
+
+    let collector = Collector {
+        loader: "fabric".into(),
+        game_version: "1.20.1".into(),
+        ..Collector::default()
+    };
+    assert!(collector.curseforge_file_matches(&file));
 }
 
 #[test]
@@ -346,6 +368,7 @@ fn build_node_carries_version_metadata_and_children() {
         "lib".into(),
         ModrinthProjectBrief {
             title: "Library".into(),
+            slug: Some("library".into()),
             icon_url: None,
         },
     );
@@ -356,6 +379,7 @@ fn build_node_carries_version_metadata_and_children() {
     let node = collector.build_node(lib);
 
     assert_eq!(node.version_id.as_deref(), Some("v1"));
+    assert_eq!(node.slug.as_deref(), Some("library"));
     assert_eq!(node.filename, "v1.jar");
     assert_eq!(node.game_versions, vec!["1.20.1".to_string()]);
     assert_eq!(node.loaders, vec!["fabric".to_string()]);
@@ -378,6 +402,7 @@ fn listed_nodes_use_the_resolved_project_title_instead_of_the_id() {
         "EE4xvUHj".into(),
         ModrinthProjectBrief {
             title: "Fabric API".into(),
+            slug: Some("fabric-api".into()),
             icon_url: Some("https://cdn.test/fabric.png".into()),
         },
     );
@@ -428,6 +453,7 @@ fn resolved_node(
         version_id,
         source: DependencySource::Modrinth,
         title: id.into(),
+        slug: None,
         icon_url: None,
         filename,
         download_url: None,

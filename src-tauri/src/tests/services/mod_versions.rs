@@ -282,6 +282,7 @@ fn required_and_selected_optional_dependencies_are_included_but_embedded_are_not
         project_id: name.into(),
         version_id: Some("1".into()),
         title: name.into(),
+        slug: None,
         icon_url: None,
         filename: format!("{name}.jar"),
         download_url: None,

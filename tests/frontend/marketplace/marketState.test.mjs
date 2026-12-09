@@ -1887,6 +1887,105 @@ test("quick CurseForge installs use compatible available files and provider-qual
 	expect(getCurseForgeProjectDescription).not.toHaveBeenCalled();
 });
 
+test("quick CurseForge installs skip dependencies already installed from Modrinth", async () => {
+	await quickFixture();
+	await source("curseforge");
+	const project = state.items[0];
+	disk = [
+		file("fabric-api.jar", {
+			name: "Fabric API",
+			source: "modrinth",
+			project_id: "P7dR8mSH",
+		}),
+	];
+	getCurseForgeProjectFiles.mockResolvedValue([
+		{
+			id: 2,
+			fileName: "root.jar",
+			fileDate: "2026-01-01",
+			gameVersions: ["1.21.1", "Fabric"],
+			isAvailable: true,
+			releaseType: 1,
+			dependencies: [],
+		},
+	]);
+	api.resolveModDependencies.mockResolvedValue({
+		tree: [
+			dependency("42", {
+				source: "curseforge",
+				version_id: "2",
+				children: [
+					dependency("306612", {
+						source: "curseforge",
+						version_id: "3",
+						filename: "fabric-api.jar",
+						slug: "fabric-api",
+					}),
+				],
+			}),
+		],
+		conflicts: [],
+	});
+
+	await state.installQuick(project);
+
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["42"]);
+});
+
+test("quick CurseForge installs resolve missing download URLs before downloading", async () => {
+	await quickFixture();
+	await source("curseforge");
+	const project = state.items[0];
+	getCurseForgeProjectFiles.mockResolvedValue([
+		{
+			id: 2,
+			fileName: "root.jar",
+			fileDate: "2026-01-01",
+			gameVersions: ["1.21.1", "Fabric"],
+			isAvailable: true,
+			releaseType: 1,
+			dependencies: [],
+		},
+	]);
+	api.resolveModDependencies.mockResolvedValue({
+		tree: [
+			dependency("42", {
+				source: "curseforge",
+				version_id: "2",
+				filename: "root.jar",
+				download_url: null,
+				children: [
+					dependency("99", {
+						source: "curseforge",
+						version_id: "3",
+						filename: "library.jar",
+						download_url: null,
+					}),
+				],
+			}),
+		],
+		conflicts: [],
+	});
+	getCurseForgeFileDownloadUrl
+		.mockResolvedValueOnce("https://example.test/root.jar")
+		.mockResolvedValueOnce("https://example.test/library.jar");
+
+	await state.installQuick(project);
+
+	expect(getCurseForgeFileDownloadUrl.mock.calls).toEqual([
+		[42, 2, "root.jar"],
+		[99, 3, "library.jar"],
+	]);
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.url),
+	).toEqual([
+		"https://example.test/root.jar",
+		"https://example.test/library.jar",
+	]);
+});
+
 test("resource packs install directly without resolving mod dependencies", async () => {
 	const project = await quickFixture("resourcepacks");
 	getModrinthProjectVersions.mockResolvedValue([
