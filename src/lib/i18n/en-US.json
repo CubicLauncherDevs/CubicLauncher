@@ -1512,9 +1512,7 @@
 			"unidentified": "This file has not been linked to Modrinth or CurseForge yet. Its versions cannot be checked.",
 			"incompatible": "This version is not compatible with the instance's Minecraft version and loader.",
 			"busy": "Wait for the current mod operation to finish.",
-			"missingTarget": "The selection does not include a valid version of the mod.",
-			"previewTitle": "Change version of {title}",
-			"confirm": "Apply change ({count} files)"
+			"missingTarget": "The selection does not include a valid version of the mod."
 		},
 		"manage": {
 			"title": "Manage installed content",
@@ -1660,38 +1658,7 @@
 			"openOnModrinth": "Open on Modrinth",
 			"openOnCurseForge": "Open on CurseForge",
 			"noSelection": "Select a mod to view its details",
-			"by": "by",
-			"dependencies": {
-				"title": "Install {title}",
-				"resolving": "Resolving dependencies...",
-				"noDependencies": "No additional dependencies. {title} will be installed.",
-				"conflictsTitle": "Dependency conflicts",
-				"include": "Include",
-				"installed": "Installed",
-				"cancel": "Cancel",
-				"install": "Install {count} files",
-				"installSingle": "Install 1 file",
-				"conflictsBlocked": "Conflicts that block the install",
-				"requestedBy": "Requested by {names}",
-				"conflictType": {
-					"version_mismatch": "different version",
-					"incompatible": "incompatible",
-					"disabled": "disabled",
-					"unresolved": "no compatible version"
-				},
-				"conflictHint": {
-					"incompatible": "{name} is enabled and incompatible with this mod. Disable it to keep the game from failing.",
-					"disabled": "{name} is disabled. Enable it before installing.",
-					"version": "{name} is already installed with another version; it will be replaced by the required one.",
-					"versionInstalled": "{name} is installed with version {version} and this mod needs another one; it will be replaced."
-				},
-				"dependencyKind": {
-					"required": "required",
-					"optional": "optional",
-					"embedded": "embedded",
-					"incompatible": "incompatible"
-				}
-			}
+			"by": "by"
 		}
 	},
 	"diagnostics": {

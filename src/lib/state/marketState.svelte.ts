@@ -215,7 +215,6 @@ export function createMarketState(
 	);
 	let quickInstallPromise: Promise<void> | undefined;
 	let quickInstallController: AbortController | undefined;
-	let installPreviewController: AbortController | undefined;
 	let localOperationReport = $state<LocalOperationReport | null>(null);
 	let selectedId = $state<string | null>(null);
 	const detail = $state<MarketDetailState>({
@@ -283,8 +282,6 @@ export function createMarketState(
 	function resetState() {
 		quickInstallController?.abort();
 		quickInstallState = null;
-		installPreviewController?.abort();
-		installPreviewController = undefined;
 		hasModpack = false;
 		invalidateSearch();
 		detailGen++;
@@ -1066,54 +1063,111 @@ export function createMarketState(
 		return `${project.source}:${project.modrinthProjectId ?? project.curseforgeProjectId ?? project.id}`;
 	}
 
-	/**
-	 * Resolves what an install of `project` would download so the catalog can
-	 * preview it in the install menu without opening the project's detail pane.
-	 */
-	async function resolveInstallPreview(project: MarketProject) {
-		if (disposed) throw new DOMException("Market closed", "AbortError");
-		const id = instance.uuid;
-		const loader = filters.loader;
-		const gameVersion = filters.gameVersion;
-		installPreviewController?.abort();
-		const controller = new AbortController();
-		installPreviewController = controller;
-		const abandoned = () =>
-			disposed || controller.signal.aborted || id !== instance.uuid;
-		if (project.source !== "modrinth" && project.source !== "curseforge")
-			throw new Error(t("market.modVersions.unidentified"));
-		const versions = await projectVersions(
-			project,
-			loader,
-			gameVersion,
-			controller.signal,
-		);
-		if (abandoned()) throw new DOMException("Market closed", "AbortError");
-		const version = versions
-			.filter(
-				(candidate) =>
-					candidate.gameVersions.includes(gameVersion) &&
-					(!isModContent ||
-						candidate.loaders.some(
-							(value) =>
-								value.toLowerCase() === loader.toLowerCase(),
-						)),
-			)
-			.sort(
-				(a, b) =>
-					(Date.parse(b.datePublished) || 0) -
-					(Date.parse(a.datePublished) || 0),
-			)[0];
-		if (!version)
-			throw new Error(t("market.quickInstall.noCompatibleVersion"));
-		const resolution = await prepareInstall(project, version);
-		if (abandoned()) throw new DOMException("Market closed", "AbortError");
-		return {
-			version,
-			tree: resolution.tree,
-			conflicts: resolution.conflicts,
-			installedProjectIds: resolution.installedProjectIds,
+	function dependencyDownloadQueue(
+		resolution: DependencyResolutionResult,
+		installedProjectIds: Set<string>,
+	): ModDownloadInfo[] {
+		const queue: ModDownloadInfo[] = [];
+		const seen = new SvelteSet<string>();
+		const walk = (nodes: DependencyResolutionResult["tree"]) => {
+			for (const node of nodes) {
+				if (
+					node.kind === "incompatible" ||
+					node.kind === "embedded" ||
+					node.kind === "optional"
+				)
+					continue;
+				if (installedProjectIds.has(node.project_id)) {
+					walk(node.children);
+					continue;
+				}
+				if (!node.download_url || !node.filename) continue;
+				const filename = node.filename.toLowerCase();
+				if (!seen.has(filename)) {
+					seen.add(filename);
+					queue.push({
+						source: node.source,
+						url: node.download_url,
+						filename: node.filename,
+						projectTitle: node.title,
+						iconUrl: node.icon_url ?? undefined,
+						project_id: node.project_id,
+						version_id: node.version_id ?? undefined,
+					});
+				}
+				walk(node.children);
+			}
 		};
+		walk(resolution.tree);
+		return queue;
+	}
+
+	async function buildSingleDownload(
+		project: MarketProject,
+		version: MarketVersion,
+	): Promise<ModDownloadInfo | null> {
+		let url = version.primaryFileUrl;
+		const projectId =
+			project.source === "curseforge"
+				? (project.curseforgeProjectId ?? project.id)
+				: (project.modrinthProjectId ?? project.id);
+		if (project.source === "curseforge" && !url) {
+			url =
+				(await getCurseForgeFileDownloadUrl(
+					Number(projectId),
+					Number(version.id),
+				)) ?? "";
+		}
+		if (!url) return null;
+		return {
+			source: project.source === "curseforge" ? "curseforge" : "modrinth",
+			url,
+			filename: version.primaryFileName,
+			project_id: projectId,
+			version_id: version.id,
+		};
+	}
+
+	async function installVersion(
+		project: MarketProject,
+		version: MarketVersion,
+	) {
+		if (disposed) throw new DOMException("Market closed", "AbortError");
+		if (!isModContent) {
+			const single = await buildSingleDownload(project, version);
+			if (!single)
+				throw new Error(
+					t("market.quickInstall.noDownload", {
+						name: project.title,
+					}),
+				);
+			await confirmInstall(project, [single]);
+			return;
+		}
+
+		const resolution = await prepareInstall(project, version);
+		const source =
+			project.source === "curseforge" ? "curseforge" : "modrinth";
+		const projectId =
+			source === "curseforge"
+				? (project.curseforgeProjectId ?? project.id)
+				: (project.modrinthProjectId ?? project.id);
+		const queue = project.installed
+			? dependencyDownloadQueue(
+					resolution,
+					resolution.installedProjectIds,
+				)
+			: requiredDownloadQueue(resolution, resolution.installedMods, {
+					source,
+					project_id: projectId,
+					version_id: version.id,
+					kind: "required",
+				});
+		if (queue.length === 0)
+			throw new Error(
+				t("market.quickInstall.noDownload", { name: project.title }),
+			);
+		await confirmInstall(project, queue);
 	}
 
 	function installQuick(project: MarketProject): Promise<void> {
@@ -1960,8 +2014,6 @@ export function createMarketState(
 		quickInstallController?.abort();
 		quickInstallController = undefined;
 		quickInstallState = null;
-		installPreviewController?.abort();
-		installPreviewController = undefined;
 		detailController?.abort();
 		detailController = undefined;
 		scanAgain = false;
@@ -2011,7 +2063,7 @@ export function createMarketState(
 			return modUpdateReport;
 		},
 		installQuick,
-		resolveInstallPreview,
+		installVersion,
 		get quickInstallBusy() {
 			return quickInstallBusy;
 		},

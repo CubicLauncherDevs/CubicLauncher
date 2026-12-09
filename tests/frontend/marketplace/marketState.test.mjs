@@ -1644,46 +1644,47 @@ test("quick install downloads the newest compatible version and required depende
 	expect(state.quickInstallBusy).toBe(false);
 });
 
-test("install preview resolves the newest compatible version without downloading or navigating", async () => {
+test("detail install downloads the selected version with its required dependencies", async () => {
 	const project = await quickFixture();
-	getModrinthProjectVersions.mockResolvedValue([
-		modVersion("v3", "c".repeat(40), {
-			date_published: "2026-03-01T00:00:00Z",
-			loaders: ["forge"],
-		}),
-		modVersion("v1", "a".repeat(40), {
-			date_published: "2025-01-01T00:00:00Z",
-		}),
-		modVersion("v2", "b".repeat(40), {
-			date_published: "2025-02-01T00:00:00Z",
-		}),
-	]);
 	api.resolveModDependencies.mockResolvedValue({
 		conflicts: [],
-		tree: [dependency("quick", { children: [dependency("library")] })],
+		tree: [
+			dependency("quick", {
+				children: [
+					dependency("library"),
+					dependency("optional", { kind: "optional" }),
+					dependency("embedded", { kind: "embedded" }),
+				],
+			}),
+		],
 	});
-	const filters = snapshot(state.filters);
-	const searches = searchModrinth.mock.calls.length;
-	const preview = await state.resolveInstallPreview(project);
-	expect(preview.version.id).toBe("v2");
-	expect(preview.tree.map((node) => node.project_id)).toEqual(["quick"]);
-	expect(preview.conflicts).toEqual([]);
-	expect(state.selectedId).toBeNull();
-	expect(api.downloadMods).not.toHaveBeenCalled();
-	expect(getModrinthProject).not.toHaveBeenCalled();
-	expect(snapshot(state.filters)).toEqual(filters);
-	expect(searchModrinth.mock.calls.length).toBe(searches);
+	await state.installVersion(project, { id: "v2" });
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["quick", "library"]);
 });
 
-test("install preview reports when no version is compatible", async () => {
-	const project = await quickFixture();
-	getModrinthProjectVersions.mockResolvedValue([
-		modVersion("v1", "a".repeat(40), { loaders: ["forge"] }),
-	]);
-	await expect(state.resolveInstallPreview(project)).rejects.toThrow(
-		"market.quickInstall.noCompatibleVersion",
+test("detail install replaces the root and dependencies whose version changes", async () => {
+	const project = await selectOwnMod();
+	disk.push(
+		file("library.jar", { project_id: "library", version_id: "lib-old" }),
 	);
-	expect(state.selectedId).toBeNull();
+	api.resolveModDependencies.mockResolvedValueOnce({
+		conflicts: [],
+		tree: [
+			dependency("shared", {
+				version_id: "v2",
+				children: [dependency("library", { version_id: "lib-new" })],
+			}),
+		],
+	});
+	const version = state.detail.versions.find((entry) => entry.id === "v2");
+	await state.installVersion(project, version);
+	expect(
+		replaceInstanceMod.mock.calls[0][1].downloads.map(
+			(entry) => entry.project_id,
+		),
+	).toEqual(["shared", "library"]);
 });
 
 test("quick install reports missing compatible versions on the card and remains retryable", async () => {
