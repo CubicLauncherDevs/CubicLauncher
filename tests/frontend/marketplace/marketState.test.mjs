@@ -516,7 +516,7 @@ test("installed filters search filenames and select only matching enabled files"
 	expect(state.items).toHaveLength(1);
 });
 
-test("bulk actions limit concurrency, coalesce enrichment and scan only once", async () => {
+test("bulk actions run sequentially, coalesce enrichment and scan only once", async () => {
 	disk = Array.from({ length: 40 }, (_, i) => file(`${i}.jar`));
 	await start();
 	await source("local");
@@ -536,9 +536,9 @@ test("bulk actions limit concurrency, coalesce enrichment and scan only once", a
 	try {
 		const operation = state.manageLocal("delete");
 		expect(state.localOperationBusy).toBe(true);
-		await state.manageLocal("delete"); // A second click cannot start another pool.
+		await state.manageLocal("delete"); // A second click cannot start another batch.
 		await operation;
-		expect(peak).toBe(4);
+		expect(peak).toBe(1);
 		expect(deleteInstanceFile).toHaveBeenCalledTimes(40);
 		expect(scan.mock.calls.length - scans).toBe(1);
 		expect(state.localCount).toBe(0);
@@ -640,16 +640,15 @@ test("closing the instance view stops queued operations and prevents late rescan
 	await source("local");
 	state.selectAllLocal();
 	const gate = deferred();
-	for (let i = 0; i < 4; i++)
-		deleteInstanceFile.mockImplementationOnce(() => gate.promise);
+	deleteInstanceFile.mockImplementationOnce(() => gate.promise);
 	const scans = scan.mock.calls.length;
 	const operation = state.manageLocal("delete");
-	expect(deleteInstanceFile).toHaveBeenCalledTimes(4);
+	expect(deleteInstanceFile).toHaveBeenCalledTimes(1);
 	state.destroy();
 	expect(state.localOperationReport).toBeNull();
 	gate.resolve();
 	await operation;
-	expect(deleteInstanceFile).toHaveBeenCalledTimes(4);
+	expect(deleteInstanceFile).toHaveBeenCalledTimes(1);
 	expect(scan.mock.calls.length).toBe(scans);
 	expect(state.items).toHaveLength(0);
 });

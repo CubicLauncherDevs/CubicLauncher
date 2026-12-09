@@ -1693,20 +1693,20 @@ export function createMarketState(
 			succeeded: 0,
 			failures: [],
 		};
-		let next = 0;
-		// A bounded worker pool avoids flooding IPC and rescanning after each file.
-		async function worker() {
-			while (!disposed && next < filenames.length) {
-				const filename = filenames[next++];
+		try {
+			// The backend holds an exclusive per-instance files lock, so
+			// concurrent operations race and all but one fail.
+			for (const filename of filenames) {
+				if (disposed) break;
 				try {
 					if (isInstanceBusy())
 						throw new Error(t("errors.INST_BUSY"));
 					await operation(filename);
-					if (disposed) return;
+					if (disposed) break;
 					checkedFiles.delete(filename);
 					localOperationReport!.succeeded++;
 				} catch (error) {
-					if (disposed) return;
+					if (disposed) break;
 					localOperationReport!.failures.push({
 						filename,
 						error: String(error),
@@ -1714,11 +1714,6 @@ export function createMarketState(
 				}
 				localOperationReport!.completed++;
 			}
-		}
-		try {
-			await Promise.all(
-				Array.from({ length: Math.min(4, filenames.length) }, worker),
-			);
 			if (!disposed) {
 				await scanLocalItems(true);
 				if (selectedId && !items.some((item) => item.id === selectedId))
