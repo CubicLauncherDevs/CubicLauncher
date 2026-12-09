@@ -6,6 +6,8 @@ use crate::services::curseforge_api::{CurseForgeClient, CurseForgeFile, CurseFor
 
 const MODRINTH_API_BASE: &str = "https://api.modrinth.com/v2";
 const MAX_DEPENDENCY_DEPTH: u32 = 10;
+/// Root requests have no parent node but still need to pin their version.
+const ROOT_PARENT: usize = usize::MAX;
 /// Modrinth resolves `version_files` lookups in batches of this size.
 const MODRINTH_BATCH_SIZE: usize = 100;
 
@@ -629,6 +631,8 @@ impl Collector {
         let (index, is_new) = self.remember(DependencySource::Modrinth, project_id, role, depth);
         if let Some(parent) = parent {
             self.add_constraint(index, parent, pinned);
+        } else if let Some(pinned) = pinned {
+            self.add_constraint(index, ROOT_PARENT, Some(pinned));
         }
         if !is_new || role != NodeRole::Hard || depth > MAX_DEPENDENCY_DEPTH {
             return Ok(index);
@@ -722,6 +726,8 @@ impl Collector {
         let (index, is_new) = self.remember(DependencySource::Curseforge, &project_id, role, depth);
         if let Some(parent) = parent {
             self.add_constraint(index, parent, pinned.map(|id| id.to_string()).as_deref());
+        } else if let Some(file_id) = pinned {
+            self.add_constraint(index, ROOT_PARENT, Some(&file_id.to_string()));
         }
         if !is_new || role != NodeRole::Hard || depth > MAX_DEPENDENCY_DEPTH {
             return Ok(index);

@@ -139,6 +139,36 @@ fn select_modrinth_with_conflicting_parents_falls_back_to_newest() {
     assert_eq!(selected.id, "v2");
 }
 
+#[tokio::test]
+async fn collect_modrinth_pins_the_requested_root_version() {
+    let mut collector = Collector {
+        loader: "fabric".into(),
+        game_version: "1.20.1".into(),
+        ..Collector::default()
+    };
+    collector.modrinth.insert(
+        "root".into(),
+        candidates(vec![
+            modrinth_version("v2", "2026-02-01", vec![]),
+            modrinth_version("v1", "2026-01-01", vec![]),
+        ]),
+    );
+    collector.modrinth_projects.insert(
+        "root".into(),
+        ModrinthProjectBrief {
+            title: "Root".into(),
+            icon_url: None,
+        },
+    );
+
+    let index = collector
+        .collect_modrinth("root", NodeRole::Hard, 0, None, Some("v1"))
+        .await
+        .expect("node");
+
+    assert_eq!(collector.states[index].selected.as_deref(), Some("v1"));
+}
+
 #[test]
 fn unique_constraint_ids_ignores_duplicates_and_empty_pins() {
     let constraints = vec![
