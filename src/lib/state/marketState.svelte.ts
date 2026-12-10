@@ -18,7 +18,6 @@ import {
 	downloadMods,
 	downloadResourcePacks,
 	downloadShaderPacks,
-	resolveModDependencies,
 	type ModDownloadInfo,
 } from "#lib/api/cubicApi.js";
 import { registerModsRefreshCallback } from "#lib/api/launcherService.js";
@@ -45,21 +44,13 @@ import type {
 	CurseForgeProject,
 } from "#lib/types/types.js";
 import { InstState } from "#lib/types/types.js";
-import type {
-	DependencyRequest,
-	DependencyResolutionResult,
-} from "#lib/types/dependency.js";
 import { showWarning } from "#lib/state/state.svelte.js";
 import { t } from "#lib/i18n/index.js";
 import { createLocalModIcons } from "#lib/state/localModIcons.js";
-import {
-	projectAlias,
-	requiredDownloadQueue,
-} from "#lib/utils/marketQuickInstall.js";
+import { downloadQueue } from "#lib/utils/marketQuickInstall.js";
 import {
 	canUpdateOwnMod,
 	latestModUpdate,
-	requiredUpdateVersions,
 } from "#lib/utils/localModUpdates.js";
 import {
 	isPackProtected,
@@ -806,6 +797,7 @@ export function createMarketState(
 				detail.curseforgeDescription = description ?? "";
 
 				const installedFileId = project.curseforgeVersionId;
+				const distributionAllowed = full?.allowModDistribution ?? true;
 				detail.versions = files.map((f) =>
 					curseforgeVersionToMarket(
 						f,
@@ -813,6 +805,7 @@ export function createMarketState(
 							project.installed?.version_id ??
 							undefined,
 						project.installed?.sha1,
+						distributionAllowed,
 					),
 				);
 			} catch (e) {
@@ -917,16 +910,12 @@ export function createMarketState(
 		return status === InstState.Started || status === InstState.Starting;
 	}
 
+	/** The full single-mod queue for a mod, revalidated after any async work. */
 	async function prepareInstall(
 		project: MarketProject,
 		version: MarketVersion,
 		fromQuickInstall = false,
-	): Promise<
-		DependencyResolutionResult & {
-			installedProjectIds: Set<string>;
-			installedMods: ModDto[];
-		}
-	> {
+	): Promise<ModDownloadInfo[]> {
 		if (disposed) throw new DOMException("Market closed", "AbortError");
 		if (isInstanceBusy()) {
 			showWarning(t("errors.title"), t("errors.INST_BUSY"));
@@ -946,81 +935,52 @@ export function createMarketState(
 
 		const mods = await getInstanceMods(instance.uuid, false);
 		if (disposed) throw new DOMException("Market closed", "AbortError");
-		if (
-			isModContent &&
-			(isPackProtected(project.installed) ||
-				targetsProtectedMod(
-					mods,
-					project.installed?.filename ?? "",
-					project.modrinthProjectId ??
-						project.curseforgeProjectId ??
-						project.id,
-				))
-		)
-			throw new Error(t("modpack.protected"));
-		const installedProjectIds = new SvelteSet(
-			mods.map((m) => m.project_id).filter((id): id is string => !!id),
-		);
-
-		if (!isModContent) {
-			return {
-				tree: [],
-				conflicts: [],
-				installedProjectIds,
-				installedMods: mods,
-			};
-		}
-
+		// Updating an installed file is allowed even when the project forbids
+		// redistribution; only fresh installs are blocked.
+		if (!project.installed && version.redistributionAllowed === false)
+			throw new Error(t("market.quickInstall.noRedistribution"));
 		const source =
 			project.source === "curseforge" ? "curseforge" : "modrinth";
 		const projectId =
 			source === "curseforge"
 				? (project.curseforgeProjectId ?? project.id)
 				: (project.modrinthProjectId ?? project.id);
+		if (
+			isModContent &&
+			(isPackProtected(project.installed) ||
+				targetsProtectedMod(mods, version.primaryFileName, projectId))
+		)
+			throw new Error(t("modpack.protected"));
 
-		const request: DependencyRequest = {
+		let url = version.primaryFileUrl;
+		if (!url && source === "curseforge")
+			url = await getCurseForgeFileDownloadUrl(
+				Number(version.id),
+				version.primaryFileName,
+			);
+		if (disposed) throw new DOMException("Market closed", "AbortError");
+		if (!url || !version.primaryFileName)
+			throw new Error(
+				t("market.quickInstall.noDownload", { name: project.title }),
+			);
+		const file: ModDownloadInfo = {
 			source,
+			url,
+			filename: version.primaryFileName,
 			project_id: projectId,
 			version_id: version.id,
-			kind: "required",
 		};
-
-		const result = await resolveModDependencies(
-			[request],
-			filters.loader,
-			filters.gameVersion,
-			instance.uuid,
+		if (!isModContent) return [file];
+		return downloadQueue(
+			source,
+			{
+				project_id: projectId,
+				title: project.title,
+				icon_url: project.icon,
+			},
+			file,
+			mods,
 		);
-		if (disposed) throw new DOMException("Market closed", "AbortError");
-
-		if (project.installed) {
-			// An installed project only satisfies this preview when it has the
-			// exact requested version. Always include the root replacement.
-			installedProjectIds.clear();
-			const visit = (nodes: DependencyResolutionResult["tree"]) => {
-				for (const node of nodes) {
-					if (
-						node.project_id !== projectId &&
-						mods.some(
-							(mod) =>
-								mod.enabled &&
-								((mod.source === node.source &&
-									mod.project_id === node.project_id &&
-									mod.version_id === node.version_id) ||
-									(!!node.slug &&
-										mod.source !== node.source &&
-										projectAlias(mod.slug ?? mod.name) ===
-											projectAlias(node.slug))),
-						)
-					) {
-						installedProjectIds.add(node.project_id);
-					}
-					visit(node.children);
-				}
-			};
-			visit(result.tree);
-		}
-		return { ...result, installedProjectIds, installedMods: mods };
 	}
 
 	async function projectVersions(
@@ -1033,127 +993,44 @@ export function createMarketState(
 			project.modrinthProjectId ??
 			project.curseforgeProjectId ??
 			project.id;
-		return project.source === "curseforge"
-			? (
-					await getCurseForgeProjectFiles(
-						Number(projectId),
-						isModContent ? loader : "",
-						gameVersion,
-						signal,
-					)
+		if (project.source !== "curseforge")
+			return (
+				await getModrinthProjectVersions(
+					projectId,
+					isModContent ? loader : "",
+					gameVersion,
+					signal,
 				)
-					.filter((file) => file.isAvailable !== false)
-					.map((file) =>
-						curseforgeVersionToMarket(
-							file,
-							project.installed?.version_id ?? undefined,
-							project.installed?.sha1,
-						),
-					)
-			: (
-					await getModrinthProjectVersions(
-						projectId,
-						isModContent ? loader : "",
-						gameVersion,
-						signal,
-					)
-				).map((version) =>
-					modrinthVersionToMarket(
-						version,
-						project.installed?.version_id ?? undefined,
-						project.installed?.sha1,
-					),
-				);
+			).map((version) =>
+				modrinthVersionToMarket(
+					version,
+					project.installed?.version_id ?? undefined,
+					project.installed?.sha1,
+				),
+			);
+		const [files, full] = await Promise.all([
+			getCurseForgeProjectFiles(
+				Number(projectId),
+				isModContent ? loader : "",
+				gameVersion,
+				signal,
+			),
+			getCurseForgeProject(Number(projectId), signal),
+		]);
+		return files
+			.filter((file) => file.isAvailable !== false)
+			.map((file) =>
+				curseforgeVersionToMarket(
+					file,
+					project.installed?.version_id ?? undefined,
+					project.installed?.sha1,
+					full?.allowModDistribution ?? true,
+				),
+			);
 	}
 
 	function installKey(project: MarketProject) {
 		return `${project.source}:${project.modrinthProjectId ?? project.curseforgeProjectId ?? project.id}`;
-	}
-
-	function dependencyDownloadQueue(
-		resolution: DependencyResolutionResult,
-		installedProjectIds: Set<string>,
-	): ModDownloadInfo[] {
-		const queue: ModDownloadInfo[] = [];
-		const seen = new SvelteSet<string>();
-		const walk = (nodes: DependencyResolutionResult["tree"]) => {
-			for (const node of nodes) {
-				if (
-					node.kind === "incompatible" ||
-					node.kind === "embedded" ||
-					node.kind === "optional"
-				)
-					continue;
-				if (installedProjectIds.has(node.project_id)) {
-					walk(node.children);
-					continue;
-				}
-				if (!node.download_url || !node.filename) continue;
-				const filename = node.filename.toLowerCase();
-				if (!seen.has(filename)) {
-					seen.add(filename);
-					queue.push({
-						source: node.source,
-						url: node.download_url,
-						filename: node.filename,
-						projectTitle: node.title,
-						iconUrl: node.icon_url ?? undefined,
-						project_id: node.project_id,
-						version_id: node.version_id ?? undefined,
-					});
-				}
-				walk(node.children);
-			}
-		};
-		walk(resolution.tree);
-		return queue;
-	}
-
-	async function resolveCurseForgeDownloadUrls(
-		nodes: DependencyResolutionResult["tree"],
-	) {
-		for (const node of nodes) {
-			if (
-				node.source === "curseforge" &&
-				node.kind === "required" &&
-				!node.download_url &&
-				node.version_id
-			) {
-				const url = await getCurseForgeFileDownloadUrl(
-					Number(node.project_id),
-					Number(node.version_id),
-					node.filename,
-				);
-				if (url) node.download_url = url;
-			}
-			await resolveCurseForgeDownloadUrls(node.children);
-		}
-	}
-
-	async function buildSingleDownload(
-		project: MarketProject,
-		version: MarketVersion,
-	): Promise<ModDownloadInfo | null> {
-		let url = version.primaryFileUrl;
-		const projectId =
-			project.source === "curseforge"
-				? (project.curseforgeProjectId ?? project.id)
-				: (project.modrinthProjectId ?? project.id);
-		if (project.source === "curseforge" && !url) {
-			url =
-				(await getCurseForgeFileDownloadUrl(
-					Number(projectId),
-					Number(version.id),
-				)) ?? "";
-		}
-		if (!url) return null;
-		return {
-			source: project.source === "curseforge" ? "curseforge" : "modrinth",
-			url,
-			filename: version.primaryFileName,
-			project_id: projectId,
-			version_id: version.id,
-		};
 	}
 
 	async function installVersion(
@@ -1161,47 +1038,16 @@ export function createMarketState(
 		version: MarketVersion,
 	) {
 		if (disposed) throw new DOMException("Market closed", "AbortError");
-		if (!isModContent) {
-			const single = await buildSingleDownload(project, version);
-			if (!single)
-				throw new Error(
-					t("market.quickInstall.noDownload", {
-						name: project.title,
-					}),
-				);
-			await confirmInstall(project, [single]);
-			return;
-		}
-
-		const resolution = await prepareInstall(project, version);
-		await resolveCurseForgeDownloadUrls(resolution.tree);
-		const source =
-			project.source === "curseforge" ? "curseforge" : "modrinth";
-		const projectId =
-			source === "curseforge"
-				? (project.curseforgeProjectId ?? project.id)
-				: (project.modrinthProjectId ?? project.id);
-		const queue = project.installed
-			? dependencyDownloadQueue(
-					resolution,
-					resolution.installedProjectIds,
-				)
-			: requiredDownloadQueue(resolution, resolution.installedMods, {
-					source,
-					project_id: projectId,
-					version_id: version.id,
-					kind: "required",
-				});
-		if (queue.length === 0)
-			throw new Error(
-				t("market.quickInstall.noDownload", { name: project.title }),
-			);
-		await confirmInstall(project, queue);
+		await confirmInstall(project, await prepareInstall(project, version));
 	}
 
 	function installQuick(project: MarketProject): Promise<void> {
 		if (disposed) return Promise.resolve();
 		const key = installKey(project);
+		if (!project.installed && project.redistributionAllowed === false)
+			return Promise.reject(
+				new Error(t("market.quickInstall.noRedistribution")),
+			);
 		if (quickInstallPromise) {
 			return quickInstallState?.key === key
 				? quickInstallPromise
@@ -1275,54 +1121,9 @@ export function createMarketState(
 						t("market.quickInstall.noCompatibleVersion"),
 					);
 				assertAvailable();
-				let queue: ModDownloadInfo[];
-				if (isModContent) {
-					const resolution = await prepareInstall(
-						project,
-						version,
-						true,
-					);
-					if (abandoned()) return;
-					await resolveCurseForgeDownloadUrls(resolution.tree);
-					if (abandoned()) return;
-					queue = requiredDownloadQueue(
-						resolution,
-						resolution.installedMods,
-						{
-							source: project.source,
-							project_id: projectId,
-							version_id: version.id,
-							kind: "required",
-						},
-					);
-				} else {
-					// CurseForge files often omit a direct URL; resolve it on demand.
-					let url = version.primaryFileUrl;
-					if (!url && project.source === "curseforge")
-						url =
-							(await getCurseForgeFileDownloadUrl(
-								Number(projectId),
-								Number(version.id),
-								version.primaryFileName,
-							)) ?? "";
-					if (abandoned()) return;
-					if (!url || !version.primaryFileName)
-						throw new Error(
-							t("market.quickInstall.noDownload", {
-								name: project.title,
-							}),
-						);
-					queue = [
-						{
-							source: project.source,
-							project_id: projectId,
-							version_id: version.id,
-							url,
-							filename: version.primaryFileName,
-						},
-					];
-				}
-				// Revalidate after asynchronous dependency resolution. Newly installed
+				const queue = await prepareInstall(project, version, true);
+				if (abandoned()) return;
+				// Revalidate after the asynchronous URL lookup. Newly installed
 				// files must not be overwritten by this one-click operation.
 				const latest = await localLoader(id);
 				if (abandoned()) return;
@@ -1337,35 +1138,34 @@ export function createMarketState(
 					await scanLocalItems(true);
 					return;
 				}
-				for (const entry of queue) {
-					if (
-						targetsProtectedMod(
-							latest,
-							entry.filename,
-							entry.project_id,
-						)
+				const [entry] = queue;
+				if (
+					targetsProtectedMod(
+						latest,
+						entry.filename,
+						entry.project_id,
 					)
-						throw new Error(t("modpack.protected"));
-					if (
-						latest.some(
-							(mod) =>
-								mod.filename
-									.replace(/\.disabled$/i, "")
-									.toLowerCase() ===
-									entry.filename.toLowerCase() ||
-								(mod.source === entry.source &&
-									mod.project_id === entry.project_id),
-						)
-					) {
-						throw new Error(
-							t("market.quickInstall.fileExists", {
-								name: entry.filename,
-							}),
-						);
-					}
+				)
+					throw new Error(t("modpack.protected"));
+				if (
+					latest.some(
+						(mod) =>
+							mod.filename
+								.replace(/\.disabled$/i, "")
+								.toLowerCase() ===
+								entry.filename.toLowerCase() ||
+							(mod.source === entry.source &&
+								mod.project_id === entry.project_id),
+					)
+				) {
+					throw new Error(
+						t("market.quickInstall.fileExists", {
+							name: entry.filename,
+						}),
+					);
 				}
 				quickInstallState = { key, status: "installing", error: null };
-				if (queue.length) await downloadFn(id, queue);
+				await downloadFn(id, queue);
 				if (!abandoned()) await scanLocalItems(true);
 			} catch (cause) {
 				if (abandoned()) return;
@@ -1485,25 +1285,12 @@ export function createMarketState(
 						project_id: mod.project_id,
 						version_id: candidate.version.id,
 					};
-					const resolution = await resolveModDependencies(
-						[{ ...version, kind: "required" }],
-						loader,
-						gameVersion,
-						id,
-					);
-					if (disposed || cancelUpdates) break;
-					const downloads = requiredUpdateVersions(
-						resolution,
-						version,
-						fresh,
-					);
 					available();
 					modUpdateReport.phase = "updating";
 					const filename = await replaceInstanceMod(id, {
 						filename: mod.filename,
 						expected_sha1: mod.sha1,
 						target: version,
-						downloads,
 					});
 					if (disposed) return;
 					modUpdateReport.updated++;
@@ -1613,15 +1400,6 @@ export function createMarketState(
 			);
 			if (!targetVersion || !isVersionCompatible(targetVersion))
 				throw new Error(t("market.modVersions.incompatible"));
-			const downloads = queue.map((entry): ModVersionRef => {
-				if (!entry.project_id || !entry.version_id)
-					throw new Error(t("market.modVersions.missingTarget"));
-				return {
-					source: entry.source ?? source,
-					project_id: entry.project_id,
-					version_id: entry.version_id,
-				};
-			});
 			localOperationBusy = true;
 			try {
 				const filename = await replaceInstanceMod(instance.uuid, {
@@ -1632,7 +1410,6 @@ export function createMarketState(
 						project_id: projectId,
 						version_id: root.version_id,
 					},
-					downloads,
 				});
 				if (disposed) return;
 				checkedFiles.delete(installed.filename);

@@ -157,6 +157,7 @@ fn snapshot(id: &str, dir: &Path, include_icons: bool) -> Snapshot {
             project_id: source.project_id().map(str::to_string),
             version_id: source.version_id().map(str::to_owned),
             slug: source.slug().map(str::to_string),
+            redistribution_allowed: cached.is_none_or(|entry| entry.redistribution_allowed),
         });
         if exact.is_none() {
             result.missing.push(Work {
@@ -195,6 +196,7 @@ async fn enrich_local(dir: PathBuf, missing: Vec<Work>) -> Vec<(ModFile, PerFile
                     sha1: compute_file_sha1(&work.file.path).unwrap_or_default(),
                     metadata: AddonManager::get_mod_metadata_only(&work.file.path),
                     source: ModSource::Local,
+                    redistribution_allowed: true,
                 });
                 (work.file, entry)
             })
@@ -331,6 +333,7 @@ pub(super) async fn list(
             drop(files_guard);
             // Names and versions are ready before any network request finishes.
             notify(&id);
+            let owned_dir = dir.clone();
             let pending: Vec<_> = saved
                 .iter()
                 .filter(|(_, value)| {
@@ -349,6 +352,7 @@ pub(super) async fn list(
                         }
                         let _ = tokio::task::spawn_blocking(move || {
                             let _files_guard = files_guard;
+                            let dir = owned_dir;
                             let mut repo = ablage::Repo::open(repo_path(&dir));
                             for (file, value) in saved {
                                 let Some(remote) = resolved.get(&value.sha1) else {
@@ -381,6 +385,7 @@ pub(super) async fn list(
                     Err(error) => warn!("Mod source lookup: {error}"),
                 }
             }
+            mark_curseforge_redistribution(&handle, &dir).await;
             drop(guard);
             // A file changed while this scan was active: the next refresh can
             // now schedule its own enrichment rather than duplicate this one.
@@ -388,6 +393,85 @@ pub(super) async fn list(
         });
     }
     items
+}
+
+/// CurseForge only reveals `allowModDistribution` in project metadata, so the
+/// permission is cached per file to block installs the CDN would reject.
+async fn mark_curseforge_redistribution(handle: &InstanceHandle, dir: &Path) {
+    let owned_dir = dir.to_path_buf();
+    let Ok(files_guard) = handle.try_lock_files() else {
+        return;
+    };
+    let repo = ablage::Repo::open(repo_path(dir));
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => return warn!("Mod source cache: {error}"),
+    };
+    let mut pending = Vec::new();
+    for entry in entries.flatten() {
+        let Some(file) = mod_file(entry.path()) else {
+            continue;
+        };
+        let Some(cached) = cached_entry(&repo, &file.filename, file.fingerprint) else {
+            continue;
+        };
+        let ModSource::CurseForge { project_id, .. } = &cached.source else {
+            continue;
+        };
+        if cached.redistribution_allowed
+            && let Ok(project_id) = project_id.parse()
+        {
+            pending.push(project_id);
+        }
+    }
+    if pending.is_empty() {
+        return;
+    }
+    let projects =
+        match crate::services::curseforge_api::CurseForgeClient::from_settings_or_default()
+            .get_projects(&pending)
+            .await
+        {
+            Ok(projects) => projects,
+            Err(error) => return warn!("CurseForge project lookup: {error}"),
+        };
+    let restricted: HashSet<String> = projects
+        .into_iter()
+        .filter(|project| !project.allow_mod_distribution)
+        .map(|project| project.id.to_string())
+        .collect();
+    if restricted.is_empty() {
+        return;
+    }
+    let _files_guard = files_guard;
+    let _ = tokio::task::spawn_blocking(move || {
+        let dir = owned_dir;
+        let mut repo = ablage::Repo::open(repo_path(&dir));
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Some(file) = mod_file(entry.path()) else {
+                continue;
+            };
+            let Some(cached) = cached_entry(&repo, &file.filename, file.fingerprint) else {
+                continue;
+            };
+            let ModSource::CurseForge { ref project_id, .. } = cached.source else {
+                continue;
+            };
+            if !restricted.contains(project_id) || !cached.redistribution_allowed {
+                continue;
+            }
+            let mut updated = cached;
+            updated.redistribution_allowed = false;
+            put(&mut repo, &file, &updated);
+        }
+        if let Err(error) = repo.flush() {
+            warn!("Mod source cache: {error}");
+        }
+    })
+    .await;
 }
 
 #[derive(Deserialize, Clone)]

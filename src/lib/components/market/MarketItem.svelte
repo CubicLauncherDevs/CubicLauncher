@@ -169,7 +169,17 @@
 			{/if}
 		</div>
 
-		{#if project.installed}
+		{#if installError && project.source === "curseforge"}
+			<a
+				class="market-item-install-btn"
+				href={`https://www.curseforge.com/minecraft/mc-mods/${project.slug ?? project.id}/files`}
+				target="_blank"
+				rel="noopener noreferrer"
+				title={installError}
+			>
+				{t("market.manage.addFiles")}
+			</a>
+		{:else if project.installed}
 			<span class="market-item-installed-badge"
 				><Icon name="ui:check" size={12} />{t(
 					"market.item.installed",
@@ -409,6 +419,7 @@
 
 	.market-item-install-btn {
 		display: inline-flex;
+		text-decoration: none;
 		align-items: center;
 		justify-content: center;
 		gap: 6px;

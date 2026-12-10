@@ -95,6 +95,7 @@ fn mod_dto(filename: &str, sha1: &str) -> ModDto {
         project_id: None,
         version_id: None,
         slug: None,
+        redistribution_allowed: true,
         pack_name: None,
         pack_locked: false,
         pack_modified: false,

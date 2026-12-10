@@ -429,11 +429,7 @@ pub async fn inspect_archive(path: &Path) -> Result<PackState> {
                         .find(|h| h.algo == 1)
                         .map(|h| h.value.clone())
                         .unwrap_or_default(),
-                    downloads: vec![
-                        file.download_url
-                            .clone()
-                            .unwrap_or_else(|| curseforge_cdn_url(file.id, &file.file_name)),
-                    ],
+                    downloads: vec![curseforge_cdn_url(file.id, &file.file_name)],
                     size: file.file_length,
                 },
             );
@@ -619,6 +615,7 @@ fn cache_entry(
         sha1: file.sha1.clone(),
         metadata: super::AddonManager::get_mod_metadata_only(&path),
         source,
+        redistribution_allowed: true,
     };
     let Ok(data) = postcard::to_stdvec(&entry) else {
         return;

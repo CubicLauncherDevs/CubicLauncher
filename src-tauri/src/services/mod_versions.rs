@@ -1,7 +1,4 @@
 //! Verified, transactional version changes for user-installed mods.
-use super::dependency_resolver::{
-    self, DependencyKind, DependencyRequest, DependencySource, ResolvedDependency,
-};
 use super::modpack::{self, Result};
 use super::modpack_update;
 use super::{AddonManager, InstanceHandle, ModSource, compute_file_sha1, file_fingerprint};
@@ -9,6 +6,8 @@ use crate::commands::instance::mods::{PerFileCacheEntry, repo_path};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+const MODRINTH_API_BASE: &str = "https://api.modrinth.com/v2";
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct VersionRef {
@@ -22,7 +21,6 @@ pub struct ReplaceRequest {
     pub filename: String,
     pub expected_sha1: String,
     pub target: VersionRef,
-    pub downloads: Vec<VersionRef>,
 }
 
 struct RemoteFile {
@@ -38,14 +36,6 @@ struct InstalledFile {
     sha1: String,
     source: ModSource,
     ids: BTreeSet<String>,
-}
-
-fn provider(source: &str) -> Result<DependencySource> {
-    match source {
-        "modrinth" => Ok(DependencySource::Modrinth),
-        "curseforge" => Ok(DependencySource::Curseforge),
-        _ => Err("No se conoce el proveedor de este mod".into()),
-    }
 }
 
 fn text(value: &serde_json::Value, key: &str) -> Result<String> {
@@ -69,27 +59,28 @@ fn modrinth_compatible(data: &serde_json::Value, game: &zellkern::GameVersion) -
     })
 }
 
+/// CurseForge reports loaders inside `game_versions`; `modules` lists JAR
+/// entries instead, so it must not be used to detect the loader.
+fn curseforge_compatible(
+    file: &super::curseforge_api::CurseForgeFile,
+    game: &zellkern::GameVersion,
+) -> bool {
+    file.game_versions.iter().any(|v| v == &game.mc_version)
+        && file
+            .game_versions
+            .iter()
+            .any(|v| v.eq_ignore_ascii_case(game.loader.name()))
+}
+
 async fn remote_file(version: &VersionRef, game: &zellkern::GameVersion) -> Result<RemoteFile> {
-    let (filename, url, sha1, size, compatible) = match provider(&version.source)? {
-        DependencySource::Modrinth => {
-            let client = reqwest::Client::builder()
-                .user_agent(concat!("CubicLauncher/", env!("CARGO_PKG_VERSION")))
-                .timeout(std::time::Duration::from_secs(30))
-                .build()
-                .map_err(|e| e.to_string())?;
-            let data: serde_json::Value = client
-                .get(format!(
-                    "https://api.modrinth.com/v2/version/{}",
-                    urlencoding::encode(&version.version_id)
-                ))
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .error_for_status()
-                .map_err(|e| e.to_string())?
-                .json()
-                .await
-                .map_err(|e| e.to_string())?;
+    let (filename, url, sha1, size, compatible) = match version.source.as_str() {
+        "modrinth" => {
+            let url = format!(
+                "{}/version/{}",
+                MODRINTH_API_BASE,
+                urlencoding::encode(&version.version_id)
+            );
+            let data = crate::commands::market::get_json(&url).await?;
             if text(&data, "project_id")? != version.project_id {
                 return Err("La versión no pertenece al mod seleccionado".into());
             }
@@ -110,7 +101,7 @@ async fn remote_file(version: &VersionRef, game: &zellkern::GameVersion) -> Resu
                 compatible,
             )
         }
-        DependencySource::Curseforge => {
+        "curseforge" => {
             let file_id = version
                 .version_id
                 .parse()
@@ -124,25 +115,19 @@ async fn remote_file(version: &VersionRef, game: &zellkern::GameVersion) -> Resu
             {
                 return Err("La versión no pertenece al mod seleccionado".into());
             }
-            let compatible = file.game_versions.iter().any(|v| v == &game.mc_version)
-                && file
-                    .game_versions
-                    .iter()
-                    .any(|v| v.eq_ignore_ascii_case(game.loader.name()));
             (
                 file.file_name.clone(),
-                file.download_url.clone().unwrap_or_else(|| {
-                    super::curseforge_api::curseforge_cdn_url(file.id, &file.file_name)
-                }),
+                super::curseforge_api::curseforge_cdn_url(file.id, &file.file_name),
                 file.hashes
                     .iter()
                     .find(|h| h.algo == 1)
                     .map(|h| h.value.clone())
                     .ok_or("La versión no tiene hash SHA-1")?,
                 file.file_length,
-                compatible,
+                curseforge_compatible(file, game),
             )
         }
+        _ => return Err("No se conoce el proveedor de este mod".into()),
     };
     crate::core::validate_filename(&filename)?;
     if !filename.to_lowercase().ends_with(".jar")
@@ -165,40 +150,6 @@ async fn remote_file(version: &VersionRef, game: &zellkern::GameVersion) -> Resu
         sha1: sha1.to_ascii_lowercase(),
         size,
     })
-}
-
-fn node_ref(node: &ResolvedDependency) -> Result<VersionRef> {
-    Ok(VersionRef {
-        source: match node.source {
-            DependencySource::Modrinth => "modrinth",
-            DependencySource::Curseforge => "curseforge",
-        }
-        .into(),
-        project_id: node.project_id.clone(),
-        version_id: node.version_id.clone().ok_or("Dependencia sin versión")?,
-    })
-}
-
-fn required_versions(
-    nodes: &[ResolvedDependency],
-    selected: &BTreeSet<VersionRef>,
-    result: &mut BTreeSet<VersionRef>,
-) -> Result<()> {
-    for node in nodes {
-        if matches!(
-            node.kind,
-            DependencyKind::Incompatible | DependencyKind::Embedded
-        ) {
-            continue;
-        }
-        let version = node_ref(node)?;
-        if node.kind == DependencyKind::Optional && !selected.contains(&version) {
-            continue;
-        }
-        result.insert(version);
-        required_versions(&node.children, selected, result)?;
-    }
-    Ok(())
 }
 
 fn scan(root: &Path) -> Result<Vec<InstalledFile>> {
@@ -258,11 +209,11 @@ fn ensure_own(root: &Path, filename: &str) -> Result<()> {
     Ok(())
 }
 
-fn plan_changes(
+fn plan_change(
     root: &Path,
     stage: &Path,
     request: &ReplaceRequest,
-    files: &[RemoteFile],
+    file: &RemoteFile,
     installed: &[InstalledFile],
 ) -> Result<(String, BTreeMap<String, Option<PathBuf>>)> {
     let original = installed
@@ -276,147 +227,106 @@ fn plan_changes(
         );
     }
     ensure_own(root, &original.filename)?;
-    let mut operations = BTreeMap::new();
-    let mut result_name = original.filename.clone();
-    let mut destinations = BTreeSet::new();
-    let mut removed = BTreeSet::new();
-    for file in files {
-        let root_mod = file.version == request.target;
-        let ids = modpack_update::mod_ids(&stage.join(&file.filename));
-        let matches: Vec<_> = installed
-            .iter()
-            .filter(|old| {
-                (root_mod && old.filename == original.filename)
-                    || (old.source.source_str() == file.version.source
-                        && old.source.project_id() == Some(&file.version.project_id))
-                    || !ids.is_disjoint(&old.ids)
-                    || old.sha1 == file.sha1
-            })
-            .collect();
-        if matches.len() > 1 {
-            return Err(format!(
-                "Hay varias copias de {} instaladas; elegí cuál conservar antes de cambiar la versión",
-                file.version.project_id
-            ));
-        }
-        let old = matches.first().copied();
-        if root_mod && old.is_none_or(|old| old.filename != original.filename) {
-            return Err("La versión seleccionada no corresponde al archivo original".into());
-        }
-        if let Some(old) = old
-            && old.sha1 == file.sha1
-        {
-            if !root_mod && old.filename.ends_with(".disabled") {
-                return Err(format!("La dependencia {} está desactivada", old.filename));
-            }
-            continue;
-        }
-        if !request.downloads.contains(&file.version) {
-            return Err(format!(
-                "La dependencia {} necesita otra versión. Volvé a preparar el cambio.",
-                file.version.project_id
-            ));
-        }
-        if let Some(old) = old {
-            ensure_own(root, &old.filename)?;
-            if !root_mod && old.filename.ends_with(".disabled") {
-                return Err(format!("La dependencia {} está desactivada", old.filename));
-            }
-            if !removed.insert(old.filename.clone()) {
-                return Err("Dos dependencias intentan reemplazar el mismo archivo".into());
-            }
-        }
-        let disabled = root_mod && original.filename.ends_with(".disabled");
-        let filename = if disabled {
-            format!("{}.disabled", file.filename)
-        } else {
-            file.filename.clone()
-        };
-        ensure_own(root, &filename)?;
-        let destination = format!("mods/{filename}");
-        modpack::checked_path(root, &destination)?;
-        if !destinations.insert(filename.to_lowercase()) {
-            return Err("Dos versiones usan el mismo nombre de archivo".into());
-        }
-        if installed.iter().any(|f| {
+    if original.sha1 == file.sha1 {
+        return Ok((original.filename.clone(), BTreeMap::new()));
+    }
+    // A user-installed copy of the same project (or of the same JAR under
+    // another name) is replaced too; unrelated files are never touched.
+    let ids = modpack_update::mod_ids(&stage.join(&file.filename));
+    let mut matches = installed.iter().filter(|old| {
+        old.filename == original.filename
+            || (old.source.source_str() == file.version.source
+                && old.source.project_id() == Some(&file.version.project_id))
+            || !ids.is_disjoint(&old.ids)
+            || old.sha1 == file.sha1
+    });
+    let old = matches.next();
+    if matches.next().is_some() {
+        return Err(format!(
+            "Hay varias copias de {} instaladas; elegí cuál conservar antes de cambiar la versión",
+            file.version.project_id
+        ));
+    }
+    if let Some(old) = old
+        && old.filename != original.filename
+    {
+        ensure_own(root, &old.filename)?;
+    }
+    let disabled = original.filename.ends_with(".disabled");
+    let filename = if disabled {
+        format!("{}.disabled", file.filename)
+    } else {
+        file.filename.clone()
+    };
+    let destination = format!("mods/{filename}");
+    modpack::checked_path(root, &destination)?;
+    if filename != original.filename
+        && installed.iter().any(|f| {
             f.filename.eq_ignore_ascii_case(&filename)
                 && old.is_none_or(|old| old.filename != f.filename)
-        }) {
-            return Err(format!("Ya existe otro archivo llamado {filename}"));
-        }
-        if let Some(old) = old
-            && old.filename != filename
-        {
-            if old.filename.eq_ignore_ascii_case(&filename) {
-                return Err("Los nombres de archivo sólo difieren en mayúsculas".into());
-            }
-            operations.insert(format!("mods/{}", old.filename), None);
-        }
-        operations.insert(destination, Some(stage.join(&file.filename)));
-        if root_mod {
-            result_name = filename;
-        }
+        })
+    {
+        return Err(format!("Ya existe otro archivo llamado {filename}"));
     }
-    Ok((result_name, operations))
+    let mut operations = BTreeMap::new();
+    if let Some(old) = old
+        && old.filename != filename
+    {
+        if old.filename.eq_ignore_ascii_case(&filename) {
+            return Err("Los nombres de archivo sólo difieren en mayúsculas".into());
+        }
+        operations.insert(format!("mods/{}", old.filename), None);
+    }
+    operations.insert(destination, Some(stage.join(&file.filename)));
+    Ok((filename, operations))
 }
 
-fn cache_versions(
-    root: &Path,
-    files: &[RemoteFile],
-    installed_name: &str,
-    target: &VersionRef,
-) -> Result<()> {
+fn cache_version(root: &Path, file: &RemoteFile, installed_name: &str) -> Result<()> {
     let dir = root.join("mods");
     let mut repo = ablage::Repo::open(repo_path(&dir));
-    for file in files {
-        let name = if &file.version == target {
-            installed_name
-        } else {
-            &file.filename
-        };
-        let path = dir.join(name);
-        if !path.is_file() || compute_file_sha1(&path)? != file.sha1 {
-            continue;
+    let path = dir.join(installed_name);
+    if !path.is_file() || compute_file_sha1(&path)? != file.sha1 {
+        return Ok(());
+    }
+    let metadata = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+    let mut names = vec![installed_name];
+    // A disabled mod keeps its metadata under the base name but is listed
+    // under the `.disabled` filename.
+    if installed_name.starts_with(file.filename.as_str()) && installed_name != file.filename {
+        names.push(&file.filename);
+    }
+    let source = if file.version.source == "modrinth" {
+        ModSource::Modrinth {
+            project_id: file.version.project_id.clone(),
+            version_id: file.version.version_id.clone(),
+            slug: None,
         }
-        let metadata = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-        let mut names = vec![name];
-        // A disabled mod keeps its metadata under the base name but is listed
-        // under the `.disabled` filename.
-        if name != installed_name && installed_name.starts_with(name) {
-            names.push(installed_name);
+    } else {
+        ModSource::CurseForge {
+            project_id: file.version.project_id.clone(),
+            file_id: file.version.version_id.clone(),
         }
-        let source = if file.version.source == "modrinth" {
-            ModSource::Modrinth {
-                project_id: file.version.project_id.clone(),
-                version_id: file.version.version_id.clone(),
-                slug: None,
-            }
-        } else {
-            ModSource::CurseForge {
-                project_id: file.version.project_id.clone(),
-                file_id: file.version.version_id.clone(),
-            }
-        };
-        let entry = PerFileCacheEntry {
-            sha1: file.sha1.clone(),
-            metadata: AddonManager::get_mod_metadata_only(&path),
-            source,
-        };
-        let data = postcard::to_stdvec(&entry).map_err(|e| e.to_string())?;
-        for alias in names {
-            repo.put(
-                alias.to_string(),
-                ablage::Entry {
-                    version: 1,
-                    fingerprint: file_fingerprint(
-                        alias,
-                        &metadata.modified().map_err(|e| e.to_string())?,
-                        metadata.len(),
-                    ),
-                    data: data.clone(),
-                },
-            );
-        }
+    };
+    let entry = PerFileCacheEntry {
+        sha1: file.sha1.clone(),
+        metadata: AddonManager::get_mod_metadata_only(&path),
+        source,
+        redistribution_allowed: true,
+    };
+    let data = postcard::to_stdvec(&entry).map_err(|e| e.to_string())?;
+    for alias in names {
+        repo.put(
+            alias.to_string(),
+            ablage::Entry {
+                version: 1,
+                fingerprint: file_fingerprint(
+                    alias,
+                    &metadata.modified().map_err(|e| e.to_string())?,
+                    metadata.len(),
+                ),
+                data: data.clone(),
+            },
+        );
     }
     repo.flush().map_err(|e| e.to_string())
 }
@@ -425,9 +335,6 @@ pub async fn replace(handle: &InstanceHandle, request: ReplaceRequest) -> Result
     crate::core::validate_filename(&request.filename)?;
     if request.expected_sha1.len() != 40 {
         return Err("Esperá a que se identifique el archivo instalado y actualizá la lista".into());
-    }
-    if request.downloads.is_empty() || !request.downloads.contains(&request.target) {
-        return Err("La selección no incluye la nueva versión del mod".into());
     }
     let root = handle.get_instance_dir().await;
     let game = zellkern::GameVersion::from_version_id(&handle.get_version().await);
@@ -439,55 +346,22 @@ pub async fn replace(handle: &InstanceHandle, request: ReplaceRequest) -> Result
     })
     .await
     .map_err(|e| e.to_string())??;
-    let result = dependency_resolver::resolve_dependencies(
-        vec![DependencyRequest {
-            source: provider(&request.target.source)?,
-            project_id: request.target.project_id.clone(),
-            version_id: Some(request.target.version_id.clone()),
-            kind: DependencyKind::Required,
-        }],
-        game.loader.name().into(),
-        game.mc_version.clone(),
-        Vec::new(),
-    )
-    .await?;
-    if !result.conflicts.is_empty() {
-        return Err("Las dependencias solicitan versiones incompatibles entre sí".into());
-    }
-    let selected: BTreeSet<_> = request.downloads.iter().cloned().collect();
-    let mut needed = BTreeSet::new();
-    required_versions(&result.tree, &selected, &mut needed)?;
-    if !needed.contains(&request.target) || !selected.is_subset(&needed) {
-        return Err("La selección de dependencias no coincide con la versión elegida".into());
-    }
-    let mut files = Vec::new();
-    for version in needed {
-        files.push(remote_file(&version, &game).await?);
-    }
+    let file = remote_file(&request.target, &game).await?;
     let stage = tempfile::Builder::new()
         .prefix(".mod-version-")
         .tempdir()
         .map_err(|e| e.to_string())?;
-    let mut names = BTreeSet::new();
-    let mut items = Vec::new();
-    for file in &files {
-        if !names.insert(file.filename.to_lowercase()) {
-            return Err("Dos dependencias usan el mismo nombre de archivo".into());
-        }
-        items.push(
-            aqua::DownloadItemSpec::new(
-                file.url.clone(),
-                stage.path().join(&file.filename),
-                &file.filename,
-            )
-            .with_hash(&file.sha1)
-            .with_size(file.size),
-        );
-    }
+    let item = aqua::DownloadItemSpec::new(
+        file.url.clone(),
+        stage.path().join(&file.filename),
+        &file.filename,
+    )
+    .with_hash(&file.sha1)
+    .with_size(file.size);
     let dm = aqua::DownloadManager::new(crate::core::PathManager::get().get_shared_dir());
     dm.prepare_batch(Box::new(aqua::GenericBatch::new(
         format!("mod-version-{}", handle.uuid),
-        items,
+        vec![item],
     )))
     .await
     .map_err(|e| e.to_string())?
@@ -495,16 +369,14 @@ pub async fn replace(handle: &InstanceHandle, request: ReplaceRequest) -> Result
     .await
     .map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(move || {
-        for file in &files {
-            let path = stage.path().join(&file.filename);
-            if compute_file_sha1(&path)? != file.sha1
-                || std::fs::metadata(&path).map_err(|e| e.to_string())?.len() != file.size
-            {
-                return Err(format!(
-                    "La descarga de {} no coincide con su manifiesto",
-                    file.filename
-                ));
-            }
+        let path = stage.path().join(&file.filename);
+        if compute_file_sha1(&path)? != file.sha1
+            || std::fs::metadata(&path).map_err(|e| e.to_string())?.len() != file.size
+        {
+            return Err(format!(
+                "La descarga de {} no coincide con su manifiesto",
+                file.filename
+            ));
         }
         let fresh = scan(&root)?;
         if fresh.len() != installed.len()
@@ -519,7 +391,7 @@ pub async fn replace(handle: &InstanceHandle, request: ReplaceRequest) -> Result
                     .into(),
             );
         }
-        let (name, operations) = plan_changes(&root, stage.path(), &request, &files, &fresh)?;
+        let (name, operations) = plan_change(&root, stage.path(), &request, &file, &fresh)?;
         if !operations.is_empty() {
             if root.join(modpack_update::JOURNAL_DIR).exists() {
                 return Err("Hay una operación pendiente de recuperación".into());
@@ -535,7 +407,7 @@ pub async fn replace(handle: &InstanceHandle, request: ReplaceRequest) -> Result
                 });
             }
         }
-        if let Err(error) = cache_versions(&root, &files, &name, &request.target) {
+        if let Err(error) = cache_version(&root, &file, &name) {
             tracing::warn!(%error, "Mod installed; metadata will be rebuilt");
         }
         Ok(name)

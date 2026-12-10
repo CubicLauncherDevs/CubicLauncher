@@ -290,25 +290,6 @@ pub async fn get_curseforge_project_files(
 }
 
 #[tauri::command]
-pub async fn get_curseforge_file_download_url(
-    mod_id: u32,
-    file_id: u32,
-    file_name: String,
-) -> Result<String, String> {
-    let client = CurseForgeClient::from_settings_or_default();
-    client
-        .get_file_download_url(mod_id, file_id)
-        .await
-        .or_else(|e| {
-            tracing::warn!(
-                mod_id,
-                file_id,
-                file_name = %file_name,
-                error = %e,
-                "CurseForge official download URL failed, falling back to CDN"
-            );
-            Ok(crate::services::curseforge_api::curseforge_cdn_url(
-                file_id, &file_name,
-            ))
-        })
+pub fn get_curseforge_file_download_url(file_id: u32, file_name: String) -> String {
+    crate::services::curseforge_api::curseforge_cdn_url(file_id, &file_name)
 }

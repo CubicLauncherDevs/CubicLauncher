@@ -35,6 +35,7 @@ export interface MarketProject {
 	hasUpdate?: boolean;
 	disabled?: boolean;
 	hasRemoteData?: boolean;
+	redistributionAllowed?: boolean;
 }
 
 export interface MarketVersion {
@@ -48,6 +49,8 @@ export interface MarketVersion {
 	isInstalled: boolean;
 	primaryFileUrl: string;
 	primaryFileName: string;
+	/** CurseForge keeps the file off the CDN when the author forbids redistribution. */
+	redistributionAllowed: boolean;
 	dependencies: MarketDependency[];
 }
 
@@ -130,6 +133,7 @@ export function curseforgeVersionToMarket(
 	file: CurseForgeFile,
 	installedFileId?: string | number,
 	installedSha1?: string,
+	distributionAllowed = true,
 ): MarketVersion {
 	return {
 		id: String(file.id),
@@ -156,6 +160,7 @@ export function curseforgeVersionToMarket(
 					file.id === Number(installedFileId),
 		primaryFileUrl: file.downloadUrl ?? "",
 		primaryFileName: file.fileName,
+		redistributionAllowed: distributionAllowed,
 		dependencies: [],
 	};
 }
@@ -183,6 +188,7 @@ export function localModToMarket(mod: ModDto): MarketProject {
 		disabled: !mod.enabled,
 		hasRemoteData: source !== "local",
 		slug: mod.slug ?? undefined,
+		redistributionAllowed: mod.redistribution_allowed,
 	};
 }
 
@@ -270,6 +276,7 @@ export function modrinthVersionToMarket(
 			: version.id === installedVersionId,
 		primaryFileUrl: primaryFile?.url ?? "",
 		primaryFileName: primaryFile?.filename ?? "",
+		redistributionAllowed: true,
 		dependencies: (version.dependencies ?? []).map(
 			modrinthDependencyToMarket,
 		),

@@ -56,6 +56,7 @@ export interface ModDto {
 	source: string;
 	project_id: string | null;
 	slug: string | null;
+	redistribution_allowed: boolean;
 }
 export interface InstancesPollingPayload {
 	running: string[];
@@ -570,6 +571,7 @@ export interface CurseForgeProject {
 	dateCreated: string;
 	dateModified: string;
 	isAvailable: boolean;
+	allowModDistribution?: boolean;
 	latestFiles: CurseForgeFile[];
 	latestFilesIndexes: {
 		gameVersion: string;

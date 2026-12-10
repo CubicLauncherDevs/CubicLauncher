@@ -12,6 +12,5 @@ export const replaceInstanceMod = (
 		filename: string;
 		expected_sha1: string;
 		target: ModVersionRef;
-		downloads: ModVersionRef[];
 	},
 ) => invoke<string>("replace_instance_mod", { id, request });

@@ -173,6 +173,7 @@ async fn download_mods_inner(
             sha1: sha1.clone(),
             metadata: metadata.clone(),
             source,
+            redistribution_allowed: true,
         };
 
         if let Ok(data) = postcard::to_stdvec(&entry)

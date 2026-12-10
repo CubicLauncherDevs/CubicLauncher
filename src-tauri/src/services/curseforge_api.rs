@@ -296,8 +296,6 @@ pub enum CurseForgeError {
     },
     #[error("Failed to parse response: {0}")]
     Parse(#[from] serde_json::Error),
-    #[error("Download URL not found")]
-    DownloadUrlNotFound,
 }
 
 impl From<CurseForgeError> for String {
@@ -690,37 +688,6 @@ impl CurseForgeClient {
         Ok(files)
     }
 
-    pub async fn get_file_download_url(
-        &self,
-        mod_id: u32,
-        file_id: u32,
-    ) -> Result<String, CurseForgeError> {
-        let url = format!(
-            "{}/mods/{}/files/{}/download-url",
-            CURSEFORGE_API_BASE, mod_id, file_id
-        );
-        let cache_key = format!("download-url-{}-{}", mod_id, file_id);
-        if let Some(cached) = CACHE.get(&cache_key)
-            && let Ok(s) = serde_json::from_slice::<String>(&cached)
-        {
-            return Ok(s);
-        }
-
-        let resp: serde_json::Value = self.get_json(&url).await?;
-        let download_url = resp
-            .pointer("/data")
-            .and_then(|v| v.as_str())
-            .map(String::from)
-            .ok_or(CurseForgeError::DownloadUrlNotFound)?;
-
-        if !download_url.is_empty()
-            && let Ok(data) = serde_json::to_vec(&download_url)
-        {
-            CACHE.set(cache_key, data.into());
-        }
-        Ok(download_url)
-    }
-
     pub async fn get_mod_files(
         &self,
         file_ids: &[u32],
@@ -755,9 +722,6 @@ impl CurseForgeClient {
     }
 }
 
-/// Builds a fallback CDN download URL for a CurseForge file using its
-/// file ID and file name. This is used when the official download-url
-/// endpoint returns 403 or no URL.
 pub fn curseforge_cdn_url(file_id: u32, file_name: &str) -> String {
     let id_str = file_id.to_string();
     let (part1, part2) = if id_str.len() > 4 {

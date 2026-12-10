@@ -1483,11 +1483,9 @@
 			"installing": "Instalando…",
 			"retry": "Reintentar",
 			"noCompatibleVersion": "No hay una versión compatible con el Minecraft y el loader de esta instancia.",
+			"noRedistribution": "El autor de este mod no permite descargarlo desde otro launcher. Descarganlo desde CurseForge e importalo con «Añadir archivos».",
 			"noDownload": "No se pudo obtener la descarga de {name}.",
 			"fileExists": "Ya existe {name}. Actualizá la lista o revisá las versiones instaladas.",
-			"disabledDependency": "La dependencia {name} está desactivada. Activala antes de instalar.",
-			"conflict": "Este mod es incompatible con {name}, que ya está instalado.",
-			"dependencyConflict": "Las dependencias solicitan versiones incompatibles. Revisá el detalle del mod.",
 			"instanceChanged": "La versión de la instancia cambió. Volvé a intentar la instalación."
 		},
 		"modVersions": {
@@ -1498,7 +1496,7 @@
 			"checkingFile": "Buscando versiones de {name}",
 			"updatingFile": "Actualizando {name}",
 			"batchResult": "Actualizados: {updated} · Al día: {current} · Omitidos: {skipped} · Fallidos: {failed}",
-			"skippedHint": "Se omiten mods del pack, archivos sin proveedor identificado, versiones sin actualización compatible y tareas canceladas.",
+			"skippedHint": "Se omiten mods del pack, archivos sin proveedor identificado, versiones sin actualización compatible y tareas canceladas. Las dependencias se instalan desde la página del mod.",
 			"cancelPending": "Cancelar pendientes",
 			"cancelled": "Se cancelaron las actualizaciones pendientes.",
 			"duplicateProject": "Hay varias versiones de este mod instaladas. Elegí cuál conservar antes de actualizar.",

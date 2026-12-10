@@ -125,11 +125,13 @@ const searchModrinth = mock(async (..._args) => result("modrinth"));
 const searchCurseForge = mock(async (..._args) => result("curseforge", "42"));
 const getModrinthProject = mock(async (_id) => null);
 const getModrinthProjectVersions = mock(async (..._args) => []);
-const getCurseForgeProject = mock(async (_id) => null);
+const getCurseForgeProject = mock(async (_id) => ({
+	allowModDistribution: true,
+}));
 const getCurseForgeProjectFiles = mock(async (..._args) => []);
 const getCurseForgeProjectDescription = mock(async (_id) => "description");
 const getCurseForgeFileDownloadUrl = mock(
-	async (_id, _fileId) => "https://example.com/file.zip",
+	async (_fileId, _fileName) => "https://example.com/file.zip",
 );
 const deleteInstanceFile = mock(async (_uuid, _dir, filename) => {
 	disk = disk.filter((entry) => entry.filename !== filename);
@@ -168,7 +170,6 @@ const api = {
 	downloadMods: mock(async () => {}),
 	downloadResourcePacks: mock(async () => {}),
 	downloadShaderPacks: mock(async () => {}),
-	resolveModDependencies: mock(async () => ({ tree: [], conflicts: [] })),
 };
 mock.module(`${lib}/api/cubicApi`, () => api);
 mock.module(`${lib}/api/modpackApi`, () => ({ getInstanceModpack }));
@@ -238,9 +239,9 @@ beforeEach(() => {
 	scan.mockReset().mockImplementation(async () => structuredClone(disk));
 	getModrinthProjectVersions.mockReset().mockResolvedValue([]);
 	getCurseForgeProjectFiles.mockReset().mockResolvedValue([]);
-	api.resolveModDependencies
+	getCurseForgeProject
 		.mockReset()
-		.mockResolvedValue({ tree: [], conflicts: [] });
+		.mockResolvedValue({ allowModDistribution: true });
 	api.downloadMods.mockReset().mockResolvedValue(undefined);
 	api.downloadResourcePacks.mockReset().mockResolvedValue(undefined);
 	api.downloadShaderPacks.mockReset().mockResolvedValue(undefined);
@@ -334,10 +335,9 @@ test("corrupt mod metadata surfaces scan errors and blocks install preparation",
 	await expect(
 		state.prepareInstall(
 			{ id: "project", source: "modrinth" },
-			{ id: "v2" },
+			{ id: "v2", redistributionAllowed: true },
 		),
 	).rejects.toThrow("Corrupt pack metadata");
-	expect(api.resolveModDependencies).not.toHaveBeenCalled();
 	expect(api.downloadMods).not.toHaveBeenCalled();
 });
 
@@ -1488,39 +1488,6 @@ test("version changes reject incompatible targets and pack-owned mods even after
 	expect(replaceInstanceMod).not.toHaveBeenCalled();
 });
 
-test("replacement preview includes the root and dependencies whose installed version differs", async () => {
-	const project = await selectOwnMod();
-	disk.push(
-		file("library.jar", { project_id: "library", version_id: "lib-old" }),
-	);
-	api.resolveModDependencies.mockResolvedValueOnce({
-		conflicts: [],
-		tree: [
-			{
-				source: "modrinth",
-				project_id: "shared",
-				version_id: "v2",
-				kind: "required",
-				children: [
-					{
-						source: "modrinth",
-						project_id: "library",
-						version_id: "lib-new",
-						kind: "required",
-						children: [],
-					},
-				],
-			},
-		],
-	});
-	const result = await state.prepareInstall(
-		project,
-		state.detail.versions.find((v) => v.id === "v2"),
-	);
-	expect(result.installedProjectIds.has("shared")).toBe(false);
-	expect(result.installedProjectIds.has("library")).toBe(false);
-});
-
 test("finishing a replacement after destroy does not refresh the previous instance", async () => {
 	const project = await selectOwnMod();
 	const pending = deferred();
@@ -1543,72 +1510,34 @@ test("finishing a replacement after destroy does not refresh the previous instan
 	expect(state.items).toHaveLength(0);
 });
 
-function dependency(id, overrides = {}) {
-	return {
-		source: "modrinth",
-		project_id: id,
-		version_id: "v2",
-		title: id,
-		icon_url: null,
-		filename: `${id}.jar`,
-		download_url: `https://example.test/${id}.jar`,
-		kind: "required",
-		depth: 0,
-		children: [],
-		...overrides,
-	};
-}
-
 async function quickFixture(content = "mods") {
 	disk = [];
 	searchModrinth.mockResolvedValue(result("modrinth", "quick"));
 	getModrinthProjectVersions.mockResolvedValue([
 		modVersion("v2", "b".repeat(40)),
 	]);
-	api.resolveModDependencies.mockResolvedValue({
-		tree: [dependency("quick")],
-		conflicts: [],
-	});
 	await start(content);
 	return state.items[0];
 }
 
-test("quick install downloads the newest compatible version and required dependencies without selecting details", async () => {
+test("quick install downloads the newest compatible version without selecting details", async () => {
 	const project = await quickFixture();
-	disk = [
-		file("provided.jar", {
-			project_id: "provided",
-			pack_name: "Pack",
-			pack_locked: true,
-		}),
-	];
 	getModrinthProjectVersions.mockResolvedValue([
 		modVersion("v3", "c".repeat(40), {
 			date_published: "2026-03-01T00:00:00Z",
 			loaders: ["forge"],
 		}),
 		modVersion("v1", "a".repeat(40)),
-		modVersion("v2", "b".repeat(40)),
+		modVersion("v2", "b".repeat(40), {
+			files: [
+				{
+					primary: true,
+					filename: "quick-v2.jar",
+					url: "https://example.test/quick-v2.jar",
+				},
+			],
+		}),
 	]);
-	api.resolveModDependencies.mockResolvedValue({
-		conflicts: [],
-		tree: [
-			dependency("quick", {
-				children: [
-					dependency("library"),
-					dependency("provided", {
-						children: [dependency("nested")],
-					}),
-					dependency("optional", {
-						kind: "optional",
-						children: [dependency("optional-child")],
-					}),
-					dependency("embedded", { kind: "embedded" }),
-					dependency("absent", { kind: "incompatible" }),
-				],
-			}),
-		],
-	});
 	api.downloadMods.mockImplementation(async (_id, queue) => {
 		disk.push(
 			...queue.map((entry) =>
@@ -1624,17 +1553,16 @@ test("quick install downloads the newest compatible version and required depende
 	const revision = state.resultsRevision;
 	const searches = searchModrinth.mock.calls.length;
 	await state.installQuick(project);
-	expect(api.resolveModDependencies.mock.calls[0][0]).toEqual([
+	expect(api.downloadMods.mock.calls[0][1]).toEqual([
 		{
 			source: "modrinth",
 			project_id: "quick",
 			version_id: "v2",
-			kind: "required",
+			url: "https://example.test/quick-v2.jar",
+			filename: "quick-v2.jar",
+			projectTitle: "quick",
 		},
 	]);
-	expect(
-		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
-	).toEqual(["quick", "library", "nested"]);
 	expect(state.selectedId).toBeNull();
 	expect(getModrinthProject).not.toHaveBeenCalled();
 	expect(snapshot(state.filters)).toEqual(filters);
@@ -1644,47 +1572,37 @@ test("quick install downloads the newest compatible version and required depende
 	expect(state.quickInstallBusy).toBe(false);
 });
 
-test("detail install downloads the selected version with its required dependencies", async () => {
+test("detail install downloads only the selected version", async () => {
 	const project = await quickFixture();
-	api.resolveModDependencies.mockResolvedValue({
-		conflicts: [],
-		tree: [
-			dependency("quick", {
-				children: [
-					dependency("library"),
-					dependency("optional", { kind: "optional" }),
-					dependency("embedded", { kind: "embedded" }),
-				],
-			}),
-		],
+	await state.installVersion(project, {
+		id: "v2",
+		primaryFileUrl: "https://example.test/v2.jar",
+		primaryFileName: "v2.jar",
+		redistributionAllowed: true,
 	});
-	await state.installVersion(project, { id: "v2" });
-	expect(
-		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
-	).toEqual(["quick", "library"]);
+	expect(api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id)).toEqual(
+		["quick"],
+	);
 });
 
-test("detail install replaces the root and dependencies whose version changes", async () => {
+test("detail install replaces the installed file with the selected version", async () => {
 	const project = await selectOwnMod();
-	disk.push(
-		file("library.jar", { project_id: "library", version_id: "lib-old" }),
-	);
-	api.resolveModDependencies.mockResolvedValueOnce({
-		conflicts: [],
-		tree: [
-			dependency("shared", {
-				version_id: "v2",
-				children: [dependency("library", { version_id: "lib-new" })],
-			}),
-		],
-	});
 	const version = state.detail.versions.find((entry) => entry.id === "v2");
+	replaceInstanceMod.mockImplementationOnce(async () => {
+		disk[0] = file("v2.jar.disabled", {
+			enabled: false,
+			sha1: "b".repeat(40),
+			version_id: "v2",
+		});
+		return "v2.jar.disabled";
+	});
 	await state.installVersion(project, version);
-	expect(
-		replaceInstanceMod.mock.calls[0][1].downloads.map(
-			(entry) => entry.project_id,
-		),
-	).toEqual(["shared", "library"]);
+	expect(replaceInstanceMod.mock.calls[0][1]).toEqual({
+		filename: "old.jar.disabled",
+		expected_sha1: "a".repeat(40),
+		target: { source: "modrinth", project_id: "shared", version_id: "v2" },
+	});
+	expect(api.downloadMods).not.toHaveBeenCalled();
 });
 
 test("quick install reports missing compatible versions on the card and remains retryable", async () => {
@@ -1747,13 +1665,13 @@ test("quick install errors restore the button without marking the mod as install
 
 test("quick install survives catalog navigation without changing the selected provider", async () => {
 	const project = await quickFixture();
-	const resolution = deferred();
-	api.resolveModDependencies.mockImplementationOnce(() => resolution.promise);
+	const downloaded = deferred();
+	api.downloadMods.mockImplementationOnce(() => downloaded.promise);
 	const installing = state.installQuick(project);
 	await settle();
 	state.setSource("curseforge");
 	await settle();
-	resolution.resolve({ tree: [dependency("quick")], conflicts: [] });
+	downloaded.resolve();
 	await installing;
 	expect(state.filters.source).toBe("curseforge");
 	expect(state.selectedId).toBeNull();
@@ -1771,7 +1689,6 @@ test("destroying the market cancels quick-install version lookup before download
 	expect(signal.aborted).toBe(true);
 	versions.resolve([modVersion("v2", "b")]);
 	await installing;
-	expect(api.resolveModDependencies).not.toHaveBeenCalled();
 	expect(api.downloadMods).not.toHaveBeenCalled();
 	expect(state.items).toHaveLength(0);
 });
@@ -1791,58 +1708,47 @@ test("destroying during a confirmed quick download does not reactivate the old c
 	expect(state.items).toHaveLength(0);
 });
 
-test("quick install refuses conflicts, disabled dependencies and filename collisions", async () => {
+test("quick install refuses files whose name already exists", async () => {
 	const project = await quickFixture();
-	disk = [
-		file("library.jar.disabled", { project_id: "library", enabled: false }),
-	];
-	api.resolveModDependencies.mockResolvedValue({
-		tree: [dependency("quick", { children: [dependency("library")] })],
-		conflicts: [],
-	});
-	await expect(state.installQuick(project)).rejects.toThrow(
-		"market.quickInstall.disabledDependency",
-	);
-	disk = [file("quick.jar", { source: "local", project_id: null })];
-	api.resolveModDependencies.mockResolvedValue({
-		tree: [dependency("quick")],
-		conflicts: [],
-	});
+	disk = [file("v2.jar", { source: "local", project_id: null })];
 	await expect(state.installQuick(project)).rejects.toThrow(
 		"market.quickInstall.fileExists",
 	);
-	disk = [];
-	api.resolveModDependencies.mockResolvedValue({
-		tree: [dependency("quick")],
-		conflicts: [
-			{ source: "modrinth", project_id: "quick", requested_versions: [] },
-		],
-	});
+	disk = [file("v2.jar.disabled", { enabled: false })];
 	await expect(state.installQuick(project)).rejects.toThrow(
-		"market.quickInstall.dependencyConflict",
+		"market.quickInstall.fileExists",
 	);
 	expect(api.downloadMods).not.toHaveBeenCalled();
 });
 
-test("quick install checks running status again after asynchronous resolution", async () => {
-	const project = await quickFixture();
-	const resolution = deferred();
-	api.resolveModDependencies.mockImplementationOnce(() => resolution.promise);
-	const installing = state.installQuick(project);
+test("quick install checks running status again after resolving the download", async () => {
+	await quickFixture();
+	const lookup = deferred();
+	getCurseForgeProjectFiles.mockImplementationOnce(() => lookup.promise);
+	await source("curseforge");
+	const curseProject = state.items[0];
+	const installing = state.installQuick(curseProject);
 	await settle();
 	instance.status = InstState.Started;
-	resolution.resolve({ tree: [dependency("quick")], conflicts: [] });
+	lookup.resolve([
+		{
+			id: 2,
+			fileName: "root.jar",
+			fileDate: "2026-01-01",
+			gameVersions: ["1.21.1", "Fabric"],
+			isAvailable: true,
+			releaseType: 1,
+			dependencies: [],
+		},
+	]);
 	await expect(installing).rejects.toThrow("errors.INST_BUSY");
 	expect(api.downloadMods).not.toHaveBeenCalled();
 });
 
-test("quick CurseForge installs use compatible available files and provider-qualified dependencies", async () => {
+test("quick CurseForge installs use compatible available files", async () => {
 	await quickFixture();
 	await source("curseforge");
 	const project = state.items[0];
-	disk = [
-		file("modrinth-library.jar", { source: "modrinth", project_id: "99" }),
-	];
 	getCurseForgeProjectFiles.mockResolvedValue([
 		{
 			id: 2,
@@ -1863,75 +1769,18 @@ test("quick CurseForge installs use compatible available files and provider-qual
 			dependencies: [],
 		},
 	]);
-	api.resolveModDependencies.mockResolvedValue({
-		tree: [
-			dependency("42", {
-				source: "curseforge",
-				version_id: "2",
-				children: [dependency("99", { source: "curseforge" })],
-			}),
-		],
-		conflicts: [],
-	});
 	await state.installQuick(project);
-	expect(api.resolveModDependencies.mock.calls[0][0][0]).toEqual({
-		source: "curseforge",
-		project_id: "42",
-		version_id: "2",
-		kind: "required",
-	});
-	expect(
-		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
-	).toEqual(["42", "99"]);
-	expect(getCurseForgeProject).not.toHaveBeenCalled();
-	expect(getCurseForgeProjectDescription).not.toHaveBeenCalled();
-});
-
-test("quick CurseForge installs skip dependencies already installed from Modrinth", async () => {
-	await quickFixture();
-	await source("curseforge");
-	const project = state.items[0];
-	disk = [
-		file("fabric-api.jar", {
-			name: "Fabric API",
-			source: "modrinth",
-			project_id: "P7dR8mSH",
-		}),
-	];
-	getCurseForgeProjectFiles.mockResolvedValue([
+	expect(api.downloadMods.mock.calls[0][1]).toEqual([
 		{
-			id: 2,
-			fileName: "root.jar",
-			fileDate: "2026-01-01",
-			gameVersions: ["1.21.1", "Fabric"],
-			isAvailable: true,
-			releaseType: 1,
-			dependencies: [],
+			source: "curseforge",
+			project_id: "42",
+			version_id: "2",
+			url: "https://example.com/file.zip",
+			filename: "root.jar",
+			projectTitle: "42",
 		},
 	]);
-	api.resolveModDependencies.mockResolvedValue({
-		tree: [
-			dependency("42", {
-				source: "curseforge",
-				version_id: "2",
-				children: [
-					dependency("306612", {
-						source: "curseforge",
-						version_id: "3",
-						filename: "fabric-api.jar",
-						slug: "fabric-api",
-					}),
-				],
-			}),
-		],
-		conflicts: [],
-	});
-
-	await state.installQuick(project);
-
-	expect(
-		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
-	).toEqual(["42"]);
+	expect(getCurseForgeProjectDescription).not.toHaveBeenCalled();
 });
 
 test("quick CurseForge installs resolve missing download URLs before downloading", async () => {
@@ -1949,44 +1798,53 @@ test("quick CurseForge installs resolve missing download URLs before downloading
 			dependencies: [],
 		},
 	]);
-	api.resolveModDependencies.mockResolvedValue({
-		tree: [
-			dependency("42", {
-				source: "curseforge",
-				version_id: "2",
-				filename: "root.jar",
-				download_url: null,
-				children: [
-					dependency("99", {
-						source: "curseforge",
-						version_id: "3",
-						filename: "library.jar",
-						download_url: null,
-					}),
-				],
-			}),
-		],
-		conflicts: [],
-	});
-	getCurseForgeFileDownloadUrl
-		.mockResolvedValueOnce("https://example.test/root.jar")
-		.mockResolvedValueOnce("https://example.test/library.jar");
+	getCurseForgeFileDownloadUrl.mockResolvedValueOnce(
+		"https://example.test/root.jar",
+	);
 
 	await state.installQuick(project);
 
-	expect(getCurseForgeFileDownloadUrl.mock.calls).toEqual([
-		[42, 2, "root.jar"],
-		[99, 3, "library.jar"],
-	]);
-	expect(
-		api.downloadMods.mock.calls[0][1].map((entry) => entry.url),
-	).toEqual([
-		"https://example.test/root.jar",
-		"https://example.test/library.jar",
-	]);
+	expect(getCurseForgeFileDownloadUrl.mock.calls).toEqual([[2, "root.jar"]]);
+	expect(api.downloadMods.mock.calls[0][1].map((entry) => entry.url)).toEqual(
+		["https://example.test/root.jar"],
+	);
 });
 
-test("resource packs install directly without resolving mod dependencies", async () => {
+test("CurseForge installs refuse projects that forbid redistribution", async () => {
+	await quickFixture();
+	await source("curseforge");
+	const project = { ...state.items[0], redistributionAllowed: false };
+	getCurseForgeProjectFiles.mockResolvedValue([
+		{
+			id: 2,
+			fileName: "root.jar",
+			fileDate: "2026-01-01",
+			gameVersions: ["1.21.1", "Fabric"],
+			isAvailable: true,
+			releaseType: 1,
+			dependencies: [],
+		},
+	]);
+	getCurseForgeProject.mockResolvedValue({
+		id: 42,
+		name: "42",
+		allowModDistribution: false,
+	});
+	await expect(state.installQuick(project)).rejects.toThrow(
+		"market.quickInstall.noRedistribution",
+	);
+	state.selectProject(project.id);
+	await settle();
+	await settle();
+	expect(state.detail.versions[0].redistributionAllowed).toBe(false);
+	await expect(
+		state.installVersion(project, state.detail.versions[0]),
+	).rejects.toThrow("market.quickInstall.noRedistribution");
+	expect(api.downloadMods).not.toHaveBeenCalled();
+	expect(getCurseForgeFileDownloadUrl).not.toHaveBeenCalled();
+});
+
+test("resource packs install their primary file directly", async () => {
 	const project = await quickFixture("resourcepacks");
 	getModrinthProjectVersions.mockResolvedValue([
 		modVersion("v2", "b", {
@@ -2004,7 +1862,6 @@ test("resource packs install directly without resolving mod dependencies", async
 	expect(api.downloadResourcePacks.mock.calls[0][1][0].filename).toBe(
 		"pack.zip",
 	);
-	expect(api.resolveModDependencies).not.toHaveBeenCalled();
 	expect(state.selectedId).toBeNull();
 });
 
@@ -2014,15 +1871,6 @@ async function installedUpdateFixture(mods) {
 		modVersion("v2", "b".repeat(40)),
 		modVersion("v1", "a".repeat(40)),
 	]);
-	api.resolveModDependencies.mockImplementation(async ([request]) => ({
-		tree: [
-			dependency(request.project_id, {
-				source: request.source,
-				version_id: request.version_id,
-			}),
-		],
-		conflicts: [],
-	}));
 	replaceInstanceMod.mockImplementation(async (_id, request) => {
 		const index = disk.findIndex(
 			(mod) => mod.filename === request.filename,
@@ -2128,35 +1976,6 @@ test("bulk updates continue after a failed mod and preserve its original file", 
 		completed: 2,
 		updated: 1,
 		failures: [{ filename: "first-v1.jar", error: "Checksum mismatch" }],
-	});
-});
-
-test("a mod updated as a dependency is rediscovered by project and is not updated twice", async () => {
-	await installedUpdateFixture([ownMod("first"), ownMod("library")]);
-	api.resolveModDependencies.mockResolvedValueOnce({
-		tree: [dependency("first", { children: [dependency("library")] })],
-		conflicts: [],
-	});
-	replaceInstanceMod.mockImplementationOnce(async (_id, request) => {
-		expect(request.downloads.map((ref) => ref.project_id)).toEqual([
-			"first",
-			"library",
-		]);
-		disk = disk.map((mod) => ({
-			...mod,
-			filename: `${mod.project_id}-v2.jar`,
-			sha1: "b".repeat(40),
-			version_id: "v2",
-		}));
-		return "first-v2.jar";
-	});
-	await state.updateOwnMods();
-	expect(replaceInstanceMod).toHaveBeenCalledTimes(1);
-	expect(snapshot(state.modUpdateReport)).toMatchObject({
-		updated: 1,
-		current: 1,
-		completed: 2,
-		failures: [],
 	});
 });
 

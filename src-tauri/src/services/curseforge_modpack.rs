@@ -248,12 +248,9 @@ pub async fn install_curseforge_modpack(
         .filter_map(|p| p.class_id.map(|class_id| (p.id, class_id)))
         .collect();
 
-    // Resolve download URLs concurrently so installing large modpacks doesn't
-    // spend most of its time waiting on sequential API round-trips.
     let instance_dir_path = instance_dir.to_path_buf();
     let file_by_id = file_by_id.clone();
     let class_by_mod_id = class_by_mod_id.clone();
-    let client = client.clone();
 
     let file_entries: Vec<(u32, u32)> = required_files
         .iter()
@@ -264,7 +261,6 @@ pub async fn install_curseforge_modpack(
         .map(|(project_id, file_id)| {
             let file_by_id = file_by_id.clone();
             let class_by_mod_id = class_by_mod_id.clone();
-            let client = client.clone();
             let instance_dir_path = instance_dir_path.clone();
             async move {
                 let file = file_by_id.get(&file_id).cloned().ok_or_else(|| {
@@ -287,7 +283,7 @@ pub async fn install_curseforge_modpack(
                 );
                 let dest_dir = instance_dir_path.join(sub_dir);
                 let dest = dest_dir.join(&file.file_name);
-                let url = resolve_mod_download_url(&client, project_id, &file).await;
+                let url = curseforge_cdn_url(file.id, &file.file_name);
 
                 let hash = file
                     .hashes
@@ -357,25 +353,6 @@ pub async fn install_curseforge_modpack(
 
     info!("CurseForge modpack installed into {:?}", target_dir);
     Ok(metadata)
-}
-
-/// Resolves the best download URL for a single mod file in a modpack.
-///
-/// If the API already provided a `download_url`, it is used as-is. Otherwise we
-/// go straight to the CurseForge CDN. Calling the official `/download-url`
-/// endpoint serially for every mod is slow and frequently returns 403, which
-/// is why the CDN is preferred here for modpack installs.
-async fn resolve_mod_download_url(
-    _client: &CurseForgeClient,
-    _project_id: u32,
-    file: &CurseForgeFile,
-) -> String {
-    if let Some(url) = &file.download_url
-        && !url.is_empty()
-    {
-        return url.clone();
-    }
-    curseforge_cdn_url(file.id, &file.file_name)
 }
 
 fn sub_dir_for_class(class_id: u32) -> &'static str {

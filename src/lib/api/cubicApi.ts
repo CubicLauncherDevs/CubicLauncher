@@ -35,10 +35,6 @@ import {
 	type VersionIntegrity,
 	type VersionStatus,
 } from "../utils/versionUtils";
-import type {
-	DependencyRequest,
-	DependencyResolutionResult,
-} from "../types/dependency";
 
 // ─────────────────────────────────────────────────────────────
 // Internal invoke helpers
@@ -877,17 +873,13 @@ export async function getCurseForgeProjectFiles(
 }
 
 export async function getCurseForgeFileDownloadUrl(
-	modId: number,
 	fileId: number,
-	fileName?: string,
-): Promise<string | null> {
-	return (
-		(await invokeWithFallback<string>("get_curseforge_file_download_url", {
-			modId,
-			fileId,
-			fileName,
-		})) ?? null
-	);
+	fileName: string,
+): Promise<string> {
+	return invoke<string>("get_curseforge_file_download_url", {
+		fileId,
+		fileName,
+	});
 }
 
 export async function searchCurseForgeModpacks(
@@ -1304,24 +1296,5 @@ export async function getDownloadQueue(): Promise<
 				total: number;
 			}[]
 		>("get_download_queue", null)) ?? []
-	);
-}
-
-export async function resolveModDependencies(
-	requests: DependencyRequest[],
-	loader: string,
-	gameVersion: string,
-	instanceId: string,
-): Promise<DependencyResolutionResult> {
-	return (
-		(await invokeWithFallback<DependencyResolutionResult>(
-			"resolve_mod_dependencies",
-			{
-				requests,
-				loader,
-				gameVersion,
-				instanceId,
-			},
-		)) ?? { tree: [], conflicts: [] }
 	);
 }

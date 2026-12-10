@@ -160,9 +160,7 @@ async fn download_archive(state: &PackState, version: &str, destination: &Path) 
             return Err("La versión no pertenece al modpack de cliente seleccionado".into());
         }
         (
-            file.download_url.clone().unwrap_or_else(|| {
-                super::curseforge_api::curseforge_cdn_url(file.id, &file.file_name)
-            }),
+            super::curseforge_api::curseforge_cdn_url(file.id, &file.file_name),
             file.hashes
                 .iter()
                 .find(|h| h.algo == 1)

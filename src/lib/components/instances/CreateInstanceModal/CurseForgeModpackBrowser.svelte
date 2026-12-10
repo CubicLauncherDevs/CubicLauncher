@@ -279,15 +279,9 @@
 			const file = versions.find((v) => String(v.id) === versionId);
 			if (!file) throw new Error("Version not found");
 
-			let url = file.downloadUrl;
-			if (!url) {
-				url = await getCurseForgeFileDownloadUrl(
-					pack.id,
-					file.id,
-					file.fileName,
-				);
-			}
-			if (!url) throw new Error("No download URL found for this modpack");
+			const url =
+				file.downloadUrl ||
+				(await getCurseForgeFileDownloadUrl(file.id, file.fileName));
 
 			installStep = t("createInstance.downloadingModpack");
 			const packPath = await downloadCurseForgeModpack(url, file.id);

@@ -1,7 +1,6 @@
 mod addon_manager;
 pub(crate) mod curseforge_api;
 pub(crate) mod curseforge_modpack;
-pub mod dependency_resolver;
 pub(crate) mod diagnostics;
 pub(crate) mod discord_presence;
 pub(crate) mod download_queue;
