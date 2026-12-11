@@ -184,20 +184,4 @@
 			transform: rotate(360deg);
 		}
 	}
-
-	@media (max-width: 650px) {
-		.sd-item {
-			padding: 6px 4px;
-			align-items: center;
-		}
-
-		.sd-item-header {
-			justify-content: center;
-		}
-
-		.sd-item .sd-spinner-sm {
-			width: 10px;
-			height: 10px;
-		}
-	}
 </style>

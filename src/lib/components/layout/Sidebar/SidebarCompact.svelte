@@ -28,7 +28,6 @@
 	import { getDisplayIconSrc } from "#lib/icons/logos.js";
 	import Icon from "#lib/icons/Icon.svelte";
 	import DeleteInstanceModal from "./DeleteInstanceModal.svelte";
-	import ChevronRightIcon from "#lib/icons/ChevronRightIcon.svelte";
 	import CubicIcon from "#lib/icons/Cubic.svelte";
 	import VirtualList from "#lib/components/layout/VirtualList.svelte";
 
@@ -39,7 +38,6 @@
 		onopeneditinstance: (instance: InstanceDto) => void;
 		onopencreateinstance?: () => void;
 		onopenversiondownloader?: () => void;
-		onexpand?: () => void;
 		onselectinstance?: () => void;
 	}
 
@@ -50,7 +48,6 @@
 		onopeneditinstance,
 		onopencreateinstance,
 		onopenversiondownloader,
-		onexpand,
 		onselectinstance,
 	}: Props = $props();
 
@@ -405,15 +402,6 @@
 			{/if}
 		</div>
 	</div>
-
-	<button
-		type="button"
-		class="expand-btn"
-		onclick={onexpand}
-		title={t("sidebar.expand")}
-	>
-		<ChevronRightIcon size={14} />
-	</button>
 </aside>
 
 <DeleteInstanceModal
@@ -459,7 +447,6 @@
 		width: var(--sidebar-compact-width, 70px);
 		flex-shrink: 0;
 		background: var(--bg-sidebar-gradient, var(--bg-sidebar));
-		border-right: 1px solid var(--border);
 		display: flex;
 		flex-direction: column;
 		padding: 10px 0 0;
@@ -482,34 +469,6 @@
 
 	.sc-header :global(.icon-svg) {
 		color: var(--text-secondary);
-	}
-
-	.expand-btn {
-		position: absolute;
-		right: -12px;
-		top: 50%;
-		transform: translateY(-50%);
-		z-index: 11;
-		background: var(--bg-sidebar);
-		border: 1px solid var(--border);
-		color: var(--text-secondary);
-		border-radius: var(--border-radius-sm);
-		box-shadow: var(--shadow-indicator);
-		cursor: pointer;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 24px;
-		height: 28px;
-		padding: 0;
-		transition:
-			background 0.15s ease,
-			color 0.15s ease;
-	}
-
-	.expand-btn:hover {
-		background: var(--bg-item-active);
-		color: var(--text-primary);
 	}
 
 	.sc-content {

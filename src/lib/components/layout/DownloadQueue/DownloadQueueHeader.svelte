@@ -105,15 +105,4 @@
 	:global(.sd-chevron.open) {
 		transform: rotate(180deg);
 	}
-
-	@media (max-width: 650px) {
-		.sd-header {
-			justify-content: center;
-			padding: 8px 4px;
-		}
-
-		:global(.sd-header .sd-chevron) {
-			display: none;
-		}
-	}
 </style>

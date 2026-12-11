@@ -111,14 +111,4 @@
 		color: var(--accent);
 		font-weight: 600;
 	}
-
-	@media (max-width: 650px) {
-		.user-profile {
-			justify-content: center;
-		}
-
-		.user-info {
-			display: none;
-		}
-	}
 </style>

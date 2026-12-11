@@ -21,7 +21,6 @@
 		onopeneditinstance: (instance: InstanceDto) => void;
 		onopencreateinstance?: () => void;
 		onopenversiondownloader?: () => void;
-		oncollapse?: () => void;
 		onselectinstance?: () => void;
 	}
 
@@ -32,7 +31,6 @@
 		onopeneditinstance,
 		onopencreateinstance,
 		onopenversiondownloader,
-		oncollapse,
 		onselectinstance,
 	}: Props = $props();
 
@@ -215,15 +213,6 @@
 			/>
 		</div>
 	</div>
-
-	<button
-		type="button"
-		class="collapse-btn"
-		onclick={oncollapse}
-		title={t("sidebar.collapse")}
-	>
-		<Icon name="ui:chevron-left" size={14} />
-	</button>
 </aside>
 
 <DeleteInstanceModal
@@ -249,7 +238,6 @@
 		width: var(--sidebar-width);
 		flex-shrink: 0;
 		background: var(--bg-sidebar-gradient, var(--bg-sidebar));
-		border-right: 1px solid var(--border);
 		display: flex;
 		flex-direction: column;
 		padding: var(--sidebar-padding-top, 14px) var(--sidebar-padding-x, 12px)
@@ -274,34 +262,6 @@
 		letter-spacing: 2px;
 		text-transform: uppercase;
 		color: var(--text-secondary);
-	}
-
-	.collapse-btn {
-		position: absolute;
-		right: -12px;
-		top: 50%;
-		transform: translateY(-50%);
-		z-index: 11;
-		background: var(--bg-sidebar);
-		border: 1px solid var(--border);
-		color: var(--text-secondary);
-		border-radius: var(--border-radius-sm);
-		box-shadow: var(--shadow-indicator);
-		cursor: pointer;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 24px;
-		height: 28px;
-		padding: 0;
-		transition:
-			background 0.15s ease,
-			color 0.15s ease;
-	}
-
-	.collapse-btn:hover {
-		background: var(--bg-item-active);
-		color: var(--text-primary);
 	}
 
 	.section-label {
@@ -432,23 +392,5 @@
 
 	.tools-btn :global(.icon-svg) {
 		flex-shrink: 0;
-	}
-
-	@media (max-width: 650px) {
-		.sidebar {
-			width: var(--sidebar-compact-width);
-			padding: 15px 10px;
-		}
-
-		.sidebar-header h1,
-		.tools-btn {
-			display: none;
-		}
-
-		.sidebar-sections {
-			margin-left: -10px;
-			margin-right: -10px;
-			width: calc(100% + 20px);
-		}
 	}
 </style>

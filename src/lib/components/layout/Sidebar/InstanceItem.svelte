@@ -403,15 +403,4 @@
 		border: 1.5px solid var(--bg-sidebar);
 		box-shadow: 0 0 4px rgba(var(--color-success-rgb), 0.5);
 	}
-
-	@media (max-width: 650px) {
-		.instance-item {
-			justify-content: center;
-		}
-
-		.instance-text,
-		.instance-actions {
-			display: none;
-		}
-	}
 </style>
