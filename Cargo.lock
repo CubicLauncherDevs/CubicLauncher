@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "cubiclauncher"
-version = "38.0.2"
+version = "39.0.0-beta.1"
 dependencies = [
  "ablage",
  "aqua",
