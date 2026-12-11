@@ -1,35 +1,21 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { plugin, Transpiler } from "bun";
+import { plugin } from "bun";
 import { heapStats } from "bun:jsc";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { compileModule } from "svelte/compiler";
 import { flushSync } from "svelte";
 import { effect_root } from "svelte/internal/client";
+import { svelteModules } from "../fixtures/svelteModules.ts";
 
-// Bun strips types before Svelte compiles runes; browser conditions select the
-// client runtime, so effects can run without a DOM or a mounted component.
+// Browser conditions select the client runtime, so effects can run without a
+// DOM or a mounted component; every `.svelte.ts` this suite loads is compiled.
 const lib = resolve(import.meta.dir, "../../../src/lib");
-const transpiler = new Transpiler({ loader: "ts", target: "browser" });
+plugin(await svelteModules());
 plugin({
-	name: "market-state-runes",
+	name: "market-state-lib-alias",
 	setup(build) {
 		build.onResolve({ filter: /^\$lib\// }, ({ path }) => ({
 			path: Bun.resolveSync(path.replace(/^\$lib/, lib), import.meta.dir),
 		}));
-		build.onLoad(
-			{ filter: /marketState\.svelte\.ts$/ },
-			async ({ path }) => ({
-				contents: compileModule(
-					transpiler.transformSync(await readFile(path, "utf8")),
-					{
-						filename: path,
-						generate: "client",
-					},
-				).js.code,
-				loader: "js",
-			}),
-		);
 	},
 });
 
