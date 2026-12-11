@@ -685,6 +685,8 @@
 			"uploadHint": "Drag your skin or click to upload",
 			"dropSkinHere": "Drop skin here",
 			"invalidSkinFile": "Only .png files are allowed",
+			"textureLoadError": "Could not load texture: {url}",
+			"textureLoadErrorEmbedded": "Could not load the embedded texture",
 			"classic": "Classic",
 			"slim": "Slim",
 			"capes": "Capes",

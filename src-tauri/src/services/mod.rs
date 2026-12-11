@@ -5,6 +5,7 @@ pub(crate) mod diagnostics;
 pub(crate) mod discord_presence;
 pub(crate) mod download_queue;
 pub(crate) mod icon_protocol;
+pub(crate) mod image_cache;
 pub(crate) mod image_pipeline;
 pub mod instance_export;
 pub mod instance_import;

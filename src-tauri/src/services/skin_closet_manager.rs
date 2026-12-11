@@ -1,4 +1,4 @@
-use crate::core::{HTTP, PathManager};
+use crate::core::{HTTP, PathManager, secure_texture_url};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -67,7 +67,10 @@ impl SkinClosetData {
         }
         match std::fs::read_to_string(&path) {
             Ok(content) => match serde_json::from_str::<SkinClosetData>(&content) {
-                Ok(data) => data,
+                Ok(mut data) => {
+                    data.secure_texture_urls();
+                    data
+                }
                 Err(e) => {
                     error!("Error parseando skin_closet.json: {}", e);
                     Self::default()
@@ -76,6 +79,14 @@ impl SkinClosetData {
             Err(e) => {
                 error!("Error leyendo skin_closet.json: {}", e);
                 Self::default()
+            }
+        }
+    }
+
+    fn secure_texture_urls(&mut self) {
+        for entries in self.entries.values_mut() {
+            for entry in entries {
+                entry.url = secure_texture_url(&entry.url);
             }
         }
     }
@@ -203,3 +214,7 @@ impl SkinClosetManager {
 pub fn now_ts() -> i64 {
     current_timestamp()
 }
+
+#[cfg(test)]
+#[path = "../tests/services/skin_closet_manager.rs"]
+mod tests;

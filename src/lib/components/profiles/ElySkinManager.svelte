@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from "svelte";
+	import { convertFileSrc } from "@tauri-apps/api/core";
 	import { getElySkinProfile, openUrl } from "#lib/api/cubicApi.js";
 	import { launcherStore } from "#lib/state/state.svelte.js";
 	import { bumpAvatarVersion } from "#lib/state/avatarCache.svelte.js";
@@ -14,6 +15,10 @@
 	let error = $state(false);
 	let refreshOnReturn = false;
 	let disposed = false;
+
+	const skinSrc = $derived(
+		profile?.skin_url ? convertFileSrc(profile.skin_url) : null,
+	);
 
 	async function refresh(updateAvatar = true) {
 		if (loading || disposed) return;
@@ -70,9 +75,9 @@
 		<p class="load-error" role="alert">{t("userMenu.elySkin.loadError")}</p>
 	{/if}
 	<div class="preview" aria-busy={loading}>
-		{#if profile?.skin_url}
+		{#if skinSrc && profile}
 			<Skin3dViewer
-				skinUrl={profile.skin_url}
+				skinUrl={skinSrc}
 				capeUrl={null}
 				model={profile.model === "slim" ? "slim" : "default"}
 				quality={launcherStore.settings.reduce_skin3d_quality
@@ -89,7 +94,7 @@
 			</p>
 		{/if}
 	</div>
-	{#if profile?.skin_url}
+	{#if skinSrc && profile}
 		<span class="model-label">
 			{profile.model === "slim"
 				? t("userMenu.skinCape.slim")

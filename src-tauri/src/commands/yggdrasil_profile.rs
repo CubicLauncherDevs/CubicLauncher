@@ -1,6 +1,6 @@
 use crate::{
     core::http_client::{HTTP, YGGDRASIL_HTTP},
-    services::SettingsManager,
+    services::{SettingsManager, image_cache},
 };
 use base64::{Engine as _, engine::general_purpose};
 use image::ImageDecoder;
@@ -121,12 +121,10 @@ fn validate_skin_png(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn skin_data_url(bytes: &[u8]) -> Result<String, String> {
+fn skin_cache_path(bytes: &[u8]) -> Result<String, String> {
     validate_skin_png(bytes)?;
-    Ok(format!(
-        "data:image/png;base64,{}",
-        general_purpose::STANDARD.encode(bytes)
-    ))
+    let path = image_cache::store("skins", bytes, "png")?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 fn load_yggdrasil_user(uuid: &str) -> Result<MinecraftUser, String> {
@@ -299,7 +297,7 @@ pub async fn get_yggdrasil_skin_profile(uuid: String) -> Result<YggdrasilSkinPro
     };
     let bytes = download(&skin_url, MAX_SKIN_BYTES).await?;
     Ok(YggdrasilSkinProfile {
-        skin_url: Some(skin_data_url(&bytes)?),
+        skin_url: Some(skin_cache_path(&bytes)?),
         model,
     })
 }

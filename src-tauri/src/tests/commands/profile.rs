@@ -90,3 +90,60 @@ async fn url_skin_up_to_the_limit_arrives_whole() {
     assert_eq!(download_skin(&url).await.unwrap(), body);
     server.await.unwrap();
 }
+
+#[test]
+fn upgrades_mojang_texture_urls_in_profiles() {
+    let mut profile = MinecraftProfileResponse {
+        id: "id".into(),
+        name: "name".into(),
+        skins: vec![MinecraftProfileSkin {
+            id: "skin".into(),
+            state: "ACTIVE".into(),
+            url: "http://textures.minecraft.net/texture/skin".into(),
+            variant: "classic".into(),
+            alias: String::new(),
+        }],
+        capes: vec![MinecraftProfileCape {
+            id: "cape".into(),
+            url: "http://textures.minecraft.net/texture/cape".into(),
+            alias: String::new(),
+            state: "ACTIVE".into(),
+        }],
+        profile_actions: Vec::new(),
+    };
+
+    profile.secure_texture_urls();
+
+    assert_eq!(
+        profile.skins[0].url,
+        "https://textures.minecraft.net/texture/skin"
+    );
+    assert_eq!(
+        profile.capes[0].url,
+        "https://textures.minecraft.net/texture/cape"
+    );
+}
+
+fn preview_png(width: u32, height: u32) -> Vec<u8> {
+    let image = image::RgbaImage::from_pixel(width, height, image::Rgba([30, 80, 120, 255]));
+    let mut bytes = Cursor::new(Vec::new());
+    image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    bytes.into_inner()
+}
+
+#[test]
+fn preview_accepts_skin_dimensions() {
+    for (width, height) in [(64, 32), (64, 64), (128, 64), (128, 128)] {
+        validate_preview_png(&preview_png(width, height)).unwrap();
+    }
+}
+
+#[test]
+fn preview_rejects_corrupt_or_non_skin_images() {
+    for (width, height) in [(32, 32), (64, 48), (64, 128), (2048, 2048)] {
+        assert!(validate_preview_png(&preview_png(width, height)).is_err());
+    }
+    assert!(validate_preview_png(b"<html>Service unavailable</html>").is_err());
+    let bytes = preview_png(64, 64);
+    assert!(validate_preview_png(&bytes[..bytes.len() / 2]).is_err());
+}

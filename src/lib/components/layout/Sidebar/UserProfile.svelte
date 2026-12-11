@@ -1,13 +1,13 @@
 <script lang="ts">
 	let {
 		username,
-		avatarSvg,
+		avatarUrl,
 		isPremium,
 		userTypeLabel,
 		onclick,
 	}: {
 		username: string;
-		avatarSvg: string;
+		avatarUrl: string;
 		isPremium: boolean;
 		userTypeLabel: string;
 		onclick: () => void;
@@ -23,11 +23,8 @@
 	style="cursor: pointer;"
 >
 	<div class="user-avatar-wrapper">
-		{#if avatarSvg}
-			<img
-				src={`data:image/svg+xml,${encodeURIComponent(avatarSvg)}`}
-				alt={username}
-			/>
+		{#if avatarUrl}
+			<img src={avatarUrl} alt={username} />
 		{:else}
 			<img src="/icons/brand/cubic.svg" alt={username} />
 		{/if}
