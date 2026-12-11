@@ -54,3 +54,21 @@ fn test_validate_filename_rejects_path() {
 fn test_validate_filename_accepts_basename() {
     assert!(validate_filename("mod.jar").is_ok());
 }
+
+#[test]
+fn test_validate_filename_rejects_portable_aliases() {
+    for name in [
+        "CON",
+        "nul.txt",
+        "COM1",
+        "COM\u{00b9}",
+        "LPT9.log",
+        "mod.jar.",
+        "mod.jar ",
+        "mod:stream",
+        "mod\n.jar",
+    ] {
+        assert!(validate_filename(name).is_err(), "{name:?}");
+    }
+    assert!(validate_filename("Árbol.zip").is_ok());
+}

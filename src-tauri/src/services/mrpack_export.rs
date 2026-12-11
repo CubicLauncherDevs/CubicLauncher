@@ -1,5 +1,6 @@
 //! Selective, streaming Modrinth pack export.
 use super::instance_manager::InstanceHandle;
+use super::modpack::valid_relative;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use sha2::Sha512;
@@ -100,18 +101,6 @@ fn dependencies(version: &GameVersion) -> Result<BTreeMap<String, String>> {
         deps.insert(key.into(), value.clone());
     }
     Ok(deps)
-}
-
-fn valid_relative(path: &str) -> bool {
-    !path.is_empty()
-        && !path.contains(['\\', ':'])
-        && !path.chars().any(char::is_control)
-        && path
-            .split('/')
-            .all(|part| !part.is_empty() && part != "." && part != "..")
-        && Path::new(path)
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)))
 }
 
 fn internal(path: &str) -> bool {

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 pub const STATE_FILE: &str = "modpack.cub.json";
 pub type Result<T> = std::result::Result<T, String>;
@@ -84,17 +84,18 @@ impl PackState {
     }
 }
 
-pub fn valid_path(relative: &str) -> Result<()> {
-    if relative.is_empty()
-        || relative.contains(['\\', ':'])
-        || relative.chars().any(char::is_control)
-        || relative
+/// Shape shared with the `.mrpack` exporter: slash-separated relative path
+/// whose components are portable file names.
+pub fn valid_relative(relative: &str) -> bool {
+    !relative.is_empty()
+        && !relative.contains('\\')
+        && relative
             .split('/')
-            .any(|p| p.is_empty() || p == "." || p == "..")
-        || !Path::new(relative)
-            .components()
-            .all(|p| matches!(p, Component::Normal(_)))
-    {
+            .all(|part| zellkern::path_security::validate_component(part).is_ok())
+}
+
+pub fn valid_path(relative: &str) -> Result<()> {
+    if !valid_relative(relative) {
         return Err(format!("Ruta de modpack inválida: {relative}"));
     }
     if relative.split('/').any(|p| {

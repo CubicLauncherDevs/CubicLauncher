@@ -2,6 +2,18 @@ use super::*;
 use std::io::Cursor;
 
 #[test]
+fn safe_join_only_accepts_relative_normal_paths() {
+    let base = Path::new("/srv/instance");
+    assert_eq!(
+        safe_join(base, "mods/example.jar").unwrap(),
+        base.join("mods/example.jar")
+    );
+    for rel in ["/etc/passwd", "../escape", "mods/../../escape"] {
+        assert!(safe_join(base, rel).is_err(), "{rel:?}");
+    }
+}
+
+#[test]
 fn rejects_portable_traversal_and_windows_aliases() {
     for name in [
         "../../test.txt",
@@ -17,8 +29,12 @@ fn rejects_portable_traversal_and_windows_aliases() {
         "foo/NUL.txt",
         "foo/NUL .txt",
         "foo/CON",
+        "foo/LPT1.txt",
+        "foo/COM\u{00b9}",
         "foo/file.",
+        "foo/file ",
         "foo/\0",
+        "foo/\n",
     ] {
         assert!(archive_path(name).is_err(), "{name:?}");
     }

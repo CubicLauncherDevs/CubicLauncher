@@ -33,8 +33,8 @@ pub fn safe_join(base: &Path, relative: &str) -> Result<PathBuf, String> {
 }
 
 /// Validates a path component (file or directory name) to ensure it can safely be
-/// used as a single segment. Rejects empty strings, `.`, `..`, path separators,
-/// null bytes and other special filesystem characters.
+/// used as a single segment. The rule lives in `zellkern` so archives, modpacks
+/// and the launcher reject the same names on every platform.
 pub fn validate_path_component(component: &str) -> Result<(), String> {
     if component.is_empty() {
         return Err("El componente de ruta está vacío".into());
@@ -42,9 +42,7 @@ pub fn validate_path_component(component: &str) -> Result<(), String> {
     if component == "." || component == ".." {
         return Err(format!("Componente de ruta no permitido: '{}'", component));
     }
-
-    const FORBIDDEN: &[char] = &['/', '\\', '\0', '<', '>', ':', '"', '|', '?', '*'];
-    if component.chars().any(|c| FORBIDDEN.contains(&c)) {
+    if zellkern::path_security::validate_component(component).is_err() {
         return Err(format!(
             "El componente de ruta contiene caracteres no permitidos: '{}'",
             component

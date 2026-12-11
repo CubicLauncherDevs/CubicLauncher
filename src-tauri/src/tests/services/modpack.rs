@@ -561,6 +561,32 @@ async fn legacy_inventory_is_conservative_and_missing_metadata_is_not_a_pack() {
     );
 }
 
+#[test]
+fn valid_relative_checks_only_the_portable_path_shape() {
+    for path in [
+        "",
+        "../outside",
+        "/absolute",
+        "C:/absolute",
+        "mods\\evil.jar",
+        "mods//a.jar",
+        "mods/./a.jar",
+        "mods/a.jar/",
+        "mods/NUL.jar",
+        "mods/evil ",
+        "mods/evil.",
+    ] {
+        assert!(!valid_relative(path), "{path:?}");
+    }
+    for path in [
+        "mods/a.jar",
+        "config/nested/options.json",
+        "resourcepacks/Árbol.zip",
+    ] {
+        assert!(valid_relative(path), "{path:?}");
+    }
+}
+
 #[tokio::test]
 async fn paths_and_archives_reject_traversal_and_reserved_metadata_at_any_depth() {
     let temp = fixture();

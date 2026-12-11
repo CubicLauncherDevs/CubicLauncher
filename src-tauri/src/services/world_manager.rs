@@ -465,16 +465,7 @@ pub fn export_zip(world: &Path, destination: &Path, progress: &mut Progress<'_>)
 
 fn zip_path(name: &str) -> Result<PathBuf> {
     // Validate both separators on every platform and reject ambiguous Windows names.
-    let normalized = name.replace('\\', "/");
-    let mut result = PathBuf::new();
-    for part in normalized.trim_end_matches('/').split('/') {
-        validate_filename(part)?;
-        if part.ends_with(['.', ' ']) {
-            return Err("Nombre ambiguo en ZIP".into());
-        }
-        result.push(part);
-    }
-    Ok(result)
+    zellkern::path_security::archive_path(name).map_err(|_| "Nombre ambiguo en ZIP".into())
 }
 
 pub fn import_world(source: &Path, saves: &Path, progress: &mut Progress<'_>) -> Result<String> {
