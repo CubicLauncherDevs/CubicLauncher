@@ -31,7 +31,7 @@ interface LocalCatalogDeps {
 	getFilters: () => MarketFilters;
 	pagination: MarketPagination;
 	icons: LocalIcons;
-	checkedFiles: SvelteSet<string>;
+	getCheckedFiles: () => SvelteSet<string>;
 	getPendingRename: () => { from: string; to: string } | null;
 	clearPendingRename: () => void;
 	getSelectedId: () => string | null;
@@ -48,7 +48,7 @@ export function createMarketLocalCatalog({
 	getFilters,
 	pagination,
 	icons,
-	checkedFiles,
+	getCheckedFiles,
 	getPendingRename,
 	clearPendingRename,
 	getSelectedId,
@@ -167,8 +167,9 @@ export function createMarketLocalCatalog({
 					.filter((item) => !isPackProtected(item))
 					.map((item) => item.filename),
 			);
-			for (const filename of checkedFiles) {
-				if (!filenames.has(filename)) checkedFiles.delete(filename);
+			for (const filename of getCheckedFiles()) {
+				if (!filenames.has(filename))
+					getCheckedFiles().delete(filename);
 			}
 			// Reconcile against the winning scan, even if enrichment superseded a toggle's scan.
 			const pendingLocalRename = getPendingRename();
