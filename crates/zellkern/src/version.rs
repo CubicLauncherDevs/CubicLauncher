@@ -157,10 +157,6 @@ pub fn is_pre_1_6(version: &str) -> bool {
 
     let legacy_prefix = matches!(base.as_bytes().first(), Some(b'a' | b'b' | b'c'))
         && base.as_bytes().get(1).is_some_and(u8::is_ascii_digit);
-    eprintln!(
-        "DBG base={base:?} len={} prefix={legacy_prefix}",
-        base.len()
-    );
     if legacy_prefix || base.starts_with("rd-") || base.starts_with("inf-") {
         return true;
     }

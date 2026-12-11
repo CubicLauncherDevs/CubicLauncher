@@ -522,3 +522,17 @@ fn game_assets_override_is_used_for_assets_dir_and_game_assets() {
     );
     assert_eq!(flag_value(&args, "--assetIndex"), Some("pre-1.6"));
 }
+
+#[test]
+fn pre_launchwrapper_fml_does_not_get_a_forged_tweak_class() {
+    let config = LaunchConfig::builder()
+        .java_path(std::env::current_exe().unwrap())
+        .build();
+    let value = serde_json::json!({
+        "id": "1.4.7-forge-6.6.2.534",
+        "mainClass": "net.minecraft.launchwrapper.Launch",
+        "minecraftArguments": "--username ${auth_player_name} --gameDir ${game_directory}"
+    });
+    let args = legacy_launch("1.4.7-forge-6.6.2.534", value, &config);
+    assert!(!args.iter().any(|arg| arg == "--tweakClass"), "{args:?}");
+}

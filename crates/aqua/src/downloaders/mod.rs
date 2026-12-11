@@ -2,6 +2,7 @@ mod batch;
 mod fabric;
 mod forge;
 mod jre;
+mod legacyforge;
 mod minecraft;
 mod neoforge;
 mod optifine;
@@ -17,6 +18,9 @@ pub use fabric::FabricBatch;
 pub use forge::{ForgeBatch, ForgeVersionInfo};
 use futures::stream::{self, StreamExt};
 pub use jre::JreBatch;
+pub use legacyforge::{
+    FML_DIR, JAR_MOD_DIR, LegacyForgeBatch, LegacyForgeJarInput, SIDECAR, apply_jar_mods,
+};
 use log::warn;
 pub use minecraft::MinecraftBatch;
 pub use neoforge::{NeoForgeBatch, NeoForgeVersionInfo};

@@ -209,6 +209,11 @@ pub(crate) fn is_complete(shared: &Path, version: &str) -> bool {
     let Ok(manifest) = zellkern::VersionManifest::from_bytes(&bytes) else {
         return false;
     };
+    if zellkern::is_legacy_forge_version(version)
+        && !super::legacyforge::is_version_complete(shared, version)
+    {
+        return false;
+    }
     if manifest.inherits_from.is_none()
         && !file_present(
             &dir.join(format!("{version}.jar")),

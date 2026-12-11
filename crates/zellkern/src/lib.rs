@@ -2,6 +2,7 @@ pub mod error;
 pub mod forge;
 pub mod identity;
 pub mod launch_config;
+pub mod legacyforge;
 pub mod loader;
 pub mod manifest;
 pub mod path_security;
@@ -15,6 +16,12 @@ pub use forge::{
 };
 pub use identity::offline_uuid;
 pub use launch_config::{LaunchConfig, LaunchConfigBuilder, QuickPlay};
+pub use legacyforge::{
+    LegacyForgeCompatibility, LegacyForgeComponentIndex, LegacyForgeDuplicates, LegacyForgeIndex,
+    LegacyForgeInstallMethod, LegacyForgeJarMod, LegacyForgeJarModInstall, LegacyForgeJava,
+    LegacyForgeLibrary, LegacyForgeManifest, LegacyForgeMetaInf, LegacyForgeVersionEntry,
+    is_legacy_forge_version, is_legacy_minecraft, validate_maven_coordinate,
+};
 pub use loader::Loader;
 pub use manifest::{
     Argument, ArgumentValue, AssetIndex, DownloadEntry, JavaVersion, Library, LibraryArtifact,

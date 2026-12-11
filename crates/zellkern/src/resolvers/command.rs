@@ -207,15 +207,19 @@ impl<'a> CommandBuilder<'a> {
             && !cmd.iter().any(|a| a == "--tweakClass")
         {
             let loader = crate::Loader::from_version_id(&final_manifest.id_raw);
-            match loader {
-                crate::Loader::Forge(_) | crate::Loader::NeoForge(_) => {
-                    debug!(
-                        "Injecting --tweakClass cpw.mods.fml.relauncher.FMLTweaker for legacy Forge"
-                    );
-                    cmd.push("--tweakClass".into());
-                    cmd.push("cpw.mods.fml.relauncher.FMLTweaker".into());
+            // FML for 1.3-1.5 relaunches from the patched client JAR and does
+            // not expose an FMLTweaker class on LaunchWrapper.
+            if !crate::is_pre_1_6(&final_manifest.id_raw) {
+                match loader {
+                    crate::Loader::Forge(_) | crate::Loader::NeoForge(_) => {
+                        debug!(
+                            "Injecting --tweakClass cpw.mods.fml.relauncher.FMLTweaker for legacy Forge"
+                        );
+                        cmd.push("--tweakClass".into());
+                        cmd.push("cpw.mods.fml.relauncher.FMLTweaker".into());
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
 

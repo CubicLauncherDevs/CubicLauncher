@@ -1,0 +1,122 @@
+{
+  "compatibility": {
+    "launchTested": false,
+    "metadata": "complete"
+  },
+  "fmlLibraries": [
+    {
+      "download": "https://files.prismlauncher.org/fmllibs/deobfuscation_data_1.5.2.zip",
+      "filename": "deobfuscation_data_1.5.2.zip",
+      "name": "deobfuscation_data_1.5.2.zip",
+      "role": "fml",
+      "sha1": "446e55cd986582c70fcf12cb27bc00114c5adfd9",
+      "sha256": "538fcf0fa9c033f0ed81db06852a652de5cac42acc58c6c5aa221ba1f866d1ec",
+      "size": 201404,
+      "url": "https://files.prismlauncher.org/fmllibs/"
+    }
+  ],
+  "formatVersion": 1,
+  "installMethod": "jar-mod",
+  "installer": {
+    "download": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.5.2-7.8.1.738/forge-1.5.2-7.8.1.738-installer.jar",
+    "executable": false,
+    "name": "net.minecraftforge:forge:1.5.2-7.8.1.738:installer",
+    "profile": "install_profile.json",
+    "sha1": "69cf98dbaa771545678fdb60b8a6a22019146dfb",
+    "size": 2648103,
+    "url": "https://maven.minecraftforge.net/"
+  },
+  "jarMods": [
+    {
+      "download": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.5.2-7.8.1.738/forge-1.5.2-7.8.1.738-universal.zip",
+      "install": {
+        "duplicates": "replace",
+        "metaInf": "exclude"
+      },
+      "name": "net.minecraftforge:forge:1.5.2-7.8.1.738:universal:zip",
+      "order": 0,
+      "sha1": "76223709288287a6a8d22ab16b43a6ab2a284a0d",
+      "size": 2033732,
+      "url": "https://maven.minecraftforge.net/"
+    }
+  ],
+  "java": {
+    "component": "jre-legacy",
+    "majorVersion": 8
+  },
+  "libraries": [
+    {
+      "download": "https://maven.minecraftforge.net/org/scala-lang/scala-library/2.10.0-custom/scala-library-2.10.0-custom.jar",
+      "name": "org.scala-lang:scala-library:2.10.0-custom",
+      "sha1": "458d046151ad179c85429ed7420ffb1eaf6ddf85",
+      "url": "https://maven.minecraftforge.net/"
+    },
+    {
+      "download": "https://maven.minecraftforge.net/net/sourceforge/argo/argo/3.2-small/argo-3.2-small.jar",
+      "name": "net.sourceforge.argo:argo:3.2-small",
+      "sha1": "58912ea2858d168c50781f956fa5b59f0f7c6b51",
+      "url": "https://maven.minecraftforge.net/"
+    },
+    {
+      "download": "https://maven.minecraftforge.net/org/bouncycastle/bcprov-jdk15on/148/bcprov-jdk15on-148.jar",
+      "name": "org.bouncycastle:bcprov-jdk15on:148",
+      "sha1": "960dea7c9181ba0b17e8bab0c06a43f0a5f04e65",
+      "url": "https://maven.minecraftforge.net/"
+    },
+    {
+      "download": "https://maven.minecraftforge.net/com/google/guava/guava/14.0-rc3/guava-14.0-rc3.jar",
+      "name": "com.google.guava:guava:14.0-rc3",
+      "sha1": "931ae21fa8014c3ce686aaa621eae565fefb1a6a",
+      "url": "https://maven.minecraftforge.net/"
+    },
+    {
+      "download": "https://maven.minecraftforge.net/net/minecraftforge/legacyfixer/1.0/legacyfixer-1.0.jar",
+      "name": "net.minecraftforge:legacyfixer:1.0",
+      "sha1": "bdc363939e13ba54874825232f4dfe042ebc82af",
+      "url": "https://maven.minecraftforge.net/"
+    }
+  ],
+  "mainClass": "net.minecraft.launchwrapper.Launch",
+  "mavenVersion": "1.5.2-7.8.1.738",
+  "minecraft": "1.5.2",
+  "minecraftArguments": "${auth_player_name} ${auth_session} --gameDir ${game_directory} --assetsDir ${game_assets}",
+  "minimumLauncherVersion": 4,
+  "name": "Forge",
+  "provenance": {
+    "overrides": [],
+    "sources": [
+      {
+        "kind": "upstream",
+        "url": "https://files.minecraftforge.net/net/minecraftforge/forge/1.5.2-7.8.1.738/meta.json"
+      },
+      {
+        "kind": "upstream",
+        "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.5.2-7.8.1.738/forge-1.5.2-7.8.1.738-universal.zip"
+      },
+      {
+        "kind": "upstream",
+        "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.5.2-7.8.1.738/forge-1.5.2-7.8.1.738-installer.jar"
+      },
+      {
+        "kind": "derived",
+        "note": "releaseTime is the latest timestamp in the artifact ZIP (UTC)"
+      },
+      {
+        "kind": "historical",
+        "url": "https://files.prismlauncher.org/fmllibs/deobfuscation_data_1.5.2.zip"
+      }
+    ]
+  },
+  "releaseTime": "2013-06-17T09:35:38+00:00",
+  "requires": [
+    {
+      "equals": "1.5.2",
+      "uid": "net.minecraft"
+    }
+  ],
+  "tweakers": [
+    "net.minecraftforge.legacy._1_5_2.LibraryFixerTweaker"
+  ],
+  "uid": "net.minecraftforge",
+  "version": "7.8.1.738"
+}

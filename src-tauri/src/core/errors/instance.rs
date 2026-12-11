@@ -50,6 +50,9 @@ pub enum InstanceError {
     #[error("No se pudieron preparar los assets legacy: {0}")]
     LegacyAssets(String),
 
+    #[error("No se pudo preparar Forge Legacy: {0}")]
+    LegacyForge(String),
+
     #[error("Formato de instancia no reconocido en el archivo proporcionado")]
     ImportInstanceFormatUnknown,
 
@@ -94,6 +97,7 @@ impl InstanceError {
             Self::ShortcutFailed(_) => "INST_SHORTCUT_FAILED",
             Self::MinecraftJar(_) => "INST_MINECRAFT_JAR",
             Self::LegacyAssets(_) => "INST_LEGACY_ASSETS",
+            Self::LegacyForge(_) => "INST_LEGACY_FORGE",
             Self::ImportInstanceFormatUnknown => "INST_IMPORT_FORMAT_UNKNOWN",
             Self::ImportInstanceArchiveInvalid(_) => "INST_IMPORT_ARCHIVE_INVALID",
             Self::ImportInstanceExtractionFailed(_) => "INST_IMPORT_EXTRACTION_FAILED",
@@ -113,6 +117,7 @@ impl InstanceError {
             Self::ShortcutFailed(message) => vec![("error", message.clone())],
             Self::MinecraftJar(message) => vec![("error", message.clone())],
             Self::LegacyAssets(message) => vec![("error", message.clone())],
+            Self::LegacyForge(message) => vec![("error", message.clone())],
             Self::ImportInstanceArchiveInvalid(d) => vec![("error", d.clone())],
             Self::ImportInstanceExtractionFailed(d) => vec![("error", d.clone())],
             Self::ImportInstanceUnsupportedLoader(l) => vec![("loader", l.clone())],

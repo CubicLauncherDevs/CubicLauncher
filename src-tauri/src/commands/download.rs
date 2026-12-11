@@ -440,13 +440,45 @@ async fn fetch_forge_versions_from_maven() -> Result<Vec<ForgeGameVersion>, Stri
         "Forge maven-metadata.xml parseado: {} versiones totales",
         all_versions.len()
     );
-    Ok(group_forge_versions(all_versions, promotions))
+    let mut versions = group_forge_versions(all_versions, promotions);
+    versions.retain(|version| !zellkern::is_legacy_minecraft(&version.game_version));
+    Ok(versions)
+}
+
+async fn fetch_legacy_forge_versions(refresh: bool) -> Result<Vec<ForgeGameVersion>, String> {
+    let entries = crate::services::legacyforge::versions(refresh).await?;
+    let recommended: std::collections::HashSet<String> = entries
+        .iter()
+        .filter(|entry| entry.recommended)
+        .map(|entry| entry.minecraft.clone())
+        .collect();
+    Ok(entries
+        .into_iter()
+        .map(|entry| {
+            let version_id = entry.version_id();
+            let prefix = format!("{}-forge-", entry.minecraft);
+            let stable = if recommended.contains(&entry.minecraft) {
+                entry.recommended
+            } else {
+                entry.latest
+            };
+            ForgeGameVersion {
+                forge_version: version_id
+                    .strip_prefix(&prefix)
+                    .unwrap_or(&version_id)
+                    .to_string(),
+                version_id,
+                game_version: entry.minecraft,
+                stable,
+            }
+        })
+        .collect())
 }
 
 fn get_forge_cache_path() -> std::path::PathBuf {
     PathManager::get()
         .cache_subdir("manifests")
-        .join("forge_v3.crep")
+        .join("forge_v4.crep")
 }
 
 async fn read_forge_cache() -> Option<Vec<ForgeGameVersion>> {
@@ -503,8 +535,23 @@ pub async fn get_forge_versions() -> Result<Vec<ForgeGameVersion>, String> {
         return Ok(versions);
     }
 
-    info!("Cache de Forge ausente, descargando desde maven.minecraftforge.net");
-    let versions = fetch_forge_versions_from_maven().await?;
+    info!("Cache de Forge ausente, descargando metadatos de Forge");
+    let (modern, legacy) = tokio::join!(
+        fetch_forge_versions_from_maven(),
+        fetch_legacy_forge_versions(false)
+    );
+    let mut versions = match modern {
+        Ok(versions) => versions,
+        Err(error) if legacy.is_err() => return Err(error),
+        Err(error) => {
+            warn!("No se pudo consultar Forge moderno: {error}");
+            Vec::new()
+        }
+    };
+    match legacy {
+        Ok(legacy) => versions.extend(legacy),
+        Err(error) => warn!("No se pudo consultar LegacyForge: {error}"),
+    }
     write_forge_cache(&versions).await;
     Ok(versions)
 }
@@ -521,7 +568,22 @@ pub async fn refresh_forge_versions() -> Result<Vec<ForgeGameVersion>, String> {
     .await
     .ok();
 
-    let versions = fetch_forge_versions_from_maven().await?;
+    let (modern, legacy) = tokio::join!(
+        fetch_forge_versions_from_maven(),
+        fetch_legacy_forge_versions(true)
+    );
+    let mut versions = match modern {
+        Ok(versions) => versions,
+        Err(error) if legacy.is_err() => return Err(error),
+        Err(error) => {
+            warn!("No se pudo consultar Forge moderno: {error}");
+            Vec::new()
+        }
+    };
+    match legacy {
+        Ok(legacy) => versions.extend(legacy),
+        Err(error) => warn!("No se pudo consultar LegacyForge: {error}"),
+    }
     write_forge_cache(&versions).await;
     Ok(versions)
 }

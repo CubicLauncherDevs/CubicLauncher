@@ -1,0 +1,115 @@
+{
+  "compatibility": {
+    "launchTested": false,
+    "metadata": "complete"
+  },
+  "fmlLibraries": [
+    {
+      "download": "https://maven.minecraftforge.net/net/sourceforge/argo/argo/2.25/argo-2.25.jar",
+      "filename": "argo-2.25.jar",
+      "name": "net.sourceforge.argo:argo:2.25",
+      "role": "fml",
+      "sha1": "bb672829fde76cb163004752b86b0484bd0a7f4b",
+      "sha256": "23c0d36b2a2fb96e4ade1f5f9773a3a4995b72de730a40519b5b85f4139e4f20",
+      "size": 123642,
+      "url": "https://maven.minecraftforge.net/"
+    },
+    {
+      "download": "https://maven.minecraftforge.net/com/google/guava/guava/12.0.1/guava-12.0.1.jar",
+      "filename": "guava-12.0.1.jar",
+      "name": "com.google.guava:guava:12.0.1",
+      "role": "fml",
+      "sha1": "b8e78b9af7bf45900e14c6f958486b6ca682195f",
+      "sha256": "ec7f9928bc0cd5ca36b32bc3965055c49843d69ac1a9ccf380fdcc3f686af7fc",
+      "size": 1795932,
+      "url": "https://maven.minecraftforge.net/"
+    },
+    {
+      "download": "https://files.prismlauncher.org/fmllibs/asm-all-4.0.jar",
+      "filename": "asm-all-4.0.jar",
+      "name": "asm-all-4.0.jar",
+      "role": "fml",
+      "sha1": "98308890597acb64047f7e896638e0d98753ae82",
+      "sha256": "3a927e615f0b521ea10e051d38030cc50a7cd2bc8f716b959050c178792b6e82",
+      "size": 212767,
+      "url": "https://files.prismlauncher.org/fmllibs/"
+    },
+    {
+      "download": "https://maven.minecraftforge.net/org/bouncycastle/bcprov-jdk15on/1.47/bcprov-jdk15on-1.47.jar",
+      "filename": "bcprov-jdk15on-147.jar",
+      "name": "org.bouncycastle:bcprov-jdk15on:1.47",
+      "role": "fml",
+      "sha1": "b6f5d9926b0afbde9f4dbe3db88c5247be7794bb",
+      "sha256": "7fb12d09f041c294f08a0a51a2808438092273b51628eecaf2e0d0030b7556f5",
+      "size": 1997327,
+      "url": "https://maven.minecraftforge.net/"
+    }
+  ],
+  "formatVersion": 1,
+  "installMethod": "jar-mod",
+  "jarMods": [
+    {
+      "download": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.4.7-6.6.2.534/forge-1.4.7-6.6.2.534-universal.zip",
+      "install": {
+        "duplicates": "replace",
+        "metaInf": "exclude"
+      },
+      "name": "net.minecraftforge:forge:1.4.7-6.6.2.534:universal:zip",
+      "order": 0,
+      "sha1": "bd0f40a78c18140265ff042a96d73f01c4f60906",
+      "size": 1778669,
+      "url": "https://maven.minecraftforge.net/"
+    }
+  ],
+  "java": {
+    "component": "jre-legacy",
+    "majorVersion": 8
+  },
+  "libraries": [],
+  "mavenVersion": "1.4.7-6.6.2.534",
+  "minecraft": "1.4.7",
+  "name": "Forge",
+  "provenance": {
+    "overrides": [],
+    "sources": [
+      {
+        "kind": "upstream",
+        "url": "https://files.minecraftforge.net/net/minecraftforge/forge/1.4.7-6.6.2.534/meta.json"
+      },
+      {
+        "kind": "upstream",
+        "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.4.7-6.6.2.534/forge-1.4.7-6.6.2.534-universal.zip"
+      },
+      {
+        "kind": "derived",
+        "note": "releaseTime is the latest timestamp in the artifact ZIP (UTC)"
+      },
+      {
+        "kind": "historical",
+        "url": "https://maven.minecraftforge.net/net/sourceforge/argo/argo/2.25/argo-2.25.jar"
+      },
+      {
+        "kind": "historical",
+        "url": "https://maven.minecraftforge.net/com/google/guava/guava/12.0.1/guava-12.0.1.jar"
+      },
+      {
+        "kind": "historical",
+        "url": "https://files.prismlauncher.org/fmllibs/asm-all-4.0.jar"
+      },
+      {
+        "kind": "historical",
+        "url": "https://maven.minecraftforge.net/org/bouncycastle/bcprov-jdk15on/1.47/bcprov-jdk15on-1.47.jar"
+      }
+    ]
+  },
+  "releaseTime": "2013-02-25T00:00:20+00:00",
+  "requires": [
+    {
+      "equals": "1.4.7",
+      "uid": "net.minecraft"
+    }
+  ],
+  "tweakers": [],
+  "uid": "net.minecraftforge",
+  "version": "6.6.2.534"
+}

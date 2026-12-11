@@ -10,9 +10,10 @@ pub(crate) mod types;
 pub(crate) mod utilities;
 
 pub use downloaders::{
-    DownloadBatch, DownloadHandle, DownloadItemSpec, DownloadManager, FabricBatch, ForgeBatch,
-    ForgeVersionInfo, GenericBatch, JreBatch, MinecraftBatch, NeoForgeBatch, NeoForgeVersionInfo,
-    OptiFineBatch, QuiltBatch,
+    DownloadBatch, DownloadHandle, DownloadItemSpec, DownloadManager, FML_DIR, FabricBatch,
+    ForgeBatch, ForgeVersionInfo, GenericBatch, JAR_MOD_DIR, JreBatch, LegacyForgeBatch,
+    LegacyForgeJarInput, MinecraftBatch, NeoForgeBatch, NeoForgeVersionInfo, OptiFineBatch,
+    QuiltBatch, SIDECAR, apply_jar_mods,
 };
 pub use errors::AquaError;
 pub use jre::{ArchiveFormat, JrePackage, JreProviderChain, JreStatus, JreVendor};

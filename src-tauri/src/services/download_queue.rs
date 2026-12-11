@@ -4,7 +4,8 @@ use crate::core::{AppEvent, emit};
 use crate::services::java_manager::JavaManager;
 use crate::services::settings_manager::SettingsManager;
 use aqua::{
-    DownloadBatch, DownloadManager, DownloadProgress, JreBatch, JreVendor, java_runtime_preferences,
+    DownloadBatch, DownloadManager, DownloadProgress, JavaVersion, JreBatch, JreVendor,
+    java_runtime_preferences,
 };
 use compact_str::CompactString;
 use dashmap::{DashMap, DashSet};
@@ -320,8 +321,23 @@ impl DownloadQueue {
                 Self::process_neoforge_version(shared_dir.clone(), &manager, queue, version.clone())
                     .await
             } else if version.contains("-forge-") && !version.contains("-neoforge-") {
-                Self::process_forge_version(shared_dir.clone(), &manager, queue, version.clone())
+                if zellkern::is_legacy_forge_version(&version) {
+                    Self::process_legacy_forge_version(
+                        shared_dir.clone(),
+                        &manager,
+                        queue,
+                        version.clone(),
+                    )
                     .await
+                } else {
+                    Self::process_forge_version(
+                        shared_dir.clone(),
+                        &manager,
+                        queue,
+                        version.clone(),
+                    )
+                    .await
+                }
             } else if let Some((game_version, loader_version)) = parse_fabric_version(&version) {
                 Self::process_fabric_version(
                     shared_dir.clone(),
@@ -517,6 +533,56 @@ impl DownloadQueue {
         let installer_url = aqua::ForgeBatch::resolve_installer_url(gv, fv);
         let batch =
             aqua::ForgeBatch::new(&shared_dir, gv, fv, &installer_url, Some(java_path)).await?;
+        let handle = manager.prepare_batch(Box::new(batch)).await?;
+        download_with_progress(version, handle, queue.clone()).await
+    }
+
+    async fn process_legacy_forge_version(
+        shared_dir: PathBuf,
+        manager: &DownloadManager,
+        queue: &Arc<DownloadQueue>,
+        version: Arc<str>,
+    ) -> Result<(), aqua::AquaError> {
+        let game = zellkern::GameVersion::from_version_id(&version);
+        emit_stage(
+            &version,
+            "resolving",
+            Some(format!("Forge Legacy para Minecraft {}", game.mc_version)),
+        );
+        let manifest = crate::services::legacyforge::manifest_for_version_id(&version)
+            .await
+            .map_err(aqua::AquaError::Other)?;
+
+        let java_major = manifest
+            .java
+            .as_ref()
+            .map(|java| java.major_version)
+            .unwrap_or_else(|| aqua::infer_java_version(&game.mc_version));
+        let settings = SettingsManager::launch_snapshot();
+        let (_, configured_java) = crate::services::java_resolution::resolve_java_path(
+            &settings,
+            Some(&JavaVersion {
+                component: String::new(),
+                major_version: java_major,
+            }),
+        );
+        if !configured_java.exists() && !JavaManager::is_installed(java_major) {
+            emit_stage(
+                &version,
+                "jre",
+                Some(format!("Java {} para Forge Legacy", java_major)),
+            );
+            let package =
+                JavaManager::get_latest_package(java_major, preferred_jre_vendor(java_major))
+                    .await
+                    .map_err(|e| aqua::AquaError::Other(e.to_string()))?;
+            let batch = JreBatch::new(java_major, package, JavaManager::get_jre_dir(java_major));
+            let handle = manager.prepare_batch(Box::new(batch)).await?;
+            download_with_progress(version.clone(), handle, queue.clone()).await?;
+        }
+
+        download_base_mc(version.clone(), &game.mc_version, manager, queue).await?;
+        let batch = aqua::LegacyForgeBatch::new(&shared_dir, &version, manifest)?;
         let handle = manager.prepare_batch(Box::new(batch)).await?;
         download_with_progress(version, handle, queue.clone()).await
     }
