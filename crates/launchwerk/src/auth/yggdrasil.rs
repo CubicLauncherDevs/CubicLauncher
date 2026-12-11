@@ -51,9 +51,6 @@ struct YggdrasilAuthResponse {
     available_profiles: Vec<YggdrasilProfile>,
     #[serde(rename = "selectedProfile")]
     selected_profile: Option<YggdrasilProfile>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    user: Option<YggdrasilUser>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -424,7 +424,6 @@ impl SortOrder {
 }
 
 impl CurseForgeClient {
-    #[allow(clippy::too_many_arguments)]
     pub async fn search(
         &self,
         params: SearchParams<'_>,
@@ -500,33 +499,6 @@ impl CurseForgeClient {
             index,
             page_size,
             class_id: MODPACKS_CLASS_ID,
-        })
-        .await
-    }
-
-    /// Search mods.
-    #[allow(dead_code)]
-    #[allow(clippy::too_many_arguments)]
-    pub async fn search_mods(
-        &self,
-        query: &str,
-        loader: Option<&str>,
-        game_version: Option<&str>,
-        category_id: Option<u32>,
-        sort_field: CurseForgeSortField,
-        index: u32,
-        page_size: u32,
-    ) -> Result<CurseForgeSearchResponse, CurseForgeError> {
-        self.search(SearchParams {
-            query,
-            loader,
-            game_version,
-            category_id,
-            sort_field,
-            sort_order: SortOrder::Desc,
-            index,
-            page_size,
-            class_id: MODS_CLASS_ID,
         })
         .await
     }

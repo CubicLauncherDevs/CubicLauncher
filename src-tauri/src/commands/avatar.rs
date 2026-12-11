@@ -48,10 +48,6 @@ async fn render_microsoft_avatar(uuid: &str) -> Result<String, String> {
 
 #[derive(Debug, Deserialize)]
 struct YggdrasilTextureProfile {
-    #[allow(dead_code)]
-    id: String,
-    #[allow(dead_code)]
-    name: String,
     #[serde(default)]
     properties: Vec<YggdrasilProperty>,
 }

@@ -20,10 +20,6 @@ use tracing::{info, warn};
 #[derive(Debug, Clone, Deserialize)]
 pub struct CubicManifest {
     pub format_version: u8,
-    #[allow(dead_code)]
-    pub exported_by: String,
-    #[allow(dead_code)]
-    pub uuid: String,
     pub name: String,
     pub version_id: String,
     pub mc_version: String,

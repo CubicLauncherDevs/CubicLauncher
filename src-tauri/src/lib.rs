@@ -254,11 +254,6 @@ pub fn run() {
             commands::profile::upload_skin_url,
             commands::profile::equip_cape,
             commands::profile::unequip_cape,
-            commands::skin_closet::get_skin_closet,
-            commands::skin_closet::sync_skin_closet,
-            commands::skin_closet::remove_skin_from_closet,
-            commands::skin_closet::rename_skin_in_closet,
-            commands::skin_closet::equip_skin_from_closet,
             // Runtime installers, discord, java, logs
             commands::forge::install_forge,
             commands::forge::download_forge,

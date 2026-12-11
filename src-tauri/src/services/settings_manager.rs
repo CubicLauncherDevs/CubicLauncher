@@ -358,20 +358,6 @@ impl SettingsManager {
         self.user.push(user);
     }
 
-    #[allow(dead_code)]
-    pub fn rem_user(&mut self, user_name: &str) {
-        let idx = self.user.iter().position(|u| u.username == user_name);
-        self.user.retain(|s| s.username != user_name);
-        if let Some(i) = idx {
-            if self.user.is_empty() {
-                self.user.push(MinecraftUser::cracked("Steve"));
-                self.active_user_idx = 0;
-            } else if i < self.active_user_idx || self.active_user_idx >= self.user.len() {
-                self.active_user_idx = self.active_user_idx.saturating_sub(1);
-            }
-        }
-    }
-
     pub fn rem_user_by_uuid(&mut self, uuid: &str) {
         let idx = self.user.iter().position(|u| u.uuid == uuid);
         self.user.retain(|u| u.uuid != uuid);

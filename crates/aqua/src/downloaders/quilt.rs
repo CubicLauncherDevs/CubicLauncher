@@ -11,7 +11,6 @@ use crate::progress::DownloadStage;
 use crate::utilities::HTTP_CLIENT;
 
 #[derive(Deserialize)]
-#[allow(dead_code)]
 struct QuiltLoaderVersion {
     version: String,
 }
@@ -22,9 +21,7 @@ struct QuiltLoaderResponse {
 }
 
 #[derive(Deserialize)]
-#[allow(dead_code)]
 struct QuiltProfile {
-    id: String,
     libraries: Vec<QuiltLibrary>,
 }
 

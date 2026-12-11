@@ -11,7 +11,6 @@ use crate::progress::DownloadStage;
 use crate::utilities::HTTP_CLIENT;
 
 #[derive(Deserialize)]
-#[allow(dead_code)]
 struct FabricLoaderVersion {
     version: String,
     stable: bool,
@@ -23,9 +22,7 @@ struct FabricLoaderResponse {
 }
 
 #[derive(Deserialize)]
-#[allow(dead_code)]
 struct FabricProfile {
-    id: String,
     libraries: Vec<FabricLibrary>,
 }
 

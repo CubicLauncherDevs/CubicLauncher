@@ -1,10 +1,7 @@
 use crate::core::errors::DownloadError;
 use crate::core::http_client::{HTTP, secure_texture_url};
 use crate::services::launcher::refresh_microsoft_token;
-use crate::services::{
-    SettingsManager, image_cache,
-    skin_closet_manager::{SkinClosetEntry, SkinClosetManager, SkinImageSource, now_ts},
-};
+use crate::services::{SettingsManager, image_cache};
 use image::ImageDecoder;
 use launchwerk::auth::AccountType;
 use serde::{Deserialize, Serialize};
@@ -262,52 +259,6 @@ pub(crate) async fn send_msa_request(
     Ok((status, body))
 }
 
-pub(crate) async fn capture_active_skin_to_closet(uuid: &str) {
-    let profile = match get_minecraft_profile_impl(uuid).await {
-        Ok(p) => p,
-        Err(e) => {
-            error!("Error capturando skin activa para el closet: {}", e);
-            return;
-        }
-    };
-
-    let Some(active) = profile.skins.into_iter().find(|s| s.state == "ACTIVE") else {
-        return;
-    };
-
-    let entries = SkinClosetManager::get_entries(uuid).await;
-    if entries.iter().any(|e| e.id == active.id) {
-        return;
-    }
-
-    let local_path = match SkinClosetManager::store_image(
-        uuid,
-        &active.id,
-        SkinImageSource::Url(active.url.clone()),
-    )
-    .await
-    {
-        Ok(p) => p.to_string_lossy().to_string(),
-        Err(e) => {
-            error!("Error guardando imagen del closet: {}", e);
-            return;
-        }
-    };
-
-    let entry = SkinClosetEntry {
-        id: active.id,
-        url: active.url,
-        local_path,
-        variant: active.variant,
-        alias: String::new(),
-        saved_at: now_ts(),
-    };
-
-    if let Err(e) = SkinClosetManager::sync_entry(uuid, entry).await {
-        error!("Error sincronizando entrada del closet: {}", e);
-    }
-}
-
 pub(crate) async fn get_minecraft_profile_impl(
     uuid: &str,
 ) -> Result<MinecraftProfileResponse, String> {
@@ -511,7 +462,6 @@ pub async fn upload_skin_file(
 ) -> Result<(), String> {
     upload_skin_file_impl(&uuid, &file_path, &model).await?;
     PROFILE_CACHE.invalidate(&uuid);
-    capture_active_skin_to_closet(&uuid).await;
     Ok(())
 }
 
@@ -523,7 +473,6 @@ pub async fn upload_skin_url(
 ) -> Result<(), String> {
     upload_skin_url_impl(&uuid, &skin_url, &variant).await?;
     PROFILE_CACHE.invalidate(&uuid);
-    capture_active_skin_to_closet(&uuid).await;
     Ok(())
 }
 
