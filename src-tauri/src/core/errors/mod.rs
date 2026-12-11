@@ -39,7 +39,8 @@ struct JsonError<'a> {
     params: serde_json::Map<String, serde_json::Value>,
 }
 
-fn json_error(code: &str, params: &[(&str, String)]) -> String {
+/// Serializa el envelope `{"code","params"}` que consume el frontend.
+pub fn json_error(code: &str, params: &[(&str, String)]) -> String {
     serde_json::to_string(&JsonError {
         code,
         params: params

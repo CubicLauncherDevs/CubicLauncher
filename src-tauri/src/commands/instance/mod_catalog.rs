@@ -3,7 +3,7 @@
 use super::launch::validate_uuid;
 use super::mods::{ModDto, PerFileCacheEntry, repo_path, resolve_modrinth_hashes};
 use crate::core::errors::InstanceError;
-use crate::core::{event_bus, validate_filename};
+use crate::core::{event_bus, json_error, validate_filename};
 use crate::services::{
     AddonManager, InstanceHandle, InstanceManager, ModSource, compute_file_sha1, file_fingerprint,
     icon_protocol,
@@ -536,8 +536,7 @@ pub async fn get_instance_mod_icons(
 }
 
 fn icon_error(error: impl std::fmt::Display) -> String {
-    serde_json::json!({ "code": "INST_MOD_ICONS", "params": { "error": error.to_string() } })
-        .to_string()
+    json_error("INST_MOD_ICONS", &[("error", error.to_string())])
 }
 
 #[cfg(test)]

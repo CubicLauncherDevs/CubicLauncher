@@ -1,4 +1,5 @@
 //! Minecraft's uncompressed servers.dat, edited without discarding unknown NBT tags.
+use crate::core::json_error;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use fastnbt::Value;
 use serde::{Deserialize, Serialize};
@@ -32,7 +33,7 @@ pub(super) mod metrics {
 }
 
 pub fn error(code: &str, detail: impl std::fmt::Display) -> String {
-    serde_json::json!({ "code": code, "params": { "detail": detail.to_string() } }).to_string()
+    json_error(code, &[("detail", detail.to_string())])
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -259,22 +260,22 @@ pub fn icon_url(encoded: &str) -> Option<String> {
     Some(format!("data:image/png;base64,{encoded}"))
 }
 
-fn snapshot(root: &Compound, revision: String) -> ServerList {
+fn snapshot(root: &Compound, revision: String) -> Result<ServerList> {
     let Some(Value::List(entries)) = root.get("servers") else {
-        unreachable!("validated NBT")
+        return Err(error("SERVERS_READ", "Missing servers list"));
     };
     let servers = entries
         .iter()
         .enumerate()
         .map(|(index, value)| {
             let Value::Compound(entry) = value else {
-                unreachable!("validated NBT")
+                return Err(error("SERVERS_READ", "Invalid server entry"));
             };
             let text = |key: &str| match entry.get(key) {
                 Some(Value::String(s)) => s.as_str(),
                 _ => "",
             };
-            ServerDto {
+            Ok(ServerDto {
                 index,
                 name: text("name").into(),
                 address: text("ip").into(),
@@ -284,10 +285,10 @@ fn snapshot(root: &Compound, revision: String) -> ServerList {
                     _ => ResourcePolicy::Prompt,
                 },
                 has_icon: !text("icon").is_empty(),
-            }
+            })
         })
-        .collect();
-    ServerList { revision, servers }
+        .collect::<Result<Vec<_>>>()?;
+    Ok(ServerList { revision, servers })
 }
 
 pub fn list(instance: &Path) -> Result<ServerList> {
@@ -393,7 +394,7 @@ pub fn apply(instance: &Path, expected_revision: &str, action: ServerAction) -> 
     }
     let mut root = parse(bytes.as_deref())?;
     let Some(Value::List(entries)) = root.get_mut("servers") else {
-        unreachable!("validated NBT")
+        return Err(error("SERVERS_READ", "Missing servers list"));
     };
     match action {
         ServerAction::Add { server } => {
@@ -437,7 +438,7 @@ pub fn apply(instance: &Path, expected_revision: &str, action: ServerAction) -> 
         atomic_write(&instance.join("servers.dat_old"), &bytes)?;
     }
     atomic_write(&path, &out)?;
-    Ok(snapshot(&root, revision(Some(&out))))
+    snapshot(&root, revision(Some(&out)))
 }
 
 #[cfg(test)]

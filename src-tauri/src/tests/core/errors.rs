@@ -1,6 +1,15 @@
 use super::*;
 
 #[test]
+fn test_json_error_envelope() {
+    assert_eq!(
+        json_error("CODE", &[("detail", "bad \"value\"".into())]),
+        r#"{"code":"CODE","params":{"detail":"bad \"value\""}}"#
+    );
+    assert_eq!(json_error("CODE", &[]), r#"{"code":"CODE"}"#);
+}
+
+#[test]
 fn test_app_error_not_found() {
     let s: String = AppError::Instance(InstanceError::NotFound).into();
     assert_eq!(s, r#"{"code":"INST_NOT_FOUND"}"#);

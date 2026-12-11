@@ -229,7 +229,9 @@ fn add_path_to_zip(
         return Ok(());
     }
     if game_data {
-        let relative = zip_path.strip_prefix(".minecraft").expect("ruta de juego");
+        let relative = zip_path
+            .strip_prefix(".minecraft")
+            .map_err(|_| std::io::Error::other("ruta de juego"))?;
         let relative = relative
             .components()
             .map(|part| part.as_os_str().to_string_lossy())
