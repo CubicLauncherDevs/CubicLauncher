@@ -174,7 +174,3 @@ export function listInstanceCrashReports(
 ): Promise<CrashReportEntry[]> {
 	return invoke("list_instance_crash_reports", { instanceId: id });
 }
-
-export function getInstanceLogTail(id: string): Promise<string[]> {
-	return invoke("get_instance_log_tail", { instanceId: id });
-}

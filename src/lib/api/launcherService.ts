@@ -359,19 +359,6 @@ function removeDeletedInstance(uuid: string): void {
 		clearPendingJreLaunch();
 }
 
-export async function renameInst(uuid: string, newName: string): Promise<void> {
-	try {
-		await invoke("rename_instance", {
-			id: uuid,
-			newName,
-		});
-
-		await getVersions();
-	} catch (err) {
-		showErrorParsed(err);
-	}
-}
-
 export async function updateInst(
 	uuid: string,
 	newName?: string,

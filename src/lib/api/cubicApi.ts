@@ -25,16 +25,11 @@ import {
 	type MinecraftProfileResponse,
 	type ElySkinProfile,
 	type YggdrasilSkinProfile,
-	type SkinClosetEntry,
 } from "../types/types";
 
 import { invoke } from "@tauri-apps/api/core";
 import { invokeMarket } from "./marketRequest";
 import { showErrorParsed, showJreInstallPrompt } from "../state/state.svelte";
-import {
-	type VersionIntegrity,
-	type VersionStatus,
-} from "../utils/versionUtils";
 
 // ─────────────────────────────────────────────────────────────
 // Internal invoke helpers
@@ -167,44 +162,6 @@ export async function createInstance(
 	}
 }
 
-export async function deleteInstance(
-	id: string,
-	callback?: () => void,
-	onError?: (err: unknown) => void,
-): Promise<void> {
-	return invokeWithCallback("delete_instance", { id }, callback, onError);
-}
-
-export async function renameInstance(
-	id: string,
-	newName: string,
-	callback?: () => void,
-	onError?: (err: unknown) => void,
-): Promise<void> {
-	return invokeWithCallback(
-		"rename_instance",
-		{ id, newName },
-		callback,
-		onError,
-	);
-}
-
-export async function updateInstance(
-	id: string,
-	newName?: string,
-	newVersion?: string,
-	newIcon?: string | null,
-	callback?: () => void,
-	onError?: (err: unknown) => void,
-): Promise<void> {
-	return invokeWithCallback(
-		"update_instance",
-		{ id, newName, newVersion, newIcon },
-		callback,
-		onError,
-	);
-}
-
 export async function pinInstance(
 	id: string,
 	pinned: boolean,
@@ -217,21 +174,6 @@ export async function pinInstance(
 		callback,
 		onError,
 	);
-}
-
-export async function fetchAll(
-	callback?: () => void,
-	onError?: (err: unknown) => void,
-): Promise<InstanceDto[]> {
-	try {
-		const dtos = await invoke<InstanceDto[]>("get_instances");
-		callback?.();
-		return dtos;
-	} catch (err) {
-		showErrorParsed(err);
-		onError?.(err);
-		return [];
-	}
 }
 
 export async function launchInstance(
@@ -319,10 +261,6 @@ export async function reinstallVersion(versionId: string): Promise<void> {
 	return invokeVoid("reinstall_version", { version: versionId });
 }
 
-export async function resetInstanceIcon(instanceId: string): Promise<void> {
-	return invokeVoid("reset_instance_icon", { instanceId });
-}
-
 export async function uploadCustomIcon(
 	instanceId: string,
 	sourcePath: string,
@@ -343,27 +281,6 @@ export async function getInstalledVersions(): Promise<string[]> {
 	return (
 		(await invokeWithFallback<string[]>("get_installed_versions", null)) ??
 		[]
-	);
-}
-
-export async function checkVersionIntegrity(
-	versionId: string,
-): Promise<VersionIntegrity | null> {
-	return (
-		(await invokeWithFallback<VersionIntegrity>("check_version_integrity", {
-			versionId,
-		})) ?? null
-	);
-}
-
-export async function getInstalledVersionsWithStatus(): Promise<
-	VersionStatus[]
-> {
-	return (
-		(await invokeWithFallback<VersionStatus[]>(
-			"get_installed_versions_with_status",
-			null,
-		)) ?? []
 	);
 }
 
@@ -468,15 +385,6 @@ export async function getQuiltVersions(): Promise<FabricGameVersion[]> {
 	return (
 		(await invokeWithFallback<FabricGameVersion[]>(
 			"get_quilt_versions",
-			null,
-		)) ?? []
-	);
-}
-
-export async function refreshQuiltVersions(): Promise<FabricGameVersion[]> {
-	return (
-		(await invokeWithFallback<FabricGameVersion[]>(
-			"refresh_quilt_versions",
 			null,
 		)) ?? []
 	);
@@ -620,12 +528,6 @@ export async function downloadShaderPacks(
 // Mrpack
 // ─────────────────────────────────────────────────────────────
 
-export async function parseMrpack(path: string): Promise<MrpackInfo | null> {
-	return (
-		(await invokeWithFallback<MrpackInfo>("parse_mrpack", { path })) ?? null
-	);
-}
-
 export async function parseLocalModpack(
 	path: string,
 ): Promise<LocalModpackInfo | null> {
@@ -751,16 +653,6 @@ export async function getModrinthProject(
 	);
 }
 
-export async function getModrinthVersion(
-	versionId: string,
-): Promise<ModrinthVersionFull | null> {
-	return (
-		(await invokeWithFallback<ModrinthVersionFull>("get_modrinth_version", {
-			versionId,
-		})) ?? null
-	);
-}
-
 export async function getModrinthVersionsByHashes(
 	hashes: string[],
 	algorithm: "sha1" | "sha512" = "sha1",
@@ -769,25 +661,6 @@ export async function getModrinthVersionsByHashes(
 		(await invokeWithFallback<Record<string, ModrinthVersionFull>>(
 			"get_modrinth_versions_by_hashes",
 			{ hashes, algorithm },
-		)) ?? null
-	);
-}
-
-export async function getModrinthLatestVersions(
-	hashes: string[],
-	algorithm: string = "sha1",
-	loaders?: string[],
-	gameVersions?: string[],
-): Promise<Record<string, ModrinthVersionFull> | null> {
-	return (
-		(await invokeWithFallback<Record<string, ModrinthVersionFull>>(
-			"get_modrinth_latest_versions",
-			{
-				hashes,
-				algorithm,
-				loaders: loaders ?? [],
-				gameVersions: gameVersions ?? [],
-			},
 		)) ?? null
 	);
 }
@@ -931,17 +804,6 @@ export async function downloadCurseForgeModpack(
 	);
 }
 
-export async function parseCurseForgeModpack(
-	path: string,
-): Promise<CurseForgeModpackInfo | null> {
-	return (
-		(await invokeWithFallback<CurseForgeModpackInfo>(
-			"parse_curseforge_modpack",
-			{ path },
-		)) ?? null
-	);
-}
-
 export async function installCurseForgeModpack(
 	path: string,
 	instanceName: string,
@@ -995,15 +857,6 @@ export async function startWebviewAuth(): Promise<MinecraftUser> {
 	return await invoke<MinecraftUser>("start_webview_auth");
 }
 
-export async function getCurrentUser(): Promise<MinecraftUser | null> {
-	return (
-		(await invokeWithFallback<MinecraftUser | null>(
-			"get_current_user",
-			null,
-		)) ?? null
-	);
-}
-
 export async function logout(): Promise<void> {
 	return invokeVoid("logout");
 }
@@ -1017,12 +870,6 @@ export async function switchUser(idx: number): Promise<MinecraftUser | null> {
 
 export async function removeUser(uuid: string): Promise<void> {
 	return invokeVoid("remove_user", { uuid });
-}
-
-export async function getUserList(): Promise<MinecraftUser[]> {
-	return (
-		(await invokeWithFallback<MinecraftUser[]>("get_user_list", null)) ?? []
-	);
 }
 
 export async function getAvatarImage(uuid: string): Promise<string> {
@@ -1076,10 +923,6 @@ export async function uploadYggdrasilSkinUrl(
 	return invoke<void>("upload_yggdrasil_skin_url", { uuid, skinUrl, model });
 }
 
-export async function deleteYggdrasilSkin(uuid: string): Promise<void> {
-	return invoke<void>("delete_yggdrasil_skin", { uuid });
-}
-
 export async function uploadSkinFile(
 	uuid: string,
 	filePath: string,
@@ -1102,44 +945,6 @@ export async function uploadSkinUrl(
 		skinUrl,
 		variant,
 	});
-}
-
-export async function getSkinCloset(uuid: string): Promise<SkinClosetEntry[]> {
-	return (
-		(await invokeWithFallback<SkinClosetEntry[]>("get_skin_closet", {
-			uuid,
-		})) ?? []
-	);
-}
-
-export async function syncSkinCloset(uuid: string): Promise<SkinClosetEntry[]> {
-	return (
-		(await invokeWithFallback<SkinClosetEntry[]>("sync_skin_closet", {
-			uuid,
-		})) ?? []
-	);
-}
-
-export async function removeSkinFromCloset(
-	uuid: string,
-	entryId: string,
-): Promise<void> {
-	return invokeThrowing("remove_skin_from_closet", { uuid, entryId });
-}
-
-export async function renameSkinInCloset(
-	uuid: string,
-	entryId: string,
-	alias: string,
-): Promise<void> {
-	return invokeThrowing("rename_skin_in_closet", { uuid, entryId, alias });
-}
-
-export async function equipSkinFromCloset(
-	uuid: string,
-	entryId: string,
-): Promise<void> {
-	return invokeThrowing("equip_skin_from_closet", { uuid, entryId });
 }
 
 export async function equipCape(uuid: string, capeId: string): Promise<void> {

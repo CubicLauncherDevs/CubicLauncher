@@ -174,15 +174,6 @@ export interface MinecraftProfileResponse {
 	profileActions: string[];
 }
 
-export interface SkinClosetEntry {
-	id: string;
-	url: string;
-	local_path: string;
-	variant: string;
-	alias: string;
-	saved_at: number;
-}
-
 export interface JreInstallPrompt {
 	version: number;
 	instance: InstanceDto;
@@ -516,17 +507,6 @@ export interface ModFileSource {
 	project_id: string;
 	version_id: string;
 	filename: string;
-}
-
-export interface ModUpdateInfo {
-	filename: string;
-	projectTitle: string;
-	iconUrl: string | null;
-	currentVersion: string;
-	latestVersion: string | null;
-	latestVersionId: string | null;
-	upToDate: boolean;
-	modrinthSource: ModFileSource;
 }
 
 export interface InstanceModsMetadata {

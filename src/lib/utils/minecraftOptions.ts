@@ -540,14 +540,6 @@ export function parseOptions(text: string): Map<string, string> {
 	return values;
 }
 
-export function getOption(text: string, key: string): string | undefined {
-	return parseOptions(text).get(key);
-}
-
-export function hasOption(text: string, key: string): boolean {
-	return parseOptions(text).has(key);
-}
-
 /** Claves presentes en el archivo que no tienen un control en la interfaz. */
 export function countAdvancedOptions(text: string): number {
 	let count = 0;

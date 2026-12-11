@@ -41,14 +41,6 @@ export interface ThemeFontFace {
 	style?: string | null;
 }
 
-export interface ThemeValidationReport {
-	id: string;
-	name: string | null;
-	format: string;
-	errors: string[];
-	warnings: string[];
-}
-
 export interface ThemeResponse {
 	name: string;
 	author: string;
@@ -153,26 +145,12 @@ export async function listThemes(): Promise<ThemeEntry[]> {
 	return [...builtinThemes, ...prefixed];
 }
 
-export async function validateTheme(
-	id: string,
-): Promise<ThemeValidationReport> {
-	return invoke<ThemeValidationReport>("validate_theme", { id });
-}
-
 export async function importThemeZip(zipPath: string): Promise<ThemeEntry> {
 	return invoke<ThemeEntry>("import_theme_zip", { zipPath });
 }
 
 export async function import_theme_cbth(cbthPath: string): Promise<ThemeEntry> {
 	return invoke<ThemeEntry>("import_theme_cbth", { cbthPath });
-}
-
-export async function removeTheme(id: string): Promise<void> {
-	return invoke("remove_theme", { id });
-}
-
-export async function exportTheme(id: string, dest: string): Promise<string> {
-	return invoke<string>("export_theme", { id, dest });
 }
 
 function releaseImage(img: HTMLImageElement | null) {
