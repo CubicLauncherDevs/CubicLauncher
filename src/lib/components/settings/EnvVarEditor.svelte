@@ -46,7 +46,7 @@
 		<input
 			type="text"
 			value={entry.key}
-			placeholder="KEY"
+			placeholder={t("settings.java.envVarKeyPlaceholder")}
 			oninput={(e) => {
 				entries[i].key = e.currentTarget.value;
 				sync();
@@ -57,7 +57,7 @@
 		<input
 			type="text"
 			value={entry.value}
-			placeholder="VALUE"
+			placeholder={t("settings.java.envVarValuePlaceholder")}
 			oninput={(e) => {
 				entries[i].value = e.currentTarget.value;
 				sync();

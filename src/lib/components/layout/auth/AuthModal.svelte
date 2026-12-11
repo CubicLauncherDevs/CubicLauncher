@@ -131,7 +131,7 @@
 			{/if}
 		{:else if error}
 			<AuthError
-				title="Error de autenticación"
+				title={t("userMenu.authModal.errorTitle")}
 				message={t("userMenu.authModal.error", { error }) || error}
 				onRetry={() => method && startAuth(method)}
 			/>
@@ -146,10 +146,7 @@
 				{t("userMenu.authModal.otherMethod")}
 			</button>
 		{:else if success}
-			<AuthSuccess
-				subtitle={t("userMenu.authModal.success") ||
-					"Tu cuenta ha sido vinculada."}
-			/>
+			<AuthSuccess subtitle={t("userMenu.authModal.success")} />
 		{:else}
 			<div class="method-choices">
 				<button

@@ -2,6 +2,7 @@
 	import { fade, fly } from "svelte/transition";
 	import type { Snippet } from "svelte";
 	import CloseIcon from "#lib/icons/CloseIcon.svelte";
+	import { t } from "#lib/i18n/index.js";
 	import { animDuration } from "#lib/utils/animations.js";
 	import { animateHeight } from "#lib/utils/animateHeight.js";
 
@@ -77,7 +78,7 @@
 							class="action-btn"
 							onclick={close}
 							disabled={closeDisabled}
-							aria-label="Close"
+							aria-label={t("userMenu.close")}
 						>
 							<CloseIcon size={20} />
 						</button>

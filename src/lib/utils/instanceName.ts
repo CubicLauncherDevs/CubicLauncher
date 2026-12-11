@@ -20,7 +20,10 @@ export function isValidInstanceName(name: string): boolean {
 	return true;
 }
 
-export function sanitizeInstanceName(name: string): string {
+export function sanitizeInstanceName(
+	name: string,
+	fallbackName: string,
+): string {
 	let clean = name
 		.normalize("NFD")
 		.replace(/[\u0300-\u036f]/g, "")
@@ -30,7 +33,7 @@ export function sanitizeInstanceName(name: string): string {
 		.replace(/\s+/g, " ")
 		.trim();
 
-	if (!clean) clean = "Imported";
+	if (!clean) clean = fallbackName;
 	if (clean.length > MAX_INSTANCE_NAME_LEN) {
 		clean = clean.slice(0, MAX_INSTANCE_NAME_LEN).trim();
 	}

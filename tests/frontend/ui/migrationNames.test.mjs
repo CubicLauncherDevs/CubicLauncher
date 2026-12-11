@@ -9,6 +9,7 @@ test("migration names avoid existing and batch collisions within the length limi
 	const names = suggestMigrationNames(
 		[long, long, "Survival", "Survival"],
 		[long, "Survival", "Survival (2)"],
+		"Imported",
 	);
 	expect(names).toEqual([
 		"A".repeat(20) + " (2)",

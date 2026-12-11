@@ -180,10 +180,7 @@
 		const id = instance.uuid;
 		const token = request;
 		const filename = path.split(/[\\/]/).pop();
-		if (
-			filename &&
-			confirm(`¿Estás seguro de que deseas eliminar esta captura?`)
-		) {
+		if (filename && confirm(t("instanceView.screenshots.deleteConfirm"))) {
 			deleting = path;
 			try {
 				await deleteInstanceFile(id, "screenshots", filename, true);
@@ -273,7 +270,7 @@
 										e.stopPropagation();
 										handleDelete(path);
 									}}
-									title="Eliminar"
+									title={t("instanceView.screenshots.delete")}
 								>
 									<Icon name="ui:trash" size={18} />
 								</button>
@@ -313,7 +310,7 @@
 		>
 			<img
 				src={convertFileSrc(selectedImage)}
-				alt="Full size"
+				alt={t("instanceView.screenshots.fullSize")}
 				loading="lazy"
 			/>
 			<button

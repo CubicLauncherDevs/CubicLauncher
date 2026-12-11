@@ -20,7 +20,12 @@ function fixture() {
 		cancel: mock(async () => {}),
 	};
 	const cleanupError = mock();
-	const session = createModpackUpdateSession("instance-a", api, cleanupError);
+	const session = createModpackUpdateSession(
+		"instance-a",
+		api,
+		cleanupError,
+		"preview unavailable",
+	);
 	return { api, session, cleanupError };
 }
 
@@ -105,7 +110,7 @@ test("cleanup failures are handled, and cleared tokens cannot be applied", async
 	await session.preview("v2", null);
 	session.clear();
 	await expect(session.apply("stage-a", {})).rejects.toThrow(
-		"no longer available",
+		"preview unavailable",
 	);
 	await Promise.resolve();
 	expect(cleanupError).toHaveBeenCalledWith(error);

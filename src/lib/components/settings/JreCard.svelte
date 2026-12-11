@@ -177,7 +177,7 @@
 					id="jre{version}"
 					value={path}
 					oninput={(e) => onPathChange(e.currentTarget.value)}
-					placeholder="Path to java"
+					placeholder={t("settings.java.javaPathPlaceholder")}
 				/>
 			</div>
 		</div>

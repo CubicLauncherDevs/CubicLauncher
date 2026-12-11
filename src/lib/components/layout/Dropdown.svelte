@@ -4,6 +4,7 @@
 	import CheckIcon from "#lib/icons/CheckIcon.svelte";
 	import ChevronDownIcon from "#lib/icons/ChevronDownIcon.svelte";
 	import { animDuration } from "#lib/utils/animations.js";
+	import { t } from "#lib/i18n/index.js";
 
 	interface Option {
 		value: string;
@@ -14,7 +15,7 @@
 	let {
 		value = $bindable(),
 		options = [] as Option[],
-		placeholder = "Select...",
+		placeholder = t("common.select"),
 		disabled = false,
 		label,
 		id,

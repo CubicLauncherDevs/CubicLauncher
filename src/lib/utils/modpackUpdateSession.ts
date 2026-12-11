@@ -22,6 +22,7 @@ export function createModpackUpdateSession(
 	id: string,
 	api: UpdateApi,
 	onCleanupError: (error: unknown) => void,
+	previewUnavailableMessage: string,
 ) {
 	let generation = 0;
 	let disposed = false;
@@ -60,7 +61,7 @@ export function createModpackUpdateSession(
 		},
 		async apply(token: string, resolutions: PackResolutions) {
 			if (disposed || applying || current?.token !== token)
-				throw new Error("Modpack preview is no longer available");
+				throw new Error(previewUnavailableMessage);
 			const operation = { token, abandoned: false };
 			applying = operation;
 			try {

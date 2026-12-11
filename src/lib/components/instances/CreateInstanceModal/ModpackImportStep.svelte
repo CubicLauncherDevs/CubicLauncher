@@ -56,7 +56,10 @@
 				if (!name.trim()) {
 					name = isValidInstanceName(packName)
 						? packName
-						: sanitizeInstanceName(packName);
+						: sanitizeInstanceName(
+								packName,
+								t("createInstance.importedName"),
+							);
 				}
 			} else {
 				error = t("modpack.readError");

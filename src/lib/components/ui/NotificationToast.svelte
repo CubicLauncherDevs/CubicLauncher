@@ -6,6 +6,7 @@
 	import CheckIcon from "#lib/icons/CheckIcon.svelte";
 	import Icon from "#lib/icons/Icon.svelte";
 	import { animDuration } from "#lib/utils/animations.js";
+	import { t } from "#lib/i18n/index.js";
 	import {
 		DEFAULT_NOTIFICATION_PREFERENCES,
 		notificationTimeout,
@@ -219,7 +220,7 @@
 			type="button"
 			class="notification-copy"
 			class:copied
-			aria-label="Copiar mensaje"
+			aria-label={t("notifications.copyMessage")}
 			onclick={copyMessage}
 		>
 			{#if copied}

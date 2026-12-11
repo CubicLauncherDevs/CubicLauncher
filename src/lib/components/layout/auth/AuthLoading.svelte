@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { t } from "#lib/i18n/index.js";
+
 	let {
-		title = "Conectando...",
+		title = t("userMenu.yggdrasilModal.loading"),
 		subtitle = undefined as string | undefined,
 	}: {
 		title?: string;

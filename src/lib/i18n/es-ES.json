@@ -6,6 +6,10 @@
 		"name": "Nombre del modpack",
 		"version": "Versión del modpack",
 		"summary": "Resumen (opcional)",
+		"description": "Descripción",
+		"format": "Formato",
+		"filesLabel": "Archivos",
+		"fileCount": "{count} mods/archivos",
 		"files": "Archivos para exportar",
 		"hint": "Selecciona los archivos que quieras incluir. Se referencian las descargas publicadas exactas cuando están disponibles; las configuraciones y otros archivos se incluyen como overrides. Los tamaños son sin comprimir.",
 		"defaults": "Restaurar selección inicial",
@@ -64,7 +68,8 @@
 		"noVersions": "No hay otras versiones publicadas disponibles.",
 		"retry": "Volver a cargar",
 		"close": "Cerrar",
-		"readError": "No se pudo leer el archivo del modpack."
+		"readError": "No se pudo leer el archivo del modpack.",
+		"previewUnavailable": "La vista previa del modpack ya no está disponible."
 	},
 	"id": "es-ES",
 	"migration": {
@@ -229,6 +234,7 @@
 		"save": "Guardar",
 		"edit": "Editar",
 		"retry": "Reintentar",
+		"select": "Seleccionar...",
 		"resizePanel": "Cambiar el ancho del panel"
 	},
 	"languages": {
@@ -491,6 +497,7 @@
 			"java17Path": "Ruta de Java 17",
 			"java21Path": "Ruta de Java 21",
 			"java25Path": "Ruta de Java 25",
+			"javaPathPlaceholder": "Ruta de Java",
 			"managed": "Administrado",
 			"external": "Externo",
 			"install": "Instalar",
@@ -505,6 +512,8 @@
 			"jvmArgs": "Argumentos JVM",
 			"envVars": "Variables de Entorno",
 			"envVarsAdd": "Añadir",
+			"envVarKeyPlaceholder": "CLAVE",
+			"envVarValuePlaceholder": "VALOR",
 			"saveBtn": "Guardar Ajustes",
 			"saving": "Guardando...",
 			"provider": "Proveedor de Java",
@@ -594,7 +603,9 @@
 	},
 	"main": {
 		"noInstanceTitle": "No se ha seleccionado ninguna instancia",
-		"noInstanceDesc": "Elige una instancia de la barra lateral para comenzar"
+		"noInstanceDesc": "Elige una instancia de la barra lateral para comenzar",
+		"dropOverlayTitle": "Suelta tu modpack o theme aquí",
+		"dropOverlayDesc": "Los archivos .mrpack y .zip se importarán automáticamente"
 	},
 	"sidebar": {
 		"yourInstances": "Tus Instancias",
@@ -688,6 +699,7 @@
 			"title": "Skin y Capa",
 			"loading": "Cargando perfil de Minecraft...",
 			"currentSkin": "Skin actual",
+			"noActiveSkin": "No hay skin activa",
 			"uploadSkin": "Subir skin (.png)",
 			"uploadHint": "Arrastra tu skin o haz clic para subirla",
 			"dropSkinHere": "Suelta la skin aquí",
@@ -775,6 +787,7 @@
 			"loading": "Conectando con Microsoft...",
 			"waiting": "Esperando autenticación...",
 			"success": "¡Sesión iniciada correctamente!",
+			"errorTitle": "Error de autenticación",
 			"error": "Error al iniciar sesión: {error}"
 		},
 		"elySkin": {
@@ -927,7 +940,10 @@
 		},
 		"screenshots": {
 			"title": "Capturas de Pantalla",
-			"empty": "No hay capturas de pantalla"
+			"empty": "No hay capturas de pantalla",
+			"deleteConfirm": "¿Estás seguro de que deseas eliminar esta captura?",
+			"delete": "Eliminar",
+			"fullSize": "Tamaño completo"
 		},
 		"console": {
 			"placeholder": "Inicia la instancia para ver la salida de la consola",
@@ -1264,6 +1280,7 @@
 		"importInstanceSuccessMessage": "La instancia se importó correctamente.",
 		"importInstanceError": "No se pudo importar la instancia. El archivo podría no ser compatible.",
 		"importInstanceDetectErr": "No se detectó una instancia válida en el archivo seleccionado.",
+		"importedName": "Importada",
 		"nextBtn": "Siguiente",
 		"backBtn": "Volver",
 		"stepInfo": "Información",
@@ -1274,6 +1291,11 @@
 		"importSuccessMessage": "El theme se ha importado y aplicado correctamente.",
 		"importError": "Error al importar theme",
 		"deleteConfirm": "¿Estás seguro de que quieres eliminar {name}?",
+		"builtin": {
+			"dark": "Oscuro",
+			"lima": "Lima",
+			"light": "Claro"
+		},
 		"diagnostics": {
 			"title": "Aviso sobre recursos del tema",
 			"advisory": "Estos recuentos y estimaciones no son mediciones de rendimiento. Se conservan todos los recursos y la apariencia del tema.",
@@ -1296,6 +1318,7 @@
 	"tutorial": {
 		"skip": "Saltar",
 		"skipTutorial": "Saltar tutorial",
+		"stepLabel": "Paso {step}",
 		"skipConfirmTitle": "¿Quieres saltar el tutorial?",
 		"skipConfirmDesc": "Se omitirá el resto del recorrido por el launcher.",
 		"skipLicenseNotice": "Antes de comenzar, tendrás que aceptar la licencia en el último paso.",
@@ -1376,7 +1399,8 @@
 		"exportTitle": "Exportar instancia",
 		"exportSuccess": "Instancia exportada a {path}",
 		"exportingTitle": "Exportando instancia",
-		"exportingMessage": "Comprimiendo {name}..."
+		"exportingMessage": "Comprimiendo {name}...",
+		"copyMessage": "Copiar mensaje"
 	},
 	"errors": {
 		"INST_MOD_ICONS": "No se pudieron cargar los iconos de los mods: {error}",
@@ -1568,7 +1592,9 @@
 			"loadMore": "Cargar más",
 			"loadingMore": "Cargando más resultados…",
 			"endResults": "Has visto todos los resultados",
-			"searchError": "No se pudo completar la búsqueda. Inténtalo de nuevo."
+			"searchError": "No se pudo completar la búsqueda. Inténtalo de nuevo.",
+			"localError": "No se pudieron cargar los elementos locales.",
+			"detailsError": "No se pudieron cargar los detalles del proyecto."
 		},
 		"categories": {
 			"adventure": "Aventura",

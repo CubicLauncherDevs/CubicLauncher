@@ -120,7 +120,7 @@
 		{/if}
 	{:else}
 		<div class="empty-preview">
-			<span>No hay skin activa</span>
+			<span>{t("userMenu.skinCape.noActiveSkin")}</span>
 		</div>
 	{/if}
 </div>

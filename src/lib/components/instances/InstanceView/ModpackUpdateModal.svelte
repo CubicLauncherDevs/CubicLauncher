@@ -72,6 +72,7 @@
 				if (!disposed && open) error = String(e);
 				else console.error("[Modpack] Could not release staging", e);
 			},
+			t("modpack.previewUnavailable"),
 		);
 	}
 	const session = createSession();

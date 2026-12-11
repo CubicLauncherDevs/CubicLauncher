@@ -106,7 +106,7 @@
 			? theme.id.slice(5)
 			: theme.id;
 		const confirmed = confirm(
-			t("themes.deleteConfirm").replace("{name}", theme.name),
+			t("themes.deleteConfirm").replace("{name}", themeName(theme)),
 		);
 		if (!confirmed) return;
 		try {
@@ -124,6 +124,14 @@
 	function selectTheme(id: string) {
 		value = id;
 		onchange?.(id);
+	}
+
+	// Los nombres de los temas incluidos viven en las traducciones; los de
+	// usuario son datos propios del tema.
+	function themeName(theme: ThemeEntry): string {
+		return theme.type === "builtin"
+			? t(`themes.builtin.${theme.id}`)
+			: theme.name;
 	}
 </script>
 
@@ -211,7 +219,7 @@
 						</div>
 					{/if}
 					<div class="theme-info">
-						<span class="theme-name">{theme.name}</span>
+						<span class="theme-name">{themeName(theme)}</span>
 						<span class="theme-meta">
 							{theme.author}{#if theme.version}
 								v{theme.version}{/if}

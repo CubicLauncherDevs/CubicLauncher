@@ -654,11 +654,8 @@
 					<div class="drag-icon">
 						<Icon name="instance:box" size={48} />
 					</div>
-					<h2>Suelta tu modpack o theme aquí</h2>
-					<p>
-						Los archivos .mrpack y .zip se importarán
-						automáticamente
-					</p>
+					<h2>{t("main.dropOverlayTitle")}</h2>
+					<p>{t("main.dropOverlayDesc")}</p>
 				</div>
 			</div>
 		{/if}

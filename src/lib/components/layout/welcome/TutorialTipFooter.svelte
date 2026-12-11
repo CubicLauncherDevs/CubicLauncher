@@ -28,7 +28,7 @@
 				class="tut-dot"
 				class:active={i === currentStep}
 				onclick={() => ongoToStep(i)}
-				aria-label="Step {i + 1}"
+				aria-label={t("tutorial.stepLabel", { step: i + 1 })}
 			></button>
 		{/each}
 	</div>

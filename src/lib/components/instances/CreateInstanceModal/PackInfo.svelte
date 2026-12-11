@@ -50,11 +50,13 @@
 		{/if}
 		<div class="pack-header-info">
 			<div class="info-row">
-				<span class="info-label">Pack</span>
+				<span class="info-label">{t("modpack.pack")}</span>
 				<span class="info-value">{getPackName(packInfo)}</span>
 			</div>
 			<div class="info-row">
-				<span class="info-label">Versión</span>
+				<span class="info-label"
+					>{t("instanceView.details.version")}</span
+				>
 				<span class="info-value">{getPackVersion(packInfo)}</span>
 			</div>
 			{#if getPackAuthor(packInfo)}
@@ -65,7 +67,9 @@
 			{/if}
 			{#if getPackSummary(packInfo)}
 				<div class="info-row">
-					<span class="info-label">Descripción</span>
+					<span class="info-label"
+						>{t("mrpackExport.description")}</span
+					>
 					<span class="info-value summary"
 						>{getPackSummary(packInfo)}</span
 					>
@@ -87,22 +91,24 @@
 				>
 			</div>
 			<div class="info-row">
-				<span class="info-label">Formato</span>
+				<span class="info-label">{t("mrpackExport.format")}</span>
 				<span class="info-value"
 					>{format === "curseforge" ? "CurseForge" : "Modrinth"}</span
 				>
 			</div>
 			<div class="info-row">
-				<span class="info-label">Archivos</span>
+				<span class="info-label">{t("mrpackExport.filesLabel")}</span>
 				<span class="info-value"
-					>{getPackFileCount(packInfo)} mods/archivos</span
+					>{t("mrpackExport.fileCount", {
+						count: getPackFileCount(packInfo),
+					})}</span
 				>
 			</div>
 		</div>
 	</div>
 </div>
 <button type="button" class="btn-change-file" onclick={onChangeFile}>
-	Cambiar archivo
+	{t("createInstance.importInstanceChangeFile")}
 </button>
 
 <style>

@@ -609,7 +609,7 @@ export function createMarketState(
 			}
 		} catch (e) {
 			if (gen === localSearchGen) {
-				error = String(e ?? "Error loading local items");
+				error = String(e ?? t("market.browse.localError"));
 			}
 		} finally {
 			if (gen === localSearchGen) {
@@ -674,7 +674,7 @@ export function createMarketState(
 		} catch (e) {
 			if (gen === searchGen) {
 				failedPageOffset = currentOffset;
-				error = String(e ?? "Error searching Modrinth");
+				error = String(e ?? t("market.browse.searchError"));
 			}
 		} finally {
 			if (gen === searchGen) {
@@ -749,7 +749,7 @@ export function createMarketState(
 		} catch (e) {
 			if (gen === searchGen) {
 				failedPageOffset = currentOffset;
-				error = String(e ?? "Error searching CurseForge");
+				error = String(e ?? t("market.browse.searchError"));
 			}
 		} finally {
 			if (gen === searchGen) {
@@ -845,9 +845,7 @@ export function createMarketState(
 				);
 			} catch (e) {
 				if (gen !== detailGen) return;
-				detail.error = String(
-					e ?? "Error loading CurseForge project details",
-				);
+				detail.error = String(e ?? t("market.browse.detailsError"));
 			} finally {
 				controller.abort();
 				if (gen === detailGen) {
@@ -896,7 +894,7 @@ export function createMarketState(
 			);
 		} catch (e) {
 			if (gen !== detailGen) return;
-			detail.error = String(e ?? "Error loading project details");
+			detail.error = String(e ?? t("market.browse.detailsError"));
 		} finally {
 			controller.abort();
 			if (gen === detailGen) {

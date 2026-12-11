@@ -265,7 +265,11 @@
 		if (!selectedPack || !selectedVersion || loadingVersions || installing)
 			return;
 
-		if (!customName) customName = sanitizeInstanceName(selectedPack.title);
+		if (!customName)
+			customName = sanitizeInstanceName(
+				selectedPack.title,
+				t("createInstance.importedName"),
+			);
 		customNameError = isNameTaken(customName)
 			? t("createInstance.nameExists")
 			: null;

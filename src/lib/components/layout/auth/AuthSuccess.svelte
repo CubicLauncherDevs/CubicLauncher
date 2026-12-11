@@ -1,9 +1,10 @@
 <script lang="ts">
 	import Icon from "#lib/icons/Icon.svelte";
+	import { t } from "#lib/i18n/index.js";
 
 	let {
-		title = "¡Conectado!",
-		subtitle = "Tu cuenta ha sido vinculada." as string | undefined,
+		title = t("userMenu.yggdrasilModal.successTitle"),
+		subtitle = t("userMenu.yggdrasilModal.successSubtitle"),
 	}: {
 		title?: string;
 		subtitle?: string;

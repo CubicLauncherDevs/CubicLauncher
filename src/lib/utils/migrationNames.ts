@@ -4,10 +4,12 @@ import { MAX_INSTANCE_NAME_LEN, isValidInstanceName } from "./instanceName";
 export function suggestMigrationNames(
 	names: string[],
 	existing: string[],
+	fallbackName: string,
 ): string[] {
 	const used = new Set(existing);
 	return names.map((name) => {
-		const base = name.trim().slice(0, MAX_INSTANCE_NAME_LEN) || "Imported";
+		const base =
+			name.trim().slice(0, MAX_INSTANCE_NAME_LEN) || fallbackName;
 		let candidate = base;
 		let index = 2;
 		while (used.has(candidate)) {

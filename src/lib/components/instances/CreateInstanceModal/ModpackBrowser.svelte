@@ -491,7 +491,9 @@
 						{#if loadingMore}
 							<Loading />
 						{:else}
-							<span class="sentinel-hint">Scroll for more</span>
+							<span class="sentinel-hint"
+								>{t("createInstance.loadMore")}</span
+							>
 						{/if}
 					</div>
 				{/if}
