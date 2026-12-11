@@ -19,7 +19,11 @@ export function downloadQueue(
 		installed.some(
 			(mod) =>
 				mod.filename.replace(/\.disabled$/i, "").toLowerCase() ===
-				filename,
+					filename &&
+				!(
+					mod.source === source &&
+					mod.project_id === project.project_id
+				),
 		)
 	)
 		throw new Error(

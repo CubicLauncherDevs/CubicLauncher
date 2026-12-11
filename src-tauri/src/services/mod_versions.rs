@@ -233,23 +233,17 @@ fn plan_change(
     // A user-installed copy of the same project (or of the same JAR under
     // another name) is replaced too; unrelated files are never touched.
     let ids = modpack_update::mod_ids(&stage.join(&file.filename));
-    let mut matches = installed.iter().filter(|old| {
-        old.filename == original.filename
-            || (old.source.source_str() == file.version.source
-                && old.source.project_id() == Some(&file.version.project_id))
-            || !ids.is_disjoint(&old.ids)
-            || old.sha1 == file.sha1
-    });
-    let old = matches.next();
-    if matches.next().is_some() {
-        return Err(format!(
-            "Hay varias copias de {} instaladas; elegí cuál conservar antes de cambiar la versión",
-            file.version.project_id
-        ));
-    }
-    if let Some(old) = old
-        && old.filename != original.filename
-    {
+    let matches: Vec<_> = installed
+        .iter()
+        .filter(|old| {
+            old.filename == original.filename
+                || (old.source.source_str() == file.version.source
+                    && old.source.project_id() == Some(&file.version.project_id))
+                || old.sha1 == file.sha1
+                || (!ids.is_empty() && old.ids == ids)
+        })
+        .collect();
+    for old in &matches {
         ensure_own(root, &old.filename)?;
     }
     let disabled = original.filename.ends_with(".disabled");
@@ -260,18 +254,19 @@ fn plan_change(
     };
     let destination = format!("mods/{filename}");
     modpack::checked_path(root, &destination)?;
+    let matched = |name: &str| matches.iter().any(|old| old.filename == name);
     if filename != original.filename
-        && installed.iter().any(|f| {
-            f.filename.eq_ignore_ascii_case(&filename)
-                && old.is_none_or(|old| old.filename != f.filename)
-        })
+        && installed
+            .iter()
+            .any(|f| f.filename.eq_ignore_ascii_case(&filename) && !matched(&f.filename))
     {
         return Err(format!("Ya existe otro archivo llamado {filename}"));
     }
     let mut operations = BTreeMap::new();
-    if let Some(old) = old
-        && old.filename != filename
-    {
+    for old in matches {
+        if old.filename == filename {
+            continue;
+        }
         if old.filename.eq_ignore_ascii_case(&filename) {
             return Err("Los nombres de archivo sólo difieren en mayúsculas".into());
         }

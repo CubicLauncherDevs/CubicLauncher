@@ -1475,6 +1475,8 @@ test("version changes reject incompatible targets and pack-owned mods even after
 	).rejects.toThrow("market.modVersions.incompatible");
 	project.installed.pack_name = "Pack";
 	project.installed.pack_locked = false;
+	disk[0].pack_name = "Pack";
+	disk[0].pack_locked = false;
 	await expect(
 		state.confirmInstall(project, [
 			{
@@ -1599,6 +1601,56 @@ test("detail install replaces the installed file with the selected version", asy
 	await state.installVersion(project, version);
 	expect(replaceInstanceMod.mock.calls[0][1]).toEqual({
 		filename: "old.jar.disabled",
+		expected_sha1: "a".repeat(40),
+		target: { source: "modrinth", project_id: "shared", version_id: "v2" },
+	});
+	expect(api.downloadMods).not.toHaveBeenCalled();
+});
+
+test("version changes replace the fresh installed file when market metadata is stale", async () => {
+	const project = await selectOwnMod();
+	const version = state.detail.versions.find((entry) => entry.id === "v2");
+	replaceInstanceMod.mockImplementationOnce(async () => "v2.jar.disabled");
+	await state.installVersion({ ...project, installed: undefined }, version);
+	expect(replaceInstanceMod.mock.calls[0][1]).toMatchObject({
+		filename: "old.jar.disabled",
+		expected_sha1: "a".repeat(40),
+		target: { source: "modrinth", project_id: "shared", version_id: "v2" },
+	});
+	expect(api.downloadMods).not.toHaveBeenCalled();
+});
+
+test("a version that reuses the installed filename is replaced instead of rejected", async () => {
+	disk = [file("old.jar", { sha1: "a".repeat(40), version_id: "v1" })];
+	getModrinthProjectVersions.mockResolvedValueOnce([
+		modVersion("v2", "b".repeat(40), {
+			files: [
+				{
+					primary: true,
+					filename: "old.jar",
+					url: "https://example.test/old.jar",
+					hashes: { sha1: "b".repeat(40) },
+				},
+			],
+		}),
+		modVersion("v1", "a".repeat(40)),
+	]);
+	await start();
+	await source("local");
+	state.selectProject("local-old.jar");
+	await settle();
+	const project = state.selectedProject;
+	const version = state.detail.versions.find((entry) => entry.id === "v2");
+	replaceInstanceMod.mockImplementationOnce(async () => {
+		disk[0] = file("old.jar", {
+			sha1: "b".repeat(40),
+			version_id: "v2",
+		});
+		return "old.jar";
+	});
+	await state.installVersion(project, version);
+	expect(replaceInstanceMod.mock.calls[0][1]).toMatchObject({
+		filename: "old.jar",
 		expected_sha1: "a".repeat(40),
 		target: { source: "modrinth", project_id: "shared", version_id: "v2" },
 	});
@@ -1936,6 +1988,36 @@ test("update all includes filtered-out own mods and excludes pack and unidentifi
 	expect(state.localOperationBusy).toBe(false);
 	expect(snapshot(state.filters)).toEqual(filters);
 	expect(state.selectedId).toBeNull();
+});
+
+test("bulk updates resolve several copies of the same project as one replacement", async () => {
+	await installedUpdateFixture([
+		ownMod("first"),
+		ownMod("first", { filename: "first-copy.jar", sha1: "c".repeat(40) }),
+	]);
+	replaceInstanceMod.mockImplementation(async (_id, request) => {
+		disk = disk.filter(
+			(mod) => mod.project_id !== request.target.project_id,
+		);
+		disk.push(
+			file("first-v2.jar", {
+				project_id: request.target.project_id,
+				sha1: "b".repeat(40),
+				version_id: "v2",
+			}),
+		);
+		return "first-v2.jar";
+	});
+	await state.updateOwnMods();
+	expect(replaceInstanceMod).toHaveBeenCalledTimes(1);
+	expect(replaceInstanceMod.mock.calls[0][1].filename).toBe("first-v1.jar");
+	expect(snapshot(state.modUpdateReport)).toMatchObject({
+		total: 2,
+		completed: 2,
+		updated: 1,
+		current: 1,
+		failures: [],
+	});
 });
 
 test("an individual local update only changes the requested mod and preserves disabled state", async () => {
