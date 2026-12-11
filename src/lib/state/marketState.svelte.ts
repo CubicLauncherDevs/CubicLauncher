@@ -57,8 +57,11 @@ import {
 import {
 	hasBlockedDependency,
 	matchesInstalledDependency,
-	resolveRequiredDependencies,
-	type RequiredDependency,
+	needsDependencyPrompt,
+	pickPreferredVersion,
+	resolveModDependencies,
+	selectedMissingDependencies,
+	type ResolvedDependency,
 } from "#lib/utils/modDependencies.js";
 import {
 	canUpdateOwnMod,
@@ -149,7 +152,7 @@ export interface MarketDetailState {
 export interface DependencyPrompt {
 	project: MarketProject;
 	version: MarketVersion;
-	dependencies: RequiredDependency[];
+	dependencies: ResolvedDependency[];
 	origin: "quick" | "detail";
 	busy: boolean;
 	error: string | null;
@@ -232,6 +235,7 @@ export function createMarketState(
 	let quickInstallController: AbortController | undefined;
 	let dependencyPrompt = $state<DependencyPrompt | null>(null);
 	let dependencyController: AbortController | undefined;
+	const selectedOptionalKeys = new SvelteSet<string>();
 	let localOperationReport = $state<LocalOperationReport | null>(null);
 	let selectedId = $state<string | null>(null);
 	const detail = $state<MarketDetailState>({
@@ -302,6 +306,7 @@ export function createMarketState(
 		dependencyController?.abort();
 		dependencyController = undefined;
 		dependencyPrompt = null;
+		selectedOptionalKeys.clear();
 		hasModpack = false;
 		invalidateSearch();
 		detailGen++;
@@ -1041,9 +1046,9 @@ export function createMarketState(
 		version: MarketVersion,
 		mods: ModDto[],
 		signal: AbortSignal,
-	): Promise<RequiredDependency[]> {
+	): Promise<ResolvedDependency[]> {
 		if (!isModContent) return [];
-		return resolveRequiredDependencies({
+		return resolveModDependencies({
 			project,
 			version,
 			loader: filters.loader,
@@ -1056,12 +1061,11 @@ export function createMarketState(
 	function openDependencyPrompt(
 		project: MarketProject,
 		version: MarketVersion,
-		dependencies: RequiredDependency[],
+		dependencies: ResolvedDependency[],
 		origin: "quick" | "detail",
 	): boolean {
-		if (!dependencies.some((dependency) => !dependency.installed)) {
-			return false;
-		}
+		if (!needsDependencyPrompt(dependencies)) return false;
+		selectedOptionalKeys.clear();
 		dependencyPrompt = {
 			project,
 			version,
@@ -1224,22 +1228,11 @@ export function createMarketState(
 					controller.signal,
 				);
 				if (abandoned()) return;
-				const version = versions
-					.filter(
-						(version) =>
-							version.gameVersions.includes(gameVersion) &&
-							(!isModContent ||
-								version.loaders.some(
-									(value) =>
-										value.toLowerCase() ===
-										loader.toLowerCase(),
-								)),
-					)
-					.sort(
-						(a, b) =>
-							(Date.parse(b.datePublished) || 0) -
-							(Date.parse(a.datePublished) || 0),
-					)[0];
+				const version = pickPreferredVersion(
+					versions,
+					isModContent ? loader : "",
+					gameVersion,
+				);
 				if (!version) {
 					throw new Error(
 						t("market.quickInstall.noCompatibleVersion"),
@@ -1628,20 +1621,17 @@ export function createMarketState(
 	}
 
 	async function dependencyQueue(
-		dependencies: RequiredDependency[],
+		dependencies: ResolvedDependency[],
 		installed: ModDto[],
 	): Promise<ModDownloadInfo[]> {
 		const entries: QueueEntry[] = [];
 		const enabledInstalled = installed.filter((mod) => mod.enabled);
-		for (const dependency of dependencies) {
-			if (
-				dependency.installed ||
-				dependency.disabledFile ||
-				!dependency.version ||
-				dependency.error
-			) {
-				continue;
-			}
+		const selected = selectedMissingDependencies(
+			dependencies,
+			selectedOptionalKeys,
+		);
+		for (const dependency of selected) {
+			if (!dependency.version) continue;
 			// The modal can stay open while another scan installs this one.
 			if (
 				enabledInstalled.some((mod) =>
@@ -1718,7 +1708,9 @@ export function createMarketState(
 		prompt.busy = true;
 		prompt.error = null;
 		try {
-			if (hasBlockedDependency(prompt.dependencies)) {
+			if (
+				hasBlockedDependency(prompt.dependencies, selectedOptionalKeys)
+			) {
 				throw new Error(t("market.dependencies.blocked"));
 			}
 			const prepared = await prepareInstallData(
@@ -1740,6 +1732,7 @@ export function createMarketState(
 			);
 			if (!disposed && dependencyPrompt === prompt) {
 				dependencyPrompt = null;
+				selectedOptionalKeys.clear();
 			}
 		} catch (cause) {
 			if (!disposed && dependencyPrompt === prompt) {
@@ -1756,6 +1749,16 @@ export function createMarketState(
 		dependencyController?.abort();
 		dependencyController = undefined;
 		dependencyPrompt = null;
+		selectedOptionalKeys.clear();
+	}
+
+	function toggleOptionalDependency(key: string) {
+		if (dependencyPrompt?.busy) return;
+		if (selectedOptionalKeys.has(key)) {
+			selectedOptionalKeys.delete(key);
+		} else {
+			selectedOptionalKeys.add(key);
+		}
 	}
 
 	async function enableDependency(filename: string) {
@@ -2208,6 +2211,7 @@ export function createMarketState(
 		dependencyController?.abort();
 		dependencyController = undefined;
 		dependencyPrompt = null;
+		selectedOptionalKeys.clear();
 		detailController?.abort();
 		detailController = undefined;
 		scanAgain = false;
@@ -2261,6 +2265,10 @@ export function createMarketState(
 		get dependencyPrompt() {
 			return dependencyPrompt;
 		},
+		get selectedOptionalKeys() {
+			return selectedOptionalKeys;
+		},
+		toggleOptionalDependency,
 		confirmDependencies,
 		cancelDependencies,
 		enableDependency,

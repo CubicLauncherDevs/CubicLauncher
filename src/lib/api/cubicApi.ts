@@ -761,6 +761,18 @@ export async function getModrinthVersion(
 	);
 }
 
+export async function getModrinthVersionsByHashes(
+	hashes: string[],
+	algorithm: "sha1" | "sha512" = "sha1",
+): Promise<Record<string, ModrinthVersionFull> | null> {
+	return (
+		(await invokeWithFallback<Record<string, ModrinthVersionFull>>(
+			"get_modrinth_versions_by_hashes",
+			{ hashes, algorithm },
+		)) ?? null
+	);
+}
+
 export async function getModrinthLatestVersions(
 	hashes: string[],
 	algorithm: string = "sha1",

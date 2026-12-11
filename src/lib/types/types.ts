@@ -472,6 +472,7 @@ export interface ModrinthVersionFileFull {
 
 export interface ModrinthVersionFull {
 	id: string;
+	project_id: string;
 	name: string;
 	version_number: string;
 	game_versions: string[];

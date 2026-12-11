@@ -7,34 +7,87 @@
 	import { marketIconSrc } from "#lib/utils/marketIcons.js";
 	import {
 		hasBlockedDependency,
-		missingRequiredDependencies,
+		isDependencySelected,
+		selectedMissingDependencies,
+		type ResolvedDependency,
 	} from "#lib/utils/modDependencies.js";
 	import type { DependencyPrompt } from "#lib/state/marketState.svelte.js";
 	import { t } from "#lib/i18n/index.js";
 
 	let {
 		prompt,
+		selectedOptionalKeys,
 		onConfirm,
 		onCancel,
+		onToggleOptional,
 		onEnableDependency,
 	}: {
 		prompt: DependencyPrompt | null;
+		selectedOptionalKeys: ReadonlySet<string>;
 		onConfirm: () => void;
 		onCancel: () => void;
+		onToggleOptional: (key: string) => void;
 		onEnableDependency: (filename: string) => void;
 	} = $props();
 
 	let open = $derived(prompt !== null);
 	const brokenIcons = new SvelteSet<string>();
+	const required = $derived(
+		prompt
+			? prompt.dependencies.filter(
+					(dependency) =>
+						dependency.kind === "required" &&
+						!dependency.optionalAncestor,
+				)
+			: [],
+	);
+	const optional = $derived(
+		prompt
+			? prompt.dependencies.filter(
+					(dependency) => dependency.kind === "optional",
+				)
+			: [],
+	);
+	const gated = $derived(
+		prompt
+			? prompt.dependencies.filter(
+					(dependency) =>
+						dependency.kind === "required" &&
+						!!dependency.optionalAncestor,
+				)
+			: [],
+	);
 	const missing = $derived(
-		prompt ? missingRequiredDependencies(prompt.dependencies) : [],
+		prompt
+			? selectedMissingDependencies(
+					prompt.dependencies,
+					selectedOptionalKeys,
+				)
+			: [],
 	);
 	const blocked = $derived(
-		prompt ? hasBlockedDependency(prompt.dependencies) : false,
+		prompt
+			? hasBlockedDependency(prompt.dependencies, selectedOptionalKeys)
+			: false,
 	);
 
 	function sourceLabel(source: "modrinth" | "curseforge") {
 		return source === "curseforge" ? "CurseForge" : "Modrinth";
+	}
+
+	function versionLabel(dependency: ResolvedDependency) {
+		const type = dependency.version?.versionType;
+		return type === "beta"
+			? t("market.dependencies.beta")
+			: type === "alpha"
+				? t("market.dependencies.alpha")
+				: t("market.dependencies.release");
+	}
+
+	function gatedBy(key: string) {
+		return gated.filter(
+			(dependency) => dependency.optionalAncestor === key,
+		);
 	}
 
 	function markBroken(key: string) {
@@ -45,7 +98,7 @@
 <ModalBase
 	bind:open
 	title={t("market.dependencies.title")}
-	width="520px"
+	width="560px"
 	scrollBody
 	closeDisabled={prompt?.busy}
 	onclose={onCancel}
@@ -56,90 +109,155 @@
 				name: prompt.project.title,
 			})}
 		</p>
-		{#if prompt.dependencies.length > 0}
-			<ul class="dependency-list">
-				{#each prompt.dependencies as dependency (dependency.key)}
-					{@const iconSrc = marketIconSrc(dependency.icon)}
-					<li
-						class="dependency-row"
-						class:installed={dependency.installed}
-						class:disabled={!!dependency.disabledFile}
-						class:error={!dependency.installed &&
-							!dependency.disabledFile &&
-							!!dependency.error}
-					>
-						<span class="dependency-icon">
-							{#if iconSrc && !brokenIcons.has(dependency.key)}
-								<img
-									src={iconSrc}
-									alt=""
-									loading="lazy"
-									decoding="async"
-									onerror={() => markBroken(dependency.key)}
-								/>
-							{:else}
-								<CubicLogo />
-							{/if}
-						</span>
-						<span class="dependency-info">
-							<strong class="dependency-title"
-								>{dependency.title}</strong
-							>
-							<span class="dependency-meta">
-								{sourceLabel(dependency.source)}
-								{#if dependency.installed}
-									· {t("market.dependencies.installed")}
-								{:else if dependency.disabledFile}
-									· {t("market.dependencies.disabled")}
-								{:else if dependency.version}
-									· {dependency.version.versionNumber}
-								{:else if dependency.error}
-									· {dependency.error}
-								{/if}
-							</span>
-						</span>
-						{#if dependency.disabledFile}
-							<button
-								type="button"
-								class="dependency-enable"
-								disabled={prompt.busy}
-								onclick={() => {
-									if (dependency.disabledFile) {
-										onEnableDependency(
-											dependency.disabledFile,
-										);
-									}
-								}}
-							>
-								{t("market.dependencies.enable")}
-							</button>
+
+		{#snippet dependencyRow(
+			dependency: ResolvedDependency,
+			selectable: boolean,
+			nested = false,
+		)}
+			{@const iconSrc = marketIconSrc(dependency.icon)}
+			{@const selected = isDependencySelected(
+				dependency,
+				selectedOptionalKeys,
+			)}
+			<li
+				class="dependency-row"
+				class:installed={dependency.installed}
+				class:disabled={!!dependency.disabledFile}
+				class:nested
+				class:selected={selectable && selected}
+				class:error={!dependency.installed &&
+					!dependency.disabledFile &&
+					!!dependency.error}
+			>
+				{#if selectable}
+					<input
+						type="checkbox"
+						checked={selected || dependency.installed}
+						disabled={prompt.busy ||
+							dependency.installed ||
+							(!selected &&
+								(!!dependency.disabledFile ||
+									!dependency.version ||
+									!!dependency.error))}
+						onchange={() => onToggleOptional(dependency.key)}
+						aria-label={t("market.dependencies.select", {
+							name: dependency.title,
+						})}
+					/>
+				{:else}
+					<span class="dependency-lock" aria-hidden="true">
+						<Icon name="ui:lock" size={13} />
+					</span>
+				{/if}
+				<span class="dependency-icon">
+					{#if iconSrc && !brokenIcons.has(dependency.key)}
+						<img
+							src={iconSrc}
+							alt=""
+							loading="lazy"
+							decoding="async"
+							onerror={() => markBroken(dependency.key)}
+						/>
+					{:else}
+						<CubicLogo />
+					{/if}
+				</span>
+				<span class="dependency-info">
+					<strong class="dependency-title">{dependency.title}</strong>
+					<span class="dependency-meta">
+						{sourceLabel(dependency.source)}
+						{#if dependency.installed}
+							· {t("market.dependencies.installed")}
+						{:else if dependency.disabledFile}
+							· {t("market.dependencies.disabled")}
+						{:else if dependency.version}
+							· {dependency.version.versionNumber}
+							· {versionLabel(dependency)}
+						{:else if dependency.error}
+							· {dependency.error}
 						{/if}
-						<span
-							class="dependency-status"
-							class:success={dependency.installed}
-							class:warning={!!dependency.disabledFile}
-							class:failure={!dependency.installed &&
-								!dependency.disabledFile &&
-								!!dependency.error}
-						>
-							{#if dependency.installed}
-								<Icon name="ui:check-circle" size={14} />
-								{t("market.dependencies.installed")}
-							{:else if dependency.disabledFile}
-								<Icon name="ui:status-warning" size={14} />
-								{t("market.dependencies.disabled")}
-							{:else if dependency.error}
-								<Icon name="ui:error" size={14} />
-								{t("market.dependencies.unavailable")}
-							{:else}
-								<Icon name="ui:download" size={14} />
-								{t("market.dependencies.willInstall")}
-							{/if}
+					</span>
+					{#if dependency.pinnedMismatch && dependency.version}
+						<span class="dependency-warning">
+							{t("market.dependencies.pinnedMismatch", {
+								version: dependency.version.versionNumber,
+							})}
 						</span>
-					</li>
+					{/if}
+				</span>
+				{#if dependency.disabledFile}
+					<button
+						type="button"
+						class="dependency-enable"
+						disabled={prompt.busy}
+						onclick={() => {
+							if (dependency.disabledFile) {
+								onEnableDependency(dependency.disabledFile);
+							}
+						}}
+					>
+						{t("market.dependencies.enable")}
+					</button>
+				{/if}
+				<span
+					class="dependency-status"
+					class:success={dependency.installed}
+					class:warning={!!dependency.disabledFile}
+					class:muted={selectable &&
+						!selected &&
+						!dependency.installed}
+					class:failure={!dependency.installed &&
+						!dependency.disabledFile &&
+						!!dependency.error}
+				>
+					{#if dependency.installed}
+						<Icon name="ui:check-circle" size={14} />
+						{t("market.dependencies.installed")}
+					{:else if dependency.disabledFile}
+						<Icon name="ui:status-warning" size={14} />
+						{t("market.dependencies.disabled")}
+					{:else if dependency.error}
+						<Icon name="ui:error" size={14} />
+						{t("market.dependencies.unavailable")}
+					{:else if selectable && !selected}
+						{t("market.dependencies.optional")}
+					{:else}
+						<Icon name="ui:download" size={14} />
+						{t("market.dependencies.willInstall")}
+					{/if}
+				</span>
+			</li>
+		{/snippet}
+
+		{#if required.length > 0}
+			<h4 class="dependency-section">
+				{t("market.dependencies.requiredSection")}
+			</h4>
+			<ul class="dependency-list">
+				{#each required as dependency (dependency.key)}
+					{@render dependencyRow(dependency, false)}
 				{/each}
 			</ul>
-		{:else}
+		{/if}
+
+		{#if optional.length > 0}
+			<h4 class="dependency-section">
+				{t("market.dependencies.optionalSection")}
+			</h4>
+			<ul class="dependency-list">
+				{#each optional as dependency (dependency.key)}
+					{@render dependencyRow(dependency, true)}
+					{#each gatedBy(dependency.key) as child (child.key)}
+						{#if isDependencySelected(child, selectedOptionalKeys)}
+							{@render dependencyRow(child, false, true)}
+						{/if}
+					{/each}
+				{/each}
+			</ul>
+		{/if}
+
+		{#if prompt.dependencies.length === 0}
 			<p class="dependency-empty">
 				{t("market.dependencies.none")}
 			</p>
@@ -187,6 +305,15 @@
 		color: var(--text-secondary);
 	}
 
+	.dependency-section {
+		margin: 4px 0 0;
+		font-size: 0.68rem;
+		font-weight: 700;
+		text-transform: uppercase;
+		letter-spacing: 0.8px;
+		color: var(--text-secondary);
+	}
+
 	.dependency-list {
 		display: flex;
 		flex-direction: column;
@@ -199,12 +326,21 @@
 	.dependency-row {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		gap: 9px;
 		min-width: 0;
-		padding: 9px 10px;
+		padding: 8px 10px;
 		background: var(--surface-input);
 		border: var(--border-width) solid var(--border);
 		border-radius: var(--border-radius-sm);
+	}
+
+	.dependency-row.nested {
+		margin-left: 26px;
+		background: var(--surface-card);
+	}
+
+	.dependency-row.selected {
+		border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
 	}
 
 	.dependency-row.installed {
@@ -227,9 +363,28 @@
 		);
 	}
 
+	.dependency-row input[type="checkbox"] {
+		width: 15px;
+		height: 15px;
+		flex-shrink: 0;
+		accent-color: var(--accent);
+		cursor: pointer;
+	}
+
+	.dependency-row input[type="checkbox"]:disabled {
+		cursor: not-allowed;
+		opacity: 0.6;
+	}
+
+	.dependency-lock {
+		display: inline-flex;
+		flex-shrink: 0;
+		color: var(--text-secondary);
+	}
+
 	.dependency-icon {
-		width: 34px;
-		height: 34px;
+		width: 32px;
+		height: 32px;
 		flex-shrink: 0;
 		display: flex;
 		align-items: center;
@@ -247,8 +402,8 @@
 	}
 
 	.dependency-icon :global(svg) {
-		width: 22px;
-		height: 22px;
+		width: 20px;
+		height: 20px;
 	}
 
 	.dependency-info {
@@ -275,6 +430,12 @@
 		white-space: nowrap;
 	}
 
+	.dependency-warning {
+		font-size: 0.7rem;
+		line-height: 1.4;
+		color: var(--color-warning);
+	}
+
 	.dependency-status {
 		display: inline-flex;
 		align-items: center;
@@ -289,12 +450,17 @@
 		color: var(--color-success);
 	}
 
+	.dependency-status.warning {
+		color: var(--color-warning);
+	}
+
 	.dependency-status.failure {
 		color: var(--color-error);
 	}
 
-	.dependency-status.warning {
-		color: var(--color-warning);
+	.dependency-status.muted {
+		opacity: 0.7;
+		font-weight: 600;
 	}
 
 	.dependency-enable {
@@ -374,7 +540,8 @@
 		height: 14px;
 	}
 
-	button:focus-visible {
+	button:focus-visible,
+	input:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
 	}

@@ -125,6 +125,7 @@ const searchModrinth = mock(async (..._args) => result("modrinth"));
 const searchCurseForge = mock(async (..._args) => result("curseforge", "42"));
 const getModrinthProject = mock(async (_id) => null);
 const getModrinthProjectVersions = mock(async (..._args) => []);
+const getModrinthVersionsByHashes = mock(async (_hashes) => ({}));
 const getCurseForgeProject = mock(async (_id) => ({
 	allowModDistribution: true,
 }));
@@ -161,6 +162,7 @@ const api = {
 	searchCurseForge,
 	getModrinthProject,
 	getModrinthProjectVersions,
+	getModrinthVersionsByHashes,
 	getCurseForgeProject,
 	getCurseForgeProjectFiles,
 	getCurseForgeProjectDescription,
@@ -240,6 +242,7 @@ beforeEach(() => {
 	for (const fn of new Set(Object.values(api))) fn.mockClear();
 	scan.mockReset().mockImplementation(async () => structuredClone(disk));
 	getModrinthProjectVersions.mockReset().mockResolvedValue([]);
+	getModrinthVersionsByHashes.mockReset().mockResolvedValue({});
 	getCurseForgeProjectFiles.mockReset().mockResolvedValue([]);
 	getModrinthProject.mockReset().mockResolvedValue(null);
 	getCurseForgeProject
@@ -1929,6 +1932,97 @@ test("jar stems ignore versions and loader suffixes", () => {
 	expect(modNameStem("fabric-api-extra-1.0.jar")).toBe("fabricapiextra");
 });
 
+test("optional dependencies are opt-in and bring their required children", async () => {
+	const project = await quickFixture();
+	getModrinthProjectVersions.mockImplementation(async (projectId) => {
+		if (projectId === "quick") {
+			return [
+				modVersion("v2", "b".repeat(40), {
+					dependencies: [
+						{
+							project_id: "lib",
+							version_id: "lib-v1",
+							dependency_type: "required",
+						},
+						{
+							project_id: "extra",
+							version_id: "extra-v1",
+							dependency_type: "optional",
+						},
+					],
+				}),
+			];
+		}
+		if (projectId === "lib") {
+			return [modVersion("lib-v1", "c".repeat(40))];
+		}
+		if (projectId === "extra") {
+			return [
+				modVersion("extra-v1", "e".repeat(40), {
+					dependencies: [
+						{
+							project_id: "nested",
+							version_id: "nested-v1",
+							dependency_type: "required",
+						},
+					],
+				}),
+			];
+		}
+		if (projectId === "nested") {
+			return [modVersion("nested-v1", "d".repeat(40))];
+		}
+		return [];
+	});
+	getModrinthProject.mockImplementation(async (projectId) => ({
+		id: projectId,
+		title: projectId,
+		icon_url: null,
+	}));
+
+	await state.installQuick(project);
+
+	const extra = state.dependencyPrompt.dependencies.find(
+		(dependency) => dependency.projectId === "extra",
+	);
+	const nested = state.dependencyPrompt.dependencies.find(
+		(dependency) => dependency.projectId === "nested",
+	);
+	expect(extra.kind).toBe("optional");
+	expect(nested.kind).toBe("required");
+	expect(nested.optionalAncestor).toBe(extra.key);
+	expect(state.selectedOptionalKeys.has(extra.key)).toBe(false);
+
+	state.toggleOptionalDependency(extra.key);
+	await state.confirmDependencies();
+
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["quick", "lib", "extra", "nested"]);
+});
+
+test("quick installs prefer stable versions over newer betas", async () => {
+	const project = await quickFixture();
+	getModrinthProjectVersions.mockResolvedValue([
+		modVersion("alpha", "a".repeat(40), {
+			version_type: "alpha",
+			date_published: "2026-03-03T00:00:00Z",
+		}),
+		modVersion("beta", "b".repeat(40), {
+			version_type: "beta",
+			date_published: "2026-03-02T00:00:00Z",
+		}),
+		modVersion("release", "c".repeat(40), {
+			version_type: "release",
+			date_published: "2026-01-01T00:00:00Z",
+		}),
+	]);
+
+	await state.installQuick(project);
+
+	expect(api.downloadMods.mock.calls[0][1][0].version_id).toBe("release");
+});
+
 test("required dependencies open a modal and download with the mod", async () => {
 	const project = await quickFixture();
 	getModrinthProjectVersions.mockImplementation(async (projectId) => {
@@ -1976,11 +2070,18 @@ test("required dependencies open a modal and download with the mod", async () =>
 
 	expect(api.downloadMods).not.toHaveBeenCalled();
 	expect(
-		state.dependencyPrompt.dependencies.map(
-			(dependency) => dependency.projectId,
-		),
-	).toEqual(["lib"]);
+		state.dependencyPrompt.dependencies.map((dependency) => ({
+			projectId: dependency.projectId,
+			kind: dependency.kind,
+		})),
+	).toEqual([
+		{ projectId: "lib", kind: "required" },
+		{ projectId: "optional", kind: "optional" },
+	]);
 	expect(state.dependencyPrompt.dependencies[0].title).toBe("Library");
+	expect(state.dependencyPrompt.dependencies[1].error).toBe(
+		"market.quickInstall.noCompatibleVersion",
+	);
 
 	await state.confirmDependencies();
 
@@ -2428,6 +2529,123 @@ test("different versions of a dependency are matched by the jar stem", async () 
 	expect(
 		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
 	).toEqual(["42"]);
+});
+
+test("cross-provider mapping recognizes a renamed dependency", async () => {
+	await quickFixture();
+	await source("curseforge");
+	const project = state.items[0];
+	disk = [
+		file("renamed-lib.jar", {
+			source: "modrinth",
+			project_id: "P7dR8mSH",
+			slug: null,
+			name: "Totally Different",
+			sha1: "1111111111111111111111111111111111111111",
+		}),
+	];
+	getCurseForgeProjectFiles.mockImplementation(async (modId) => {
+		if (modId === 42) {
+			return [
+				{
+					id: 2,
+					fileName: "root.jar",
+					fileDate: "2026-01-01",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					dependencies: [{ modId: 306612, relationType: 3 }],
+				},
+			];
+		}
+		if (modId === 306612) {
+			return [
+				{
+					id: 9,
+					fileName: "cf-unknown.jar",
+					fileDate: "2026-02-01",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					hashes: [
+						{
+							algo: 1,
+							value: "2222222222222222222222222222222222222222",
+						},
+					],
+					dependencies: [],
+				},
+			];
+		}
+		return [];
+	});
+	getCurseForgeProject.mockResolvedValue(null);
+	getModrinthVersionsByHashes.mockImplementation(async (hashes) => {
+		const result = {};
+		for (const hash of hashes) {
+			if (hash === "2222222222222222222222222222222222222222") {
+				result[hash] = { project_id: "P7dR8mSH" };
+			}
+		}
+		return result;
+	});
+
+	await state.installQuick(project);
+
+	expect(state.dependencyPrompt).toBeNull();
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["42"]);
+});
+
+test("a pinned dependency falls back to a compatible stable version", async () => {
+	const project = await quickFixture();
+	getModrinthProjectVersions.mockImplementation(async (projectId) => {
+		if (projectId === "quick") {
+			return [
+				modVersion("v2", "b".repeat(40), {
+					dependencies: [
+						{
+							project_id: "lib",
+							version_id: "lib-pinned",
+							dependency_type: "required",
+						},
+					],
+				}),
+			];
+		}
+		if (projectId === "lib") {
+			return [
+				modVersion("lib-beta", "c".repeat(40), {
+					version_type: "beta",
+					date_published: "2026-03-01T00:00:00Z",
+				}),
+				modVersion("lib-release", "d".repeat(40), {
+					version_type: "release",
+					date_published: "2026-01-01T00:00:00Z",
+				}),
+			];
+		}
+		return [];
+	});
+	getModrinthProject.mockImplementation(async (projectId) => ({
+		id: projectId,
+		title: projectId,
+		icon_url: null,
+	}));
+
+	await state.installQuick(project);
+
+	const lib = state.dependencyPrompt.dependencies.find(
+		(dependency) => dependency.projectId === "lib",
+	);
+	expect(lib.version.id).toBe("lib-release");
+	expect(lib.pinnedMismatch).toBe(true);
+
+	await state.confirmDependencies();
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.version_id),
+	).toEqual(["v2", "lib-release"]);
 });
 
 test("an unresolved required dependency blocks the whole installation", async () => {

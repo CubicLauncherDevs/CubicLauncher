@@ -18,10 +18,12 @@ import {
 	modNameStem,
 	projectAlias,
 } from "#lib/utils/marketQuickInstall.js";
+import { findCrossProviderInstalled } from "#lib/utils/providerMapping.js";
 
 export type DependencySource = "modrinth" | "curseforge";
+export type DependencyKind = "required" | "optional";
 
-export interface RequiredDependency {
+export interface ResolvedDependency {
 	key: string;
 	source: DependencySource;
 	projectId: string;
@@ -29,9 +31,13 @@ export interface RequiredDependency {
 	slug: string | null;
 	icon: string | null;
 	depth: number;
+	kind: DependencyKind;
+	/** Optional dependency whose selection gates this entry, if any. */
+	optionalAncestor: string | null;
 	installed: boolean;
 	disabledFile: string | null;
 	version: MarketVersion | null;
+	pinnedMismatch: boolean;
 	error: string | null;
 }
 
@@ -48,10 +54,17 @@ interface QueuedDependency {
 	dependency: MarketDependency;
 	source: DependencySource;
 	depth: number;
+	kind: DependencyKind;
+	optionalAncestor: string | null;
 }
 
 const MAX_DEPENDENCY_DEPTH = 8;
 const MAX_DEPENDENCIES = 100;
+const VERSION_RANK: Record<string, number> = {
+	release: 0,
+	beta: 1,
+	alpha: 2,
+};
 
 function dependencyKey(source: DependencySource, projectId: string) {
 	return `${source}:${projectId}`;
@@ -88,6 +101,33 @@ function isCompatible(
 	);
 }
 
+function versionRank(version: MarketVersion) {
+	return VERSION_RANK[version.versionType ?? "release"] ?? 0;
+}
+
+function sortByPreference(versions: MarketVersion[]) {
+	return [...versions].sort(
+		(a, b) =>
+			versionRank(a) - versionRank(b) ||
+			(Date.parse(b.datePublished) || 0) -
+				(Date.parse(a.datePublished) || 0),
+	);
+}
+
+export function pickPreferredVersion(
+	versions: MarketVersion[],
+	loader: string,
+	gameVersion: string,
+): MarketVersion | null {
+	return (
+		sortByPreference(
+			versions.filter((version) =>
+				isCompatible(version, loader, gameVersion),
+			),
+		)[0] ?? null
+	);
+}
+
 function pickVersion(
 	versions: MarketVersion[],
 	installedVersionId: string | null | undefined,
@@ -103,20 +143,32 @@ function pickVersion(
 		? versions.find((version) => version.id === pinnedVersionId)
 		: undefined;
 	if (pinned) return pinned;
-	return (
-		[...versions].sort(
-			(a, b) =>
-				(Date.parse(b.datePublished) || 0) -
-				(Date.parse(a.datePublished) || 0),
-		)[0] ?? null
-	);
+	return sortByPreference(versions)[0] ?? null;
 }
 
-function requiredDependencies(version: MarketVersion) {
-	return (version.dependencies ?? []).filter(
-		(dependency) =>
-			dependency.dependencyType === "required" &&
-			dependency.projectId !== "",
+function dependenciesOf(version: MarketVersion, includeOptional: boolean) {
+	return (version.dependencies ?? [])
+		.filter(
+			(dependency) =>
+				dependency.projectId !== "" &&
+				(dependency.dependencyType === "required" ||
+					(includeOptional &&
+						dependency.dependencyType === "optional")),
+		)
+		.sort(
+			(a, b) =>
+				Number(a.dependencyType === "optional") -
+				Number(b.dependencyType === "optional"),
+		);
+}
+
+function pinnedMismatch(
+	pinnedVersionId: string | null,
+	versions: MarketVersion[],
+) {
+	return (
+		!!pinnedVersionId &&
+		!versions.some((version) => version.id === pinnedVersionId)
 	);
 }
 
@@ -212,10 +264,36 @@ function findInstalledByVersionHash(
 	return matches.find((match) => match.mod.enabled) ?? matches[0];
 }
 
+async function matchInstalled(
+	installed: ModDto[],
+	identity: DependencyIdentity,
+	version: MarketVersion | null,
+	target: {
+		source: DependencySource;
+		projectId: string;
+		fileHashes?: string[];
+	},
+): Promise<{
+	matched: ModDto | undefined;
+	enabled: ModDto | undefined;
+	disabledFile: string | null;
+}> {
+	let matched = findInstalledDependency(installed, identity, version);
+	if (!matched?.enabled) {
+		const cross = await findCrossProviderInstalled(target, installed);
+		if (cross?.enabled || !matched) matched = cross ?? matched;
+	}
+	return {
+		matched,
+		enabled: matched?.enabled ? matched : undefined,
+		disabledFile: matched && !matched.enabled ? matched.filename : null,
+	};
+}
+
 async function resolveModrinthDependency(
 	item: QueuedDependency,
 	options: ResolveDependenciesOptions,
-): Promise<RequiredDependency> {
+): Promise<ResolvedDependency> {
 	const projectId = item.dependency.projectId;
 	const [full, versions] = await Promise.all([
 		getModrinthProject(projectId, options.signal).catch(() => null),
@@ -246,8 +324,6 @@ async function resolveModrinthDependency(
 		.filter((version) =>
 			isCompatible(version, options.loader, options.gameVersion),
 		);
-	// A dependency is satisfied if any compatible file, not only the newest
-	// one, has the same content as an installed mod.
 	const hashMatch = findInstalledByVersionHash(options.installed, mapped);
 	if (!installed && hashMatch) installed = hashMatch.mod;
 	const installedVersion =
@@ -258,11 +334,10 @@ async function resolveModrinthDependency(
 		installedVersion?.id,
 		item.dependency.versionId,
 	);
-	const matched =
-		findInstalledDependency(options.installed, identity, version) ??
-		installed;
-	const disabledFile = matched && !matched.enabled ? matched.filename : null;
-	const enabled = matched?.enabled ? matched : undefined;
+	const match = await matchInstalled(options.installed, identity, version, {
+		source: item.source,
+		projectId,
+	});
 
 	return {
 		key: dependencyKey(item.source, projectId),
@@ -272,9 +347,12 @@ async function resolveModrinthDependency(
 		slug,
 		icon: full?.icon_url ?? null,
 		depth: item.depth,
-		installed: !!enabled,
-		disabledFile,
+		kind: item.kind,
+		optionalAncestor: item.optionalAncestor,
+		installed: !!match.enabled,
+		disabledFile: match.disabledFile,
 		version,
+		pinnedMismatch: pinnedMismatch(item.dependency.versionId, mapped),
 		error: version ? null : t("market.quickInstall.noCompatibleVersion"),
 	};
 }
@@ -282,7 +360,7 @@ async function resolveModrinthDependency(
 async function resolveCurseForgeDependency(
 	item: QueuedDependency,
 	options: ResolveDependenciesOptions,
-): Promise<RequiredDependency> {
+): Promise<ResolvedDependency> {
 	const projectId = item.dependency.projectId;
 	const numericId = Number(projectId);
 	if (!Number.isFinite(numericId)) {
@@ -305,9 +383,12 @@ async function resolveCurseForgeDependency(
 			slug: null,
 			icon: null,
 			depth: item.depth,
+			kind: item.kind,
+			optionalAncestor: item.optionalAncestor,
 			installed: !!matched?.enabled,
 			disabledFile: matched && !matched.enabled ? matched.filename : null,
 			version: null,
+			pinnedMismatch: false,
 			error: t("market.quickInstall.noCompatibleVersion"),
 		};
 	}
@@ -350,8 +431,6 @@ async function resolveCurseForgeDependency(
 		.filter((version) =>
 			isCompatible(version, options.loader, options.gameVersion),
 		);
-	// A dependency is satisfied if any compatible file, not only the newest
-	// one, has the same content as an installed mod.
 	const hashMatch = findInstalledByVersionHash(options.installed, mapped);
 	if (!installed && hashMatch) installed = hashMatch.mod;
 	const installedVersion =
@@ -362,11 +441,15 @@ async function resolveCurseForgeDependency(
 		installedVersion?.id,
 		item.dependency.versionId,
 	);
-	const matched =
-		findInstalledDependency(options.installed, identity, version) ??
-		installed;
-	const disabledFile = matched && !matched.enabled ? matched.filename : null;
-	const enabled = matched?.enabled ? matched : undefined;
+	const match = await matchInstalled(options.installed, identity, version, {
+		source: item.source,
+		projectId,
+		fileHashes: files.flatMap((file) =>
+			(file.hashes ?? [])
+				.filter((hash) => hash.algo === 1)
+				.map((hash) => hash.value),
+		),
+	});
 
 	return {
 		key: dependencyKey(item.source, projectId),
@@ -376,12 +459,15 @@ async function resolveCurseForgeDependency(
 		slug,
 		icon: full?.logo?.url ?? null,
 		depth: item.depth,
-		installed: !!enabled,
-		disabledFile,
+		kind: item.kind,
+		optionalAncestor: item.optionalAncestor,
+		installed: !!match.enabled,
+		disabledFile: match.disabledFile,
 		version,
+		pinnedMismatch: pinnedMismatch(item.dependency.versionId, mapped),
 		error: !version
 			? t("market.quickInstall.noCompatibleVersion")
-			: !enabled && !distributionAllowed
+			: !match.enabled && !match.matched && !distributionAllowed
 				? t("market.quickInstall.noRedistribution")
 				: null,
 	};
@@ -390,7 +476,7 @@ async function resolveCurseForgeDependency(
 async function resolveDependency(
 	item: QueuedDependency,
 	options: ResolveDependenciesOptions,
-): Promise<RequiredDependency> {
+): Promise<ResolvedDependency> {
 	try {
 		return item.source === "curseforge"
 			? await resolveCurseForgeDependency(item, options)
@@ -417,17 +503,20 @@ async function resolveDependency(
 			slug: null,
 			icon: null,
 			depth: item.depth,
+			kind: item.kind,
+			optionalAncestor: item.optionalAncestor,
 			installed: !!matched?.enabled,
 			disabledFile: matched && !matched.enabled ? matched.filename : null,
 			version: null,
+			pinnedMismatch: false,
 			error: cause instanceof Error ? cause.message : String(cause),
 		};
 	}
 }
 
-export async function resolveRequiredDependencies(
+export async function resolveModDependencies(
 	options: ResolveDependenciesOptions,
-): Promise<RequiredDependency[]> {
+): Promise<ResolvedDependency[]> {
 	const rootSource = ownerSource(options.project);
 	const rootKey = dependencyKey(
 		rootSource,
@@ -442,13 +531,17 @@ export async function resolveRequiredDependencies(
 	if (rootAlias) seenAliases.add(rootAlias);
 	const rootStem = modNameStem(options.version.primaryFileName);
 	if (rootStem.length >= 4) seenStems.add(rootStem);
-	const result: RequiredDependency[] = [];
-	let frontier: QueuedDependency[] = requiredDependencies(
+	const result: ResolvedDependency[] = [];
+	let frontier: QueuedDependency[] = dependenciesOf(
 		options.version,
+		true,
 	).map((dependency) => ({
 		dependency,
 		source: rootSource,
 		depth: 1,
+		kind:
+			dependency.dependencyType === "optional" ? "optional" : "required",
+		optionalAncestor: null,
 	}));
 
 	while (frontier.length > 0 && result.length < MAX_DEPENDENCIES) {
@@ -485,11 +578,16 @@ export async function resolveRequiredDependencies(
 			) {
 				continue;
 			}
-			for (const nested of requiredDependencies(dependency.version)) {
+			const optionalAncestor =
+				dependency.optionalAncestor ??
+				(dependency.kind === "optional" ? dependency.key : null);
+			for (const nested of dependenciesOf(dependency.version, false)) {
 				frontier.push({
 					dependency: nested,
 					source: dependency.source,
 					depth: dependency.depth + 1,
+					kind: "required",
+					optionalAncestor,
 				});
 			}
 		}
@@ -498,11 +596,26 @@ export async function resolveRequiredDependencies(
 	return result;
 }
 
-export function missingRequiredDependencies(
-	dependencies: RequiredDependency[],
-): RequiredDependency[] {
+export function isDependencySelected(
+	dependency: ResolvedDependency,
+	selectedOptionals: ReadonlySet<string>,
+): boolean {
+	if (dependency.kind === "optional") {
+		return selectedOptionals.has(dependency.key);
+	}
+	return (
+		!dependency.optionalAncestor ||
+		selectedOptionals.has(dependency.optionalAncestor)
+	);
+}
+
+export function selectedMissingDependencies(
+	dependencies: ResolvedDependency[],
+	selectedOptionals: ReadonlySet<string>,
+): ResolvedDependency[] {
 	return dependencies.filter(
 		(dependency) =>
+			isDependencySelected(dependency, selectedOptionals) &&
 			!dependency.installed &&
 			!dependency.disabledFile &&
 			!!dependency.version &&
@@ -511,13 +624,19 @@ export function missingRequiredDependencies(
 }
 
 export function hasBlockedDependency(
-	dependencies: RequiredDependency[],
+	dependencies: ResolvedDependency[],
+	selectedOptionals: ReadonlySet<string>,
 ): boolean {
 	return dependencies.some(
 		(dependency) =>
+			isDependencySelected(dependency, selectedOptionals) &&
 			!dependency.installed &&
 			(!dependency.version ||
 				!!dependency.error ||
 				!!dependency.disabledFile),
 	);
+}
+
+export function needsDependencyPrompt(dependencies: ResolvedDependency[]) {
+	return dependencies.some((dependency) => !dependency.installed);
 }

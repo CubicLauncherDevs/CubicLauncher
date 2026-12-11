@@ -261,8 +261,10 @@
 	</MarketLayout>
 	<MarketDependenciesModal
 		prompt={market.dependencyPrompt}
+		selectedOptionalKeys={market.selectedOptionalKeys}
 		onConfirm={market.confirmDependencies}
 		onCancel={market.cancelDependencies}
+		onToggleOptional={market.toggleOptionalDependency}
 		onEnableDependency={market.enableDependency}
 	/>
 </div>

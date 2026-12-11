@@ -159,6 +159,43 @@ pub async fn get_modrinth_version(version_id: String) -> Result<serde_json::Valu
 }
 
 #[tauri::command]
+pub async fn get_modrinth_versions_by_hashes(
+    hashes: Vec<String>,
+    algorithm: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if hashes.is_empty() {
+        return Ok(serde_json::json!({}));
+    }
+
+    let url = format!("{}/version_files", MODRINTH_API_BASE);
+    let body = serde_json::json!({
+        "hashes": hashes,
+        "algorithm": algorithm.unwrap_or_else(|| "sha1".to_string()),
+    });
+
+    let resp = crate::core::http_client::HTTP
+        .post(&url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Modrinth hash lookup failed: {}", e))?;
+
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(format!(
+            "Modrinth hash lookup error {}: {}",
+            status,
+            text.chars().take(200).collect::<String>()
+        ));
+    }
+
+    resp.json::<serde_json::Value>()
+        .await
+        .map_err(|e| format!("Failed to parse Modrinth hash lookup: {}", e))
+}
+
+#[tauri::command]
 pub async fn get_modrinth_latest_versions(
     hashes: Vec<String>,
     algorithm: String,
