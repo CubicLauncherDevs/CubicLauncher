@@ -68,3 +68,22 @@ fn test_json_escaping() {
     let s: String = InstanceError::InstNameParse(r#"bad"name"#.into()).into();
     assert!(s.contains(r#"bad\"name"#));
 }
+
+#[test]
+fn test_json_escaping_control_chars() {
+    let s: String = InstanceError::InstNameParse("a\nb\tc\\d\"e\u{e9}".into()).into();
+    let parsed: serde_json::Value = serde_json::from_str(&s).unwrap();
+    assert_eq!(
+        parsed["params"]["error"],
+        serde_json::Value::String("a\nb\tc\\d\"e\u{e9}".into())
+    );
+}
+
+#[test]
+fn test_json_preserves_params_as_object() {
+    let s: String = AppError::Download(DownloadError::NoFabricLoader).into();
+    assert_eq!(s, r#"{"code":"DL_NO_FABRIC"}"#);
+
+    let s: String = FsError::NotFound("/x y".into()).into();
+    assert_eq!(s, r#"{"code":"FS_NOT_FOUND","params":{"path":"/x y"}}"#);
+}
