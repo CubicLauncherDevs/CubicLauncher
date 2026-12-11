@@ -7,6 +7,11 @@
 	import type { ElySkinProfile } from "#lib/types/types.js";
 	import { t } from "#lib/i18n/index.js";
 	import Icon from "#lib/icons/Icon.svelte";
+	import {
+		loadSkinProfile,
+		peekSkinProfile,
+		SKIN_PROFILE_DEBOUNCE_MS,
+	} from "#lib/utils/skinProfileCache.js";
 	import Skin3dViewer from "./Skin3dViewer.svelte";
 
 	let { uuid }: { uuid: string } = $props();
@@ -15,23 +20,32 @@
 	let error = $state(false);
 	let refreshOnReturn = false;
 	let disposed = false;
+	let fetching = false;
+
+	const cacheKey = $derived(`ely:${uuid}`);
 
 	const skinSrc = $derived(
 		profile?.skin_url ? convertFileSrc(profile.skin_url) : null,
 	);
 
-	async function refresh(updateAvatar = true) {
-		if (loading || disposed) return;
+	async function refresh(updateAvatar = true, force = false) {
+		if (fetching || disposed) return;
+		fetching = true;
 		loading = true;
 		error = false;
 		try {
-			const next = await getElySkinProfile(uuid);
+			const next = await loadSkinProfile(
+				cacheKey,
+				() => getElySkinProfile(uuid),
+				force,
+			);
 			if (disposed) return;
 			profile = next;
 			if (updateAvatar) bumpAvatarVersion(uuid);
 		} catch {
 			if (!disposed) error = true;
 		} finally {
+			fetching = false;
 			if (!disposed) loading = false;
 		}
 	}
@@ -44,13 +58,26 @@
 	function handleFocus() {
 		if (!refreshOnReturn || loading) return;
 		refreshOnReturn = false;
-		void refresh();
+		void refresh(true, true);
 	}
 
 	onMount(() => {
-		void refresh(false);
+		const cached = peekSkinProfile<ElySkinProfile>(cacheKey);
+		if (cached) {
+			profile = cached;
+			return () => {
+				disposed = true;
+			};
+		}
+
+		loading = true;
+		const timer = setTimeout(
+			() => void refresh(false),
+			SKIN_PROFILE_DEBOUNCE_MS,
+		);
 		return () => {
 			disposed = true;
+			clearTimeout(timer);
 		};
 	});
 </script>
@@ -63,7 +90,7 @@
 		<button
 			type="button"
 			class="btn-secondary refresh-btn"
-			onclick={() => refresh()}
+			onclick={() => refresh(true, true)}
 			disabled={loading}
 			title={t("userMenu.elySkin.refresh")}
 			aria-label={t("userMenu.elySkin.refresh")}

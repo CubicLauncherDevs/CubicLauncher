@@ -15,6 +15,11 @@
 	import { showError, showSuccess } from "#lib/state/state.svelte.js";
 	import { bumpAvatarVersion } from "#lib/state/avatarCache.svelte.js";
 	import {
+		loadSkinProfile,
+		peekSkinProfile,
+		SKIN_PROFILE_DEBOUNCE_MS,
+	} from "#lib/utils/skinProfileCache.js";
+	import {
 		canUseSkinModel,
 		detectSkinModelFromUrl,
 		type SkinModel,
@@ -36,6 +41,8 @@
 	}
 
 	let { uuid }: Props = $props();
+
+	const cacheKey = $derived(`minecraft:${uuid}`);
 
 	let profile = $state<MinecraftProfileResponse | null>(null);
 	let loading = $state(false);
@@ -72,37 +79,43 @@
 	);
 	const classicLocked = $derived(detectedModel === "slim");
 
-	async function loadProfile(silent = false) {
+	async function applyProfile(p: MinecraftProfileResponse) {
+		profile = p;
+		const activeSkin = p.skins.find((s) => s.state === "ACTIVE");
+		if (activeSkin?.variant === "SLIM") {
+			skinModel = "slim";
+			originalVariant = "slim";
+		} else {
+			skinModel = "classic";
+			originalVariant = "classic";
+		}
+		const activeCape = p.capes.find((c) => c.state === "ACTIVE");
+		originalCapeId = activeCape?.id ?? null;
+		selectedCapeId = originalCapeId;
+		pendingSkin = null;
+		pendingDetectedModel = null;
+		// El modelo sale de los píxeles de la skin, no solo del `variant`
+		// que reporta Mojang: así una skin delgada guardada como clásica
+		// también queda protegida de las franjas negras.
+		const detected = activeSkin?.url
+			? await detectSkinModelFromUrl(activeSkin.url)
+			: null;
+		// Si mientras se leía la imagen el usuario ya subió otra skin, la
+		// detección de esa subida manda.
+		if (!pendingSkin) activeDetectedModel = detected;
+	}
+
+	async function loadProfile(silent = false, force = false) {
 		if (fetchingProfile) return;
 		fetchingProfile = true;
 		if (!silent) loading = true;
 		try {
-			const p = await getMinecraftProfile(uuid);
-			if (p) {
-				profile = p;
-				const activeSkin = p.skins.find((s) => s.state === "ACTIVE");
-				if (activeSkin?.variant === "SLIM") {
-					skinModel = "slim";
-					originalVariant = "slim";
-				} else {
-					skinModel = "classic";
-					originalVariant = "classic";
-				}
-				const activeCape = p.capes.find((c) => c.state === "ACTIVE");
-				originalCapeId = activeCape?.id ?? null;
-				selectedCapeId = originalCapeId;
-				pendingSkin = null;
-				pendingDetectedModel = null;
-				// El modelo sale de los píxeles de la skin, no solo del `variant`
-				// que reporta Mojang: así una skin delgada guardada como clásica
-				// también queda protegida de las franjas negras.
-				const detected = activeSkin?.url
-					? await detectSkinModelFromUrl(activeSkin.url)
-					: null;
-				// Si mientras se leía la imagen el usuario ya subió otra skin, la
-				// detección de esa subida manda.
-				if (!pendingSkin) activeDetectedModel = detected;
-			}
+			const p = await loadSkinProfile(
+				cacheKey,
+				() => getMinecraftProfile(uuid),
+				force,
+			);
+			if (p) await applyProfile(p);
 		} finally {
 			fetchingProfile = false;
 			if (!silent) loading = false;
@@ -254,7 +267,7 @@
 			}
 
 			discardChanges();
-			await loadProfile(true);
+			await loadProfile(true, true);
 		} catch (err) {
 			if (isRateLimitError(err)) {
 				showError(
@@ -289,13 +302,20 @@
 			skinModel !== originalVariant,
 	);
 
-	$effect(() => {
-		loadProfile();
-	});
-
 	onMount(() => {
 		let mounted = true;
 		let unlisten: (() => void) | null = null;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+
+		const cached = peekSkinProfile<MinecraftProfileResponse>(cacheKey);
+		if (cached) void applyProfile(cached);
+		else {
+			loading = true;
+			timer = setTimeout(
+				() => void loadProfile(),
+				SKIN_PROFILE_DEBOUNCE_MS,
+			);
+		}
 
 		async function setupDragDrop() {
 			try {
@@ -335,6 +355,7 @@
 
 		return () => {
 			mounted = false;
+			clearTimeout(timer);
 			unlisten?.();
 		};
 	});
@@ -348,7 +369,7 @@
 			class="icon-btn"
 			onclick={() => {
 				discardChanges();
-				void loadProfile(true);
+				void loadProfile(true, true);
 			}}
 			disabled={processing || loading}
 			aria-label={t("userMenu.skinCape.loading")}

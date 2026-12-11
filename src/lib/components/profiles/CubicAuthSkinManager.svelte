@@ -23,6 +23,11 @@
 	import type { YggdrasilSkinProfile } from "#lib/types/types.js";
 	import { t } from "#lib/i18n/index.js";
 	import {
+		loadSkinProfile,
+		peekSkinProfile,
+		SKIN_PROFILE_DEBOUNCE_MS,
+	} from "#lib/utils/skinProfileCache.js";
+	import {
 		canUseSkinModel,
 		detectSkinModelFromUrl,
 		type SkinModel,
@@ -39,6 +44,9 @@
 	let processing = $state(false);
 	let refreshOnReturn = false;
 	let disposed = false;
+	let fetching = false;
+
+	const cacheKey = $derived(`yggdrasil:${uuid}`);
 
 	let skinModel = $state<SkinModel>("classic");
 	let originalVariant = $state<SkinModel>("classic");
@@ -61,12 +69,17 @@
 	const classicLocked = $derived(detectedModel === "slim");
 	const hasPending = $derived(pendingSkin !== null);
 
-	async function refresh(updateAvatar = true) {
-		if (loading || disposed) return;
+	async function refresh(updateAvatar = true, force = false) {
+		if (fetching || disposed) return;
+		fetching = true;
 		loading = true;
 		error = false;
 		try {
-			const next = await getYggdrasilSkinProfile(uuid);
+			const next = await loadSkinProfile(
+				cacheKey,
+				() => getYggdrasilSkinProfile(uuid),
+				force,
+			);
 			if (disposed) return;
 			profile = next;
 			originalVariant = next.model;
@@ -83,6 +96,7 @@
 		} catch {
 			if (!disposed) error = true;
 		} finally {
+			fetching = false;
 			if (!disposed) loading = false;
 		}
 	}
@@ -150,7 +164,7 @@
 				t("userMenu.skinCape.skinUpdated"),
 				t("userMenu.skinCape.skinUpdatedDesc"),
 			);
-			await refresh();
+			await refresh(true, true);
 		} catch (e) {
 			showError(t("errors.title"), String(e));
 		} finally {
@@ -166,13 +180,26 @@
 	function handleFocus() {
 		if (!refreshOnReturn || loading) return;
 		refreshOnReturn = false;
-		void refresh();
+		void refresh(true, true);
 	}
 
 	onMount(() => {
-		void refresh(false);
+		const cached = peekSkinProfile<YggdrasilSkinProfile>(cacheKey);
+		if (cached) {
+			profile = cached;
+			return () => {
+				disposed = true;
+			};
+		}
+
+		loading = true;
+		const timer = setTimeout(
+			() => void refresh(false),
+			SKIN_PROFILE_DEBOUNCE_MS,
+		);
 		return () => {
 			disposed = true;
+			clearTimeout(timer);
 		};
 	});
 </script>
@@ -185,7 +212,7 @@
 		<button
 			type="button"
 			class="btn-secondary refresh-btn"
-			onclick={() => refresh()}
+			onclick={() => refresh(true, true)}
 			disabled={loading || processing}
 			title={t("userMenu.cubicAuthSkin.refresh")}
 			aria-label={t("userMenu.cubicAuthSkin.refresh")}
