@@ -12,6 +12,14 @@ fn shortcut_arguments_reference_the_instance_uuid() {
     assert_eq!(shortcut_args("1234"), vec!["--launch", "1234"]);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn encodes_a_preset_icon_to_icns() {
+    let png = preset_icon("vanilla.png").expect("preset icon");
+    let bytes = encode_icns(png).expect("encode icns");
+    assert_eq!(&bytes[..4], b"icns");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn desktop_arguments_are_quoted_for_the_exec_key() {
