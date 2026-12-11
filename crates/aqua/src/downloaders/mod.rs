@@ -31,7 +31,7 @@ use crate::types::NormalizedVersion;
 use crate::utilities::download_file_with_headers;
 
 const DEFAULT_MAX_HANDLES: usize = 2;
-const DEFAULT_DOWNLOADS_PER_HANDLE: usize = 128;
+const DEFAULT_DOWNLOADS_PER_HANDLE: usize = 32;
 
 // ─── DownloadManager ──────────────────────────────────────────────────────────
 
