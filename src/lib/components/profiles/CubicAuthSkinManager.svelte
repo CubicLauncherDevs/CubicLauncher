@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import { fly } from "svelte/transition";
+	import { convertFileSrc } from "@tauri-apps/api/core";
 	import { open as openDialog } from "@tauri-apps/plugin-dialog";
 	import {
 		getSkinPreviewData,
@@ -54,7 +55,8 @@
 	let catalogOpen = $state(false);
 
 	const previewSkinUrl = $derived(
-		pendingSkin?.previewUrl ?? profile?.skin_url ?? "",
+		pendingSkin?.previewUrl ??
+			(profile?.skin_url ? convertFileSrc(profile.skin_url) : ""),
 	);
 	const classicLocked = $derived(detectedModel === "slim");
 	const hasPending = $derived(pendingSkin !== null);
@@ -70,8 +72,11 @@
 			originalVariant = next.model;
 			if (!pendingSkin) {
 				skinModel = next.model;
-				detectedModel = next.skin_url
-					? await detectSkinModelFromUrl(next.skin_url)
+				const skinSrc = next.skin_url
+					? convertFileSrc(next.skin_url)
+					: null;
+				detectedModel = skinSrc
+					? await detectSkinModelFromUrl(skinSrc)
 					: null;
 			}
 			if (updateAvatar) bumpAvatarVersion(uuid);
@@ -90,7 +95,7 @@
 		if (!selected || Array.isArray(selected)) return;
 		let previewUrl: string;
 		try {
-			previewUrl = await getSkinPreviewData(selected);
+			previewUrl = convertFileSrc(await getSkinPreviewData(selected));
 		} catch (e) {
 			showError(t("errors.title"), String(e));
 			return;

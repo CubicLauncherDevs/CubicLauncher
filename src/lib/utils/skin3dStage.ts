@@ -21,6 +21,23 @@ export interface StageOptions {
 	maxPixelRatio: number;
 }
 
+/** skinview rechaza con un Event; sólo ese caso necesita un mensaje con la URL. */
+export function rawTextureError(error: unknown): string | null {
+	const message = error instanceof Error ? error.message : String(error);
+	return message && message !== "[object Event]" ? message : null;
+}
+
+/** Los assets locales ya llevan un hash en la ruta; agregarles query sólo llena la caché. */
+export function isStableTextureUrl(url: string): boolean {
+	return (
+		url.startsWith("data:") ||
+		url.startsWith("blob:") ||
+		url.startsWith("asset:") ||
+		url.startsWith("http://asset.localhost/") ||
+		url.startsWith("https://asset.localhost/")
+	);
+}
+
 /** En Linux la ventana usa WebKitGTK; en Windows, WebView2, que se presenta como Chrome. */
 export function isWebKitGtk(userAgent: string): boolean {
 	return /\bLinux\b/.test(userAgent) && !/\bChrome\//.test(userAgent);

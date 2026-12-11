@@ -20,17 +20,7 @@ fn skin_png(width: u32, height: u32) -> Vec<u8> {
 fn renders_legacy_and_modern_hd_skins() {
     for width in [64, 128, MAX_SKIN_DIMENSION] {
         for height in [width / 2, width] {
-            let svg = skin_bytes_to_svg(&skin_png(width, height)).unwrap();
-            assert!(svg.starts_with("<svg "));
-            assert!(svg.contains("viewBox=\"0 0 128 128\""));
-            let b64 = svg
-                .split("data:image/png;base64,")
-                .nth(1)
-                .unwrap()
-                .split('"')
-                .next()
-                .unwrap();
-            let png = general_purpose::STANDARD.decode(b64).unwrap();
+            let png = skin_bytes_to_png(&skin_png(width, height)).unwrap();
             let avatar = image::load_from_memory(&png).unwrap().to_rgba8();
             assert_eq!(avatar.dimensions(), (128, 128));
             assert_eq!(*avatar.get_pixel(0, 0), Rgba([40, 50, 60, 255]));
@@ -51,7 +41,7 @@ fn rejects_short_and_invalid_skin_dimensions() {
         (65, 65),
     ] {
         assert_eq!(
-            skin_bytes_to_svg(&skin_png(width, height)).unwrap_err(),
+            skin_bytes_to_png(&skin_png(width, height)).unwrap_err(),
             "La imagen de skin tiene dimensiones inesperadas",
             "{width}x{height}"
         );
@@ -62,7 +52,7 @@ fn rejects_short_and_invalid_skin_dimensions() {
 fn rejects_oversized_skin_dimensions() {
     for (width, height) in [(1088, 544), (1088, 1088), (64, 1025)] {
         assert!(
-            skin_bytes_to_svg(&skin_png(width, height)).is_err(),
+            skin_bytes_to_png(&skin_png(width, height)).is_err(),
             "{width}x{height}"
         );
     }

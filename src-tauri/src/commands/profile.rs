@@ -1,15 +1,15 @@
 use crate::core::errors::DownloadError;
-use crate::core::http_client::HTTP;
+use crate::core::http_client::{HTTP, secure_texture_url};
 use crate::services::launcher::refresh_microsoft_token;
 use crate::services::{
-    SettingsManager,
+    SettingsManager, image_cache,
     skin_closet_manager::{SkinClosetEntry, SkinClosetManager, SkinImageSource, now_ts},
 };
-use base64::Engine as _;
-use base64::engine::general_purpose;
+use image::ImageDecoder;
 use launchwerk::auth::AccountType;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
@@ -51,6 +51,17 @@ pub struct MinecraftProfileResponse {
     pub capes: Vec<MinecraftProfileCape>,
     #[serde(default)]
     pub profile_actions: Vec<String>,
+}
+
+impl MinecraftProfileResponse {
+    fn secure_texture_urls(&mut self) {
+        for skin in &mut self.skins {
+            skin.url = secure_texture_url(&skin.url);
+        }
+        for cape in &mut self.capes {
+            cape.url = secure_texture_url(&cape.url);
+        }
+    }
 }
 
 /// Cache con TTL y coalescing de requests en vuelo para evitar ráfagas de
@@ -314,10 +325,13 @@ pub(crate) async fn get_minecraft_profile_impl(
                 return Err(mojang_error_message(status, body));
             }
 
-            serde_json::from_str(&body).map_err(|e| {
-                error!("Error parseando perfil: {}", e);
-                format!("Respuesta inválida: {}", e)
-            })
+            let mut profile: MinecraftProfileResponse =
+                serde_json::from_str(&body).map_err(|e| {
+                    error!("Error parseando perfil: {}", e);
+                    format!("Respuesta inválida: {}", e)
+                })?;
+            profile.secure_texture_urls();
+            Ok(profile)
         })
         .await
 }
@@ -373,7 +387,7 @@ const SKIN_URL_MAX_BYTES: usize = 1024 * 1024;
 /// Descarga la imagen de una skin para subirla como archivo.
 async fn download_skin(skin_url: &str) -> Result<Vec<u8>, String> {
     let url = reqwest::Url::parse(skin_url).map_err(|e| format!("URL de skin no válida: {}", e))?;
-    // http también: el armario guarda las URL de textures.minecraft.net tal como las da Mojang.
+    // http también: un armario viejo puede conservar URLs tal como las daba Mojang.
     if url.scheme() != "https" && url.scheme() != "http" {
         return Err("La URL de la skin debe ser http o https".into());
     }
@@ -431,22 +445,62 @@ pub async fn get_minecraft_profile(uuid: String) -> Result<MinecraftProfileRespo
     get_minecraft_profile_impl(&uuid).await
 }
 
+const MAX_PREVIEW_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_PREVIEW_DIMENSION: u32 = 1024;
+const MAX_PREVIEW_DECODE_BYTES: u64 = 16 * 1024 * 1024;
+
+fn validate_preview_png(bytes: &[u8]) -> Result<(), String> {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_PREVIEW_DIMENSION);
+    limits.max_image_height = Some(MAX_PREVIEW_DIMENSION);
+    limits.max_alloc = Some(MAX_PREVIEW_DECODE_BYTES);
+    let mut decoder =
+        image::codecs::png::PngDecoder::with_limits(Cursor::new(bytes), limits.clone())
+            .map_err(|e| format!("La vista previa no es un PNG válido: {e}"))?;
+
+    let (width, height) = decoder.dimensions();
+    if width == 0 || width % 64 != 0 || (height != width && height != width / 2) {
+        return Err("La vista previa tiene dimensiones de skin inesperadas".to_string());
+    }
+
+    limits
+        .reserve(decoder.total_bytes())
+        .and_then(|()| decoder.set_limits(limits))
+        .map_err(|e| format!("No se pudo limitar la vista previa: {e}"))?;
+    image::DynamicImage::from_decoder(decoder)
+        .map_err(|e| format!("No se pudo decodificar la vista previa: {e}"))?;
+    Ok(())
+}
+
 #[command]
 pub async fn read_skin_preview_data(file_path: String) -> Result<String, String> {
     let path = PathBuf::from(&file_path);
-    if !path.exists() {
-        return Err(format!("El archivo '{}' no existe", file_path));
+    let metadata = tokio::fs::metadata(&path).await.map_err(|e| {
+        error!("Error leyendo archivo de skin: {}", e);
+        format!("Error leyendo archivo: {}", e)
+    })?;
+    if !metadata.is_file() {
+        return Err(format!("El archivo '{}' no es una imagen", file_path));
+    }
+    if metadata.len() > MAX_PREVIEW_BYTES {
+        return Err("La imagen de skin supera el límite de 8 MiB".to_string());
     }
 
     let bytes = tokio::fs::read(&path).await.map_err(|e| {
         error!("Error leyendo archivo de skin: {}", e);
         format!("Error leyendo archivo: {}", e)
     })?;
+    if bytes.len() as u64 > MAX_PREVIEW_BYTES {
+        return Err("La imagen de skin supera el límite de 8 MiB".to_string());
+    }
 
-    Ok(format!(
-        "data:image/png;base64,{}",
-        general_purpose::STANDARD.encode(&bytes)
-    ))
+    tokio::task::spawn_blocking(move || -> Result<String, String> {
+        validate_preview_png(&bytes)?;
+        let path = image_cache::store("skin-previews", &bytes, "png")?;
+        Ok(path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| format!("Error procesando la vista previa: {e}"))?
 }
 
 #[command]

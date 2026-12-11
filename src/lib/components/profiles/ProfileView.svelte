@@ -3,8 +3,8 @@
 	import type { MinecraftUser } from "#lib/types/types.js";
 	import { launcherStore, showError } from "#lib/state/state.svelte.js";
 	import {
-		fetchAvatarSvg,
-		DEFAULT_AVATAR_SVG,
+		fetchAvatarSrc,
+		EMPTY_AVATAR,
 	} from "#lib/state/avatarCache.svelte.js";
 	import { SvelteMap } from "svelte/reactivity";
 	import { fly } from "svelte/transition";
@@ -138,7 +138,7 @@
 		return u.uuid || `${u.username}:${u.user_type}`;
 	}
 
-	let avatarSvgs = new SvelteMap<string, string>();
+	let avatars = new SvelteMap<string, string>();
 
 	async function loadAvatar(u: {
 		uuid: string;
@@ -148,23 +148,18 @@
 	}): Promise<void> {
 		const key = userKey(u);
 
-		if (!avatarSvgs.has(key)) {
-			avatarSvgs.set(key, DEFAULT_AVATAR_SVG);
+		if (!avatars.has(key)) {
+			avatars.set(key, EMPTY_AVATAR);
 		}
 
 		try {
-			const svg = await fetchAvatarSvg(
-				u.uuid,
-				u.user_type,
-				u.yggdrasil_server_url,
-				u.username,
-			);
-			if (avatarSvgs.get(key) !== svg) {
-				avatarSvgs.set(key, svg);
+			const url = await fetchAvatarSrc(u.uuid, u.user_type);
+			if (avatars.get(key) !== url) {
+				avatars.set(key, url);
 			}
 		} catch {
-			if (avatarSvgs.get(key) !== DEFAULT_AVATAR_SVG) {
-				avatarSvgs.set(key, DEFAULT_AVATAR_SVG);
+			if (avatars.get(key) !== EMPTY_AVATAR) {
+				avatars.set(key, EMPTY_AVATAR);
 			}
 		}
 	}
@@ -214,10 +209,10 @@
 
 	const selectedUser = $derived(launcherStore.settings.user[selectedIdx]);
 	const selectedUserKey = $derived(selectedUser ? userKey(selectedUser) : "");
-	const selectedAvatarSvg = $derived(
+	const selectedAvatar = $derived(
 		selectedUserKey
-			? (avatarSvgs.get(selectedUserKey) ?? DEFAULT_AVATAR_SVG)
-			: DEFAULT_AVATAR_SVG,
+			? (avatars.get(selectedUserKey) ?? EMPTY_AVATAR)
+			: EMPTY_AVATAR,
 	);
 	const activeUserIdx = $derived(launcherStore.settings.active_user_idx ?? 0);
 	const totalAccounts = $derived(launcherStore.settings.user.length);
@@ -250,9 +245,9 @@
 				<div class="hero-content">
 					<div class="hero-identity">
 						<div class="hero-avatar">
-							{#if selectedAvatarSvg}
+							{#if selectedAvatar}
 								<img
-									src={`data:image/svg+xml,${encodeURIComponent(selectedAvatarSvg)}`}
+									src={selectedAvatar}
 									alt={selectedUser.username}
 								/>
 							{:else}
@@ -458,8 +453,7 @@
 							typeLabel={getUserTypeLabel(u)}
 							isActive={i === activeUserIdx}
 							isSelected={i === selectedIdx}
-							avatarSvg={avatarSvgs.get(userKey(u)) ??
-								DEFAULT_AVATAR_SVG}
+							avatarUrl={avatars.get(userKey(u)) ?? EMPTY_AVATAR}
 							onselect={() => {
 								selectedIdx = i;
 								editingIdx = null;

@@ -10,11 +10,11 @@
 		typeLabel: string;
 		isActive: boolean;
 		isSelected: boolean;
-		avatarSvg: string;
+		avatarUrl: string;
 		onselect?: () => void;
 	}
 
-	let { user, typeLabel, isActive, isSelected, avatarSvg, onselect }: Props =
+	let { user, typeLabel, isActive, isSelected, avatarUrl, onselect }: Props =
 		$props();
 
 	function handleClick() {
@@ -39,11 +39,8 @@
 	onkeydown={handleKeydown}
 >
 	<div class="account-avatar">
-		{#if avatarSvg}
-			<img
-				src={`data:image/svg+xml,${encodeURIComponent(avatarSvg)}`}
-				alt={user.username}
-			/>
+		{#if avatarUrl}
+			<img src={avatarUrl} alt={user.username} />
 		{:else}
 			<img src="/icons/brand/cubic.svg" alt={user.username} />
 		{/if}

@@ -1,6 +1,6 @@
 use crate::commands::profile::get_minecraft_profile_impl;
 use crate::core::http_client::{HTTP, YGGDRASIL_HTTP};
-use crate::services::SettingsManager;
+use crate::services::{SettingsManager, image_cache};
 use base64::Engine as _;
 use base64::engine::general_purpose;
 use image::{ImageBuffer, ImageDecoder, Rgba};
@@ -10,15 +10,13 @@ use serde::Deserialize;
 use std::io::Cursor;
 use tracing::{error, info};
 
-const DEFAULT_AVATAR_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#8a8a8a"/><circle cx="32" cy="24" r="10" fill="#c2c2c2"/><ellipse cx="32" cy="52" rx="18" ry="12" fill="#c2c2c2"/></svg>"##;
-
 // Support up to 16x HD skins, with bounded transfer and PNG decoding memory.
 const MAX_SKIN_DIMENSION: u32 = 1024;
 const MAX_SKIN_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SKIN_DECODE_BYTES: u64 = 16 * 1024 * 1024;
 
 #[tauri::command]
-pub async fn get_avatar_svg(uuid: String) -> Result<String, String> {
+pub async fn get_avatar_image(uuid: String) -> Result<String, String> {
     let user = SettingsManager::read()
         .user
         .iter()
@@ -34,7 +32,7 @@ pub async fn get_avatar_svg(uuid: String) -> Result<String, String> {
                 .ok_or_else(|| "URL del servidor Yggdrasil no configurada".to_string())?;
             render_yggdrasil_avatar(&uuid, &server_url).await
         }
-        AccountType::Cracked => Ok(DEFAULT_AVATAR_SVG.to_string()),
+        AccountType::Cracked => Ok(String::new()),
     }
 }
 
@@ -45,7 +43,7 @@ async fn render_microsoft_avatar(uuid: &str) -> Result<String, String> {
         .into_iter()
         .find(|s| s.state == "ACTIVE")
         .ok_or_else(|| "El perfil no tiene skin activa".to_string())?;
-    render_head_svg(&active_skin.url).await
+    render_head_path(&active_skin.url).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -103,7 +101,7 @@ async fn render_yggdrasil_avatar(uuid: &str, server_url: &str) -> Result<String,
         .map_err(|e| format!("Error de red al obtener perfil Yggdrasil: {}", e))?;
 
     if response.status() == StatusCode::NO_CONTENT {
-        return Ok(DEFAULT_AVATAR_SVG.to_string());
+        return Ok(String::new());
     }
 
     let status = response.status();
@@ -117,7 +115,7 @@ async fn render_yggdrasil_avatar(uuid: &str, server_url: &str) -> Result<String,
             "Error obteniendo perfil Yggdrasil: HTTP {} - {}",
             status, body
         );
-        return Ok(DEFAULT_AVATAR_SVG.to_string());
+        return Ok(String::new());
     }
 
     let profile: YggdrasilTextureProfile = serde_json::from_str(&body)
@@ -130,7 +128,7 @@ async fn render_yggdrasil_avatar(uuid: &str, server_url: &str) -> Result<String,
         .map(|p| p.value);
 
     let Some(textures_b64) = textures_b64 else {
-        return Ok(DEFAULT_AVATAR_SVG.to_string());
+        return Ok(String::new());
     };
 
     let decoded = general_purpose::STANDARD
@@ -140,16 +138,14 @@ async fn render_yggdrasil_avatar(uuid: &str, server_url: &str) -> Result<String,
     let payload: YggdrasilTexturesPayload = serde_json::from_slice(&decoded)
         .map_err(|e| format!("Error parseando texturas Yggdrasil: {}", e))?;
 
-    let skin_url = payload
-        .textures
-        .get("SKIN")
-        .map(|t| t.url.clone())
-        .ok_or_else(|| "El perfil Yggdrasil no tiene skin".to_string())?;
+    let Some(skin_url) = payload.textures.get("SKIN").map(|t| t.url.clone()) else {
+        return Ok(String::new());
+    };
 
-    render_head_svg(&skin_url).await
+    render_head_path(&skin_url).await
 }
 
-async fn render_head_svg(skin_url: &str) -> Result<String, String> {
+async fn render_head_path(skin_url: &str) -> Result<String, String> {
     let mut response = HTTP
         .get(skin_url)
         .send()
@@ -183,10 +179,12 @@ async fn render_head_svg(skin_url: &str) -> Result<String, String> {
         bytes.extend_from_slice(&chunk);
     }
 
-    skin_bytes_to_svg(&bytes)
+    let png = skin_bytes_to_png(&bytes)?;
+    let path = image_cache::store("avatars", &png, "png")?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
-fn skin_bytes_to_svg(bytes: &[u8]) -> Result<String, String> {
+fn skin_bytes_to_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SKIN_DIMENSION);
     limits.max_image_height = Some(MAX_SKIN_DIMENSION);
@@ -243,13 +241,7 @@ fn skin_bytes_to_svg(bytes: &[u8]) -> Result<String, String> {
         .write_to(&mut png_buf, image::ImageFormat::Png)
         .map_err(|e| format!("Error codificando PNG del avatar: {}", e))?;
 
-    let b64 = general_purpose::STANDARD.encode(png_buf.into_inner());
-
-    Ok(format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" width="100%" height="100%"><image href="data:image/png;base64,{b64}" width="{size}" height="{size}"/></svg>"#,
-        size = output_size,
-        b64 = b64
-    ))
+    Ok(png_buf.into_inner())
 }
 
 #[cfg(test)]

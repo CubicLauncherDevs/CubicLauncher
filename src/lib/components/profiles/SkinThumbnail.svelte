@@ -26,7 +26,7 @@
 			})
 			.catch((e: Error) => {
 				if (current && e.message !== THUMBNAIL_CANCELLED) {
-					error = String(e);
+					error = e.message;
 				}
 			});
 		return () => {

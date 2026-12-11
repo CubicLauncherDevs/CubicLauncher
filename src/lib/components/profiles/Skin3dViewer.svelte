@@ -13,7 +13,12 @@
 		type LiveEyes,
 	} from "#lib/utils/freshEyes.js";
 	import { createFrameLoop, type FrameLoop } from "#lib/utils/frameLoop.js";
-	import { createStage, releaseStage } from "#lib/utils/skin3dStage.js";
+	import { describeTextureError } from "#lib/utils/skinErrors.js";
+	import {
+		createStage,
+		isStableTextureUrl,
+		releaseStage,
+	} from "#lib/utils/skin3dStage.js";
 
 	const IDLE_MS = 3000;
 	const TURNING_FPS = 24;
@@ -294,7 +299,7 @@
 	}
 
 	function bustCache(url: string): string {
-		if (url.startsWith("data:")) return url;
+		if (isStableTextureUrl(url)) return url;
 		const sep = url.includes("?") ? "&" : "?";
 		// Use a small per-component generation counter instead of Date.now() so
 		// the browser image cache is not flooded with unique URLs on every render.
@@ -551,15 +556,23 @@
 		loading = true;
 		error = null;
 
-		const skinPromise = v.loadSkin(skin, { model: m });
-		const capePromise = cape ? v.loadCape(cape) : Promise.resolve();
+		const skinPromise = v.loadSkin(skin, { model: m }).catch((e) => {
+			throw new Error(describeTextureError(e, skin), { cause: e });
+		});
+		const capePromise = cape
+			? v.loadCape(cape).catch((e) => {
+					throw new Error(describeTextureError(e, cape), {
+						cause: e,
+					});
+				})
+			: Promise.resolve();
 
 		Promise.all([skinPromise, capePromise])
 			.then(() => {
 				if (!v.disposed) untrack(() => readEyes(v));
 			})
 			.catch((e) => {
-				error = String(e);
+				error = e instanceof Error ? e.message : String(e);
 			})
 			.finally(() => {
 				loading = false;

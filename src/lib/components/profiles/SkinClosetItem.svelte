@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from "svelte";
+	import { convertFileSrc } from "@tauri-apps/api/core";
 	import { t } from "#lib/i18n/index.js";
 	import Icon from "#lib/icons/Icon.svelte";
 	import SkinThumbnail from "./SkinThumbnail.svelte";
@@ -75,12 +76,15 @@
 	const viewerModel = $derived(
 		entry.variant.toUpperCase() === "SLIM" ? "slim" : "default",
 	);
+	const thumbnailUrl = $derived(
+		entry.local_path ? convertFileSrc(entry.local_path) : entry.url,
+	);
 </script>
 
 <div class="closet-card" class:active={isActive}>
 	<div class="card-preview" bind:this={previewContainer}>
 		{#if visible}
-			<SkinThumbnail skinUrl={entry.url} model={viewerModel} />
+			<SkinThumbnail skinUrl={thumbnailUrl} model={viewerModel} />
 		{:else}
 			<div class="preview-placeholder"></div>
 		{/if}
