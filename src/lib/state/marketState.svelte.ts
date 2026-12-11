@@ -1,4 +1,4 @@
-import { SvelteMap, SvelteSet } from "svelte/reactivity";
+import { SvelteSet } from "svelte/reactivity";
 import {
 	addInstanceFile,
 	deleteInstanceFile,
@@ -16,24 +16,19 @@ import {
 	getModrinthProject,
 	getModrinthProjectVersions,
 	type ModDownloadInfo,
-	searchCurseForge,
-	searchModrinth,
 	toggleInstanceMod,
 } from "#lib/api/cubicApi.js";
 import { registerModsRefreshCallback } from "#lib/api/launcherService.js";
-import { getInstanceModpack } from "#lib/api/modpackApi.js";
 import {
 	type ModVersionRef,
 	replaceInstanceMod,
 } from "#lib/api/modVersionsApi.js";
 import {
 	type ContentType,
-	curseforgeProjectToMarket,
 	curseforgeVersionToMarket,
 	localModToMarket,
 	type MarketProject,
 	type MarketVersion,
-	modrinthProjectToMarket,
 	modrinthVersionToMarket,
 	parseInstanceVersion,
 } from "#lib/types/market.js";
@@ -64,32 +59,17 @@ import {
 } from "#lib/utils/localModUpdates.js";
 import {
 	isPackProtected,
-	matchesModOwnership,
-	type ModOwnership,
 	targetsProtectedMod,
 } from "#lib/utils/modpackMods.js";
-import {
-	filterLocalItems,
-	reconcileLocalProjects,
-	sameProjectList,
-	sortLocalItems,
-} from "#lib/utils/localCatalog.js";
 import { createMarketPagination } from "#lib/state/market/pagination.svelte.js";
-import {
-	CURSEFORGE_CATEGORY_IDS,
-	CURSEFORGE_CLASS_IDS,
-	PAGE_SIZE,
-	type DependencyPrompt,
-	type LocalAction,
-	type LocalOperationReport,
-	type LocalSort,
-	type LocalSourceFilter,
-	type LocalStatusFilter,
-	type MarketDetailState,
-	type MarketFilters,
-	type MarketSort,
-	type MarketSource,
-	type ModUpdateReport,
+import { createMarketLocalCatalog } from "#lib/state/market/localCatalog.svelte.js";
+import { createMarketSearch } from "#lib/state/market/search.svelte.js";
+import type {
+	DependencyPrompt,
+	LocalAction,
+	LocalOperationReport,
+	MarketDetailState,
+	ModUpdateReport,
 } from "#lib/state/market/types.js";
 
 export type {
@@ -135,32 +115,9 @@ export function createMarketState(
 			? "resourcepack"
 			: "shader";
 
-	const filters = $state<MarketFilters>({
-		source: "modrinth",
-		query: "",
-		loader: parsed.loader.toLowerCase(),
-		gameVersion: parsed.gameVersion,
-		category: null,
-		sort: "auto",
-		localSort: "name-asc",
-		localSource: "all",
-		localStatus: "all",
-		localOwnership: "own",
-	});
-
 	const pagination = createMarketPagination();
-	let loadingLocal = $state(false);
-	let hasModpack = $state(false);
-	let loadingRemote = $state(false);
-	let loadingMore = $state(false);
-	let error = $state<string | null>(null);
-	const localModsById = new SvelteMap<string, ModDto>();
-	let rawLocalItems = $state.raw<MarketProject[]>([]);
 	const localIcons = createLocalModIcons((files) =>
 		getInstanceModIcons(instance.uuid, files),
-	);
-	const sortedLocalItems = $derived.by(() =>
-		sortLocalItems(rawLocalItems, filters.localSort),
 	);
 	const checkedFiles = new SvelteSet<string>();
 	let localOperationBusy = $state(false);
@@ -190,18 +147,11 @@ export function createMarketState(
 	});
 
 	let overrideVersionId = $state<string | null>(null);
-	let searchGen = 0;
 	let detailGen = 0;
-	let searchPending = $state(false);
 	let resultsRevision = $state(0);
-	let localSearchGen = 0;
-	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	let pendingLocalRename: { from: string; to: string } | null = null;
 	let disposed = false;
-	let searchController: AbortController | undefined;
 	let detailController: AbortController | undefined;
-	let scanInFlight: Promise<void> | undefined;
-	let scanAgain = false;
 
 	const selectedProject = $derived<MarketProject | null>(
 		pagination.items.find((i) => i.id === selectedId) ?? null,
@@ -222,12 +172,57 @@ export function createMarketState(
 
 		const compatible = detail.versions.find((v) => {
 			if (!isGameVersionCompatible(v)) return false;
-			return isModContent ? v.loaders.includes(filters.loader) : true;
+			return isModContent
+				? v.loaders.includes(search.filters.loader)
+				: true;
 		});
 		if (compatible) return compatible;
 
 		return detail.versions[0];
 	});
+
+	const search: ReturnType<typeof createMarketSearch> = createMarketSearch({
+		isModContent,
+		contentType,
+		projectType,
+		initial: parsed,
+		pagination,
+		getLocalMods: () => localCatalog.localModsById,
+		applyLocalFilters: (merge) => localCatalog.applyLocalFilters(merge),
+		scanLocalItems: (silent) => localCatalog.scanLocalItems(silent),
+		getRawLocalItems: () => localCatalog.rawLocalItems,
+		selectProject: (id) => selectProject(id),
+		getSelectedId: () => selectedId,
+		clearChecked: () => checkedFiles.clear(),
+		getHasModpack: () => localCatalog.hasModpack,
+		isLocalOperationBusy: () => localOperationBusy,
+		requestLocalIcons: (projects) => localIcons.request(projects),
+		isDisposed: () => disposed,
+		resetPagination: () => resetPagination(),
+		bumpResultsRevision: () => resultsRevision++,
+	});
+
+	const localCatalog: ReturnType<typeof createMarketLocalCatalog> =
+		createMarketLocalCatalog({
+			instance,
+			isModContent,
+			localLoader,
+			getFilters: () => search.filters,
+			pagination,
+			icons: localIcons,
+			checkedFiles,
+			getPendingRename: () => pendingLocalRename,
+			clearPendingRename: () => {
+				pendingLocalRename = null;
+			},
+			getSelectedId: () => selectedId,
+			setSelectedId: (id) => {
+				selectedId = id;
+			},
+			getSelectedProject: () => selectedProject,
+			setError: (value) => search.setError(value),
+			isDisposed: () => disposed,
+		});
 
 	function resetPagination() {
 		pagination.reset();
@@ -241,20 +236,10 @@ export function createMarketState(
 		dependencyController = undefined;
 		dependencyPrompt = null;
 		selectedOptionalKeys.clear();
-		hasModpack = false;
-		invalidateSearch();
+		search.invalidateSearch();
 		detailGen++;
 		const fresh = parseInstanceVersion(instance);
-		filters.source = "modrinth";
-		filters.query = "";
-		filters.loader = fresh.loader.toLowerCase();
-		filters.gameVersion = fresh.gameVersion;
-		filters.category = null;
-		filters.sort = "auto";
-		filters.localSort = "name-asc";
-		filters.localSource = "all";
-		filters.localStatus = "all";
-		filters.localOwnership = "own";
+		search.resetFilters(fresh);
 		checkedFiles.clear();
 		localOperationReport = null;
 		resetPagination();
@@ -266,49 +251,27 @@ export function createMarketState(
 		detail.versions = [];
 		detail.loading = false;
 		detail.error = null;
-		rawLocalItems = [];
-		localModsById.clear();
-	}
-
-	const normalizedQuery = $derived(filters.query.trim().toLowerCase());
-	const searchSort = $derived(
-		filters.sort === "auto"
-			? normalizedQuery
-				? "relevance"
-				: "downloads"
-			: filters.sort,
-	);
-
-	function invalidateSearch() {
-		searchGen++;
-		searchController?.abort();
-		searchController = undefined;
-		clearTimeout(searchTimer);
-		searchTimer = undefined;
-		searchPending = false;
-		loadingRemote = false;
-		loadingMore = false;
-		error = null;
+		localCatalog.reset();
 	}
 
 	function getItem(index: number): MarketProject | null | undefined {
-		if (filters.source === "local") return pagination.items[index];
+		if (search.filters.source === "local") return pagination.items[index];
 		return pagination.getItem(index);
 	}
 
 	function ensureRange(first: number, last: number) {
-		if (!disposed && !selectedId && filters.source === "local") {
+		if (!disposed && !selectedId && search.filters.source === "local") {
 			localIcons.request(pagination.items.slice(first, last + 1));
 			return;
 		}
 		if (
 			disposed ||
 			selectedId ||
-			filters.source === "local" ||
-			searchPending ||
-			loadingRemote ||
-			loadingMore ||
-			error
+			search.filters.source === "local" ||
+			search.searchPending ||
+			search.loadingRemote ||
+			search.loadingMore ||
+			search.error
 		) {
 			return;
 		}
@@ -320,36 +283,10 @@ export function createMarketState(
 			const cached =
 				getItem(index) !== undefined || pagination.pages.has(index);
 			if (!cached) {
-				void performSearch(false, index);
+				void search.performSearch(false, index);
 				return;
 			}
 		}
-	}
-
-	function syncInstalledToItems() {
-		if (filters.source === "local") return;
-		for (const [start, page] of pagination.pages) {
-			const next = page.map((item) => {
-				const id = item.modrinthProjectId ?? item.curseforgeProjectId;
-				const installed = id ? localModsById.get(id) : undefined;
-				return item.installed === installed
-					? item
-					: { ...item, installed };
-			});
-			if (!sameProjectList(page, next)) pagination.pages.set(start, next);
-		}
-		const updated = [...pagination.items];
-		for (let i = 0; i < updated.length; i++) {
-			const item = updated[i];
-			const id = item.modrinthProjectId ?? item.curseforgeProjectId;
-			const installed =
-				id && localModsById.has(id) ? localModsById.get(id) : undefined;
-			if (item.installed !== installed) {
-				updated[i] = { ...item, installed };
-			}
-		}
-		if (!sameProjectList(pagination.items, updated))
-			pagination.items = updated;
 	}
 
 	function toggleDisabledSuffix(filename: string, enabled: boolean): string {
@@ -359,310 +296,6 @@ export function createMarketState(
 		return /\.disabled$/i.test(filename)
 			? filename
 			: `${filename}.disabled`;
-	}
-
-	function setLocalItems(sorted: MarketProject[], merge = false) {
-		let next = sorted;
-		if (merge && pagination.items.length > 0) {
-			const updated: MarketProject[] = [];
-			const newByFilename = new SvelteMap<string, MarketProject>();
-			for (const item of sorted) {
-				const key = item.installed?.filename ?? item.id;
-				newByFilename.set(key, item);
-			}
-			for (const item of pagination.items) {
-				const key = item.installed?.filename ?? item.id;
-				const replacement = newByFilename.get(key);
-				if (replacement) {
-					updated.push(replacement);
-					newByFilename.delete(key);
-				}
-			}
-			for (const item of newByFilename.values()) {
-				updated.push(item);
-			}
-			next = updated;
-		}
-		if (!sameProjectList(pagination.items, next)) pagination.items = next;
-		pagination.total = sorted.length;
-		pagination.hasMore = false;
-	}
-
-	function applyLocalFilters(merge = false) {
-		if (filters.source !== "local") return;
-		let filtered = filterLocalItems(sortedLocalItems, normalizedQuery);
-		if (isModContent && hasModpack) {
-			filtered = filtered.filter((item) =>
-				matchesModOwnership(item.installed, filters.localOwnership),
-			);
-		}
-		if (filters.localSource !== "all") {
-			filtered = filtered.filter((m) => m.source === filters.localSource);
-		}
-		if (isModContent && filters.localStatus !== "all") {
-			filtered = filtered.filter(
-				(m) =>
-					!!m.installed?.enabled ===
-					(filters.localStatus === "enabled"),
-			);
-		}
-		setLocalItems(filtered, merge);
-	}
-
-	function scanLocalItems(silent = false): Promise<void> {
-		if (disposed) return Promise.resolve();
-		if (scanInFlight) {
-			scanAgain = true;
-			localSearchGen++;
-			if (!silent) loadingLocal = true;
-			return scanInFlight;
-		}
-		scanInFlight = (async () => {
-			do {
-				scanAgain = false;
-				await runLocalScan(silent);
-			} while (scanAgain && !disposed);
-		})().finally(() => {
-			scanInFlight = undefined;
-			if (!disposed) loadingLocal = false;
-		});
-		return scanInFlight;
-	}
-
-	async function runLocalScan(silent = false) {
-		if (disposed) return;
-		if (!silent) {
-			loadingLocal = true;
-		}
-		const gen = ++localSearchGen;
-		error = null;
-
-		try {
-			const [localItems, pack] = await Promise.all([
-				localLoader(instance.uuid),
-				isModContent ? getInstanceModpack(instance.uuid) : null,
-			]);
-			if (gen !== localSearchGen) return;
-
-			const mapped = reconcileLocalProjects(rawLocalItems, localItems);
-			if (gen !== localSearchGen) return;
-
-			hasModpack = pack != null;
-			rawLocalItems = mapped;
-			localIcons.sync(mapped);
-			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Temporary scan lookup, never rendered.
-			const filenames = new Set(
-				localItems
-					.filter((item) => !isPackProtected(item))
-					.map((item) => item.filename),
-			);
-			for (const filename of checkedFiles) {
-				if (!filenames.has(filename)) checkedFiles.delete(filename);
-			}
-			// Reconcile against the winning scan, even if enrichment superseded a toggle's scan.
-			if (pendingLocalRename) {
-				const { from, to } = pendingLocalRename;
-				if (
-					selectedId === from &&
-					!mapped.some((item) => item.id === from) &&
-					mapped.some((item) => item.id === to)
-				) {
-					selectedId = to;
-				}
-				pendingLocalRename = null;
-			}
-			localModsById.clear();
-			for (const item of mapped) {
-				const id = item.installed?.project_id;
-				if (id) localModsById.set(id, item.installed!);
-			}
-
-			if (filters.source === "local") {
-				applyLocalFilters(silent);
-				if (selectedProject) localIcons.request([selectedProject]);
-			} else {
-				syncInstalledToItems();
-			}
-		} catch (e) {
-			if (gen === localSearchGen) {
-				error = String(e ?? t("market.browse.localError"));
-			}
-		} finally {
-			if (gen === localSearchGen) {
-				loadingLocal = false;
-			}
-		}
-	}
-
-	async function searchRemoteModrinth(reset = false, pageOffset?: number) {
-		if (disposed) return;
-		if (!reset && (loadingRemote || loadingMore)) return;
-
-		if (reset) {
-			resetPagination();
-		} else if ((pageOffset === undefined && !pagination.hasMore) || loadingMore) {
-			return;
-		}
-
-		const gen = ++searchGen;
-		const controller = new AbortController();
-		searchController = controller;
-		const currentOffset = pageOffset ?? pagination.offset;
-
-		if (reset) {
-			loadingRemote = true;
-		} else {
-			loadingMore = true;
-		}
-		error = null;
-
-		try {
-			const category = filters.category;
-			const index = searchSort;
-
-			const searchLoader = isModContent ? filters.loader : "";
-
-			const result = await searchModrinth(
-				filters.query.trim(),
-				searchLoader,
-				filters.gameVersion,
-				category,
-				index,
-				PAGE_SIZE,
-				currentOffset,
-				projectType,
-				controller.signal,
-			);
-
-			if (gen !== searchGen) return;
-			if (!result) throw new Error(t("market.browse.searchError"));
-
-			const mapped = result.hits.map((hit) => {
-				const project = modrinthProjectToMarket(hit);
-				const id = project.modrinthProjectId ?? project.id;
-				const local = localModsById.get(id);
-				if (local) project.installed = local;
-				return project;
-			});
-
-			pagination.append(mapped, result.total_hits, currentOffset);
-			pagination.failedPageOffset = undefined;
-		} catch (e) {
-			if (gen === searchGen) {
-				pagination.failedPageOffset = currentOffset;
-				error = String(e ?? t("market.browse.searchError"));
-			}
-		} finally {
-			if (gen === searchGen) {
-				searchController = undefined;
-				loadingRemote = false;
-				loadingMore = false;
-			}
-		}
-	}
-
-	async function searchRemoteCurseForge(reset = false, pageOffset?: number) {
-		if (disposed) return;
-		if (!reset && (loadingRemote || loadingMore)) return;
-
-		if (reset) {
-			resetPagination();
-		} else if ((pageOffset === undefined && !pagination.hasMore) || loadingMore) {
-			return;
-		}
-
-		const gen = ++searchGen;
-		const controller = new AbortController();
-		searchController = controller;
-		const currentOffset = pageOffset ?? pagination.offset;
-
-		if (reset) {
-			loadingRemote = true;
-		} else {
-			loadingMore = true;
-		}
-		error = null;
-
-		try {
-			const categoryId =
-				isModContent && filters.category
-					? CURSEFORGE_CATEGORY_IDS[filters.category]
-					: null;
-			const category = categoryId ? String(categoryId) : null;
-			const index = searchSort;
-			// Loaders only apply to mods; resource packs and shaders ignore them.
-			const searchLoader = isModContent ? filters.loader : "";
-
-			const result = await searchCurseForge(
-				filters.query.trim(),
-				searchLoader,
-				filters.gameVersion,
-				category,
-				index,
-				PAGE_SIZE,
-				currentOffset,
-				CURSEFORGE_CLASS_IDS[contentType],
-				controller.signal,
-			);
-
-			if (gen !== searchGen) return;
-			if (!result) throw new Error(t("market.browse.searchError"));
-
-			const mapped = result.data.map((hit) => {
-				const project = curseforgeProjectToMarket(hit);
-				const id = project.curseforgeProjectId ?? project.id;
-				const local = localModsById.get(id);
-				if (local) project.installed = local;
-				return project;
-			});
-
-			pagination.append(
-				mapped,
-				result.pagination.totalCount,
-				currentOffset,
-			);
-			pagination.failedPageOffset = undefined;
-		} catch (e) {
-			if (gen === searchGen) {
-				pagination.failedPageOffset = currentOffset;
-				error = String(e ?? t("market.browse.searchError"));
-			}
-		} finally {
-			if (gen === searchGen) {
-				searchController = undefined;
-				loadingRemote = false;
-				loadingMore = false;
-			}
-		}
-	}
-
-	function performSearch(reset = false, pageOffset?: number) {
-		if (disposed) return Promise.resolve();
-		if (reset) {
-			invalidateSearch();
-			selectProject(null);
-		}
-		if (filters.source === "local") {
-			applyLocalFilters();
-			return Promise.resolve();
-		}
-		if (filters.source === "curseforge") {
-			return searchRemoteCurseForge(reset, pageOffset);
-		}
-		return searchRemoteModrinth(reset, pageOffset);
-	}
-
-	function debouncedSearch(reset = true) {
-		if (disposed) return;
-		// Invalidate immediately: an old response can arrive during the debounce.
-		invalidateSearch();
-		selectProject(null);
-		searchPending = true;
-		searchTimer = setTimeout(() => {
-			searchTimer = undefined;
-			searchPending = false;
-			performSearch(reset);
-		}, 250);
 	}
 
 	async function loadDetail(project: MarketProject) {
@@ -691,8 +324,8 @@ export function createMarketState(
 					getCurseForgeProject(Number(projectId), controller.signal),
 					getCurseForgeProjectFiles(
 						Number(projectId),
-						isModContent ? filters.loader : "",
-						filters.gameVersion,
+						isModContent ? search.filters.loader : "",
+						search.filters.gameVersion,
 						controller.signal,
 					),
 					getCurseForgeProjectDescription(
@@ -742,13 +375,13 @@ export function createMarketState(
 		}
 
 		try {
-			const versionLoader = isModContent ? filters.loader : "";
+			const versionLoader = isModContent ? search.filters.loader : "";
 			const [full, versions] = await Promise.all([
 				getModrinthProject(projectId, controller.signal),
 				getModrinthProjectVersions(
 					projectId,
 					versionLoader,
-					filters.gameVersion,
+					search.filters.gameVersion,
 					controller.signal,
 				),
 			]);
@@ -801,7 +434,7 @@ export function createMarketState(
 	}
 
 	function isGameVersionCompatible(version: MarketVersion): boolean {
-		return version.gameVersions.includes(filters.gameVersion);
+		return version.gameVersions.includes(search.filters.gameVersion);
 	}
 
 	function setSelectedVersion(version: MarketVersion) {
@@ -811,7 +444,9 @@ export function createMarketState(
 
 	function isVersionCompatible(version: MarketVersion): boolean {
 		if (!isGameVersionCompatible(version)) return false;
-		return isModContent ? version.loaders.includes(filters.loader) : true;
+		return isModContent
+			? version.loaders.includes(search.filters.loader)
+			: true;
 	}
 
 	function isInstanceBusy() {
@@ -925,8 +560,8 @@ export function createMarketState(
 		return resolveModDependencies({
 			project,
 			version,
-			loader: filters.loader,
-			gameVersion: filters.gameVersion,
+			loader: search.filters.loader,
+			gameVersion: search.filters.gameVersion,
 			installed: mods,
 			signal,
 		});
@@ -1057,8 +692,8 @@ export function createMarketState(
 		quickInstallState = { key, status: "preparing", error: null };
 		const id = instance.uuid;
 		const instanceVersion = instance.version;
-		const loader = filters.loader;
-		const gameVersion = filters.gameVersion;
+		const loader = search.filters.loader;
+		const gameVersion = search.filters.gameVersion;
 		const abandoned = () =>
 			disposed || controller.signal.aborted || id !== instance.uuid;
 		const assertAvailable = () => {
@@ -1092,7 +727,7 @@ export function createMarketState(
 							mod.project_id === projectId,
 					)
 				) {
-					await scanLocalItems(true);
+					await localCatalog.scanLocalItems(true);
 					return;
 				}
 				const versions = await projectVersions(
@@ -1149,7 +784,7 @@ export function createMarketState(
 							mod.project_id === projectId,
 					)
 				) {
-					await scanLocalItems(true);
+					await localCatalog.scanLocalItems(true);
 					return;
 				}
 				const [entry] = queue;
@@ -1181,7 +816,7 @@ export function createMarketState(
 				}
 				quickInstallState = { key, status: "installing", error: null };
 				await downloadFn(id, queue);
-				if (!abandoned()) await scanLocalItems(true);
+				if (!abandoned()) await localCatalog.scanLocalItems(true);
 			} catch (cause) {
 				if (abandoned()) return;
 				quickInstallState = {
@@ -1241,8 +876,8 @@ export function createMarketState(
 		modUpdateController = controller;
 		const id = instance.uuid;
 		const instanceVersion = instance.version;
-		const loader = filters.loader;
-		const gameVersion = filters.gameVersion;
+		const loader = search.filters.loader;
+		const gameVersion = search.filters.gameVersion;
 		const available = () => {
 			if (isInstanceBusy()) throw new Error(t("errors.INST_BUSY"));
 			if (instance.version !== instanceVersion || instance.uuid !== id) {
@@ -1316,7 +951,7 @@ export function createMarketState(
 					modUpdateReport.updated++;
 					checkedFiles.delete(mod.filename);
 					if (
-						filters.source === "local" &&
+						search.filters.source === "local" &&
 						selectedId === `local-${mod.filename}`
 					) {
 						pendingLocalRename = {
@@ -1324,7 +959,7 @@ export function createMarketState(
 							to: `local-${filename}`,
 						};
 					}
-					await scanLocalItems(true);
+					await localCatalog.scanLocalItems(true);
 					if (disposed) return;
 				} catch (cause) {
 					if (disposed) return;
@@ -1461,13 +1096,16 @@ export function createMarketState(
 				});
 				if (disposed) return;
 				checkedFiles.delete(installed.filename);
-				if (filters.source === "local" && selectedId === project.id) {
+				if (
+					search.filters.source === "local" &&
+					selectedId === project.id
+				) {
 					pendingLocalRename = {
 						from: project.id,
 						to: `local-${filename}`,
 					};
 				}
-				await scanLocalItems(true);
+				await localCatalog.scanLocalItems(true);
 				if (!disposed && selectedProject) {
 					await loadDetail(selectedProject);
 				}
@@ -1480,7 +1118,7 @@ export function createMarketState(
 		try {
 			await downloadFn(instance.uuid, [...queue, ...dependencies]);
 			if (disposed) return;
-			await scanLocalItems(true);
+			await localCatalog.scanLocalItems(true);
 			if (disposed) return;
 
 			if (selectedId === project.id) {
@@ -1662,7 +1300,7 @@ export function createMarketState(
 			if (!target.enabled) {
 				await toggleInstanceMod(instance.uuid, filename, true);
 				if (disposed) return;
-				await scanLocalItems(true);
+				await localCatalog.scanLocalItems(true);
 				if (disposed) return;
 			}
 			const fresh = await getInstanceMods(instance.uuid, false);
@@ -1700,10 +1338,10 @@ export function createMarketState(
 			await deleteInstanceFile(instance.uuid, subDir, filename);
 			if (disposed) return;
 			// Refresh by file; another version of this project may still be installed.
-			await scanLocalItems(true);
+			await localCatalog.scanLocalItems(true);
 			if (
 				selectedId === project.id &&
-				!rawLocalItems.some(
+				!localCatalog.rawLocalItems.some(
 					(item) => item.installed?.filename === filename,
 				)
 			) {
@@ -1732,16 +1370,19 @@ export function createMarketState(
 		try {
 			await toggleInstanceMod(instance.uuid, filename, newEnabled);
 			if (disposed) return;
-			if (filters.source === "local" && selectedId === project.id) {
+			if (
+				search.filters.source === "local" &&
+				selectedId === project.id
+			) {
 				pendingLocalRename = {
 					from: project.id,
 					to: `local-${toggleDisabledSuffix(filename, newEnabled)}`,
 				};
 			}
-			await scanLocalItems(true);
+			await localCatalog.scanLocalItems(true);
 			if (
 				selectedId === project.id &&
-				filters.source !== "local" &&
+				search.filters.source !== "local" &&
 				selectedProject
 			) {
 				await loadDetail(selectedProject);
@@ -1766,7 +1407,11 @@ export function createMarketState(
 	}
 
 	function selectAllLocal() {
-		if (disposed || localOperationBusy || filters.source !== "local") {
+		if (
+			disposed ||
+			localOperationBusy ||
+			search.filters.source !== "local"
+		) {
 			return;
 		}
 		for (const item of pagination.items) {
@@ -1826,7 +1471,7 @@ export function createMarketState(
 				localOperationReport!.completed++;
 			}
 			if (!disposed) {
-				await scanLocalItems(true);
+				await localCatalog.scanLocalItems(true);
 				if (
 					selectedId &&
 					!pagination.items.some((item) => item.id === selectedId)
@@ -1852,7 +1497,10 @@ export function createMarketState(
 		}
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Immutable batch snapshot, never rendered.
 		const byFilename = new Map(
-			rawLocalItems.map((item) => [item.installed!.filename, item]),
+			localCatalog.rawLocalItems.map((item) => [
+				item.installed!.filename,
+				item,
+			]),
 		);
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Deduplicate the snapshot without reactive allocations.
 		const targets = [...new Set(filenames)].filter((filename) =>
@@ -1888,14 +1536,14 @@ export function createMarketState(
 		if (disposed || localOperationBusy) return;
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Private collision lookup, never rendered.
 		const existing = new Set(
-			rawLocalItems.map((item) => item.installed!.filename),
+			localCatalog.rawLocalItems.map((item) => item.installed!.filename),
 		);
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Deduplicate the snapshot without reactive allocations.
 		await runLocalBatch([...new Set(paths)], async (path) => {
 			const filename = path.split(/[\\/]/).pop() ?? "";
 			if (
 				targetsProtectedMod(
-					rawLocalItems.flatMap((item) =>
+					localCatalog.rawLocalItems.flatMap((item) =>
 						item.installed ? [item.installed] : [],
 					),
 					filename,
@@ -1917,140 +1565,17 @@ export function createMarketState(
 		});
 	}
 
-	function loadMore() {
-		if (disposed || selectedId) return;
-		if (
-			filters.source !== "local" &&
-			searchTimer === undefined &&
-			!error &&
-			pagination.hasMore &&
-			!loadingRemote &&
-			!loadingMore
-		) {
-			performSearch(false);
-		}
-	}
-
-	function setSource(source: MarketSource) {
-		if (disposed) return;
-		if (source === filters.source) return;
-		// Invalidate in-flight pages before changing the list's source.
-		invalidateSearch();
-		resetPagination();
-		filters.source = source;
-		localIcons.request([]);
-		checkedFiles.clear();
-		selectProject(null);
-		searchPending = true;
-		searchTimer = setTimeout(async () => {
-			searchTimer = undefined;
-			searchPending = false;
-			if (source === "local") {
-				if (rawLocalItems.length === 0) {
-					await scanLocalItems();
-				} else {
-					applyLocalFilters();
-				}
-			} else {
-				await Promise.all([scanLocalItems(true), performSearch(true)]);
-			}
-		}, 200);
-	}
-
-	function setQuery(query: string) {
-		if (disposed) return;
-		if (query === filters.query) return;
-		filters.query = query;
-		if (filters.source === "local") {
-			resultsRevision++;
-			selectProject(null);
-			checkedFiles.clear();
-			applyLocalFilters();
-			return;
-		}
-		debouncedSearch(true);
-	}
-
-	function setCategory(category: string | null) {
-		if (disposed) return;
-		if (category === filters.category) return;
-		filters.category = category;
-		debouncedSearch(true);
-	}
-
-	function setSort(sort: MarketSort) {
-		if (disposed) return;
-		if (sort === filters.sort) return;
-		filters.sort = sort;
-		debouncedSearch(true);
-	}
-
-	function setLocalSort(sort: LocalSort) {
-		if (disposed) return;
-		filters.localSort = sort;
-		if (filters.source === "local") {
-			resultsRevision++;
-			applyLocalFilters();
-		}
-	}
-
-	function setLocalSource(source: LocalSourceFilter) {
-		if (disposed) return;
-		filters.localSource = source;
-		checkedFiles.clear();
-		if (filters.source === "local") {
-			resultsRevision++;
-			selectProject(null);
-			applyLocalFilters();
-		}
-	}
-
-	function setLocalStatus(status: LocalStatusFilter) {
-		if (disposed || !isModContent || status === filters.localStatus) return;
-		filters.localStatus = status;
-		checkedFiles.clear();
-		resultsRevision++;
-		selectProject(null);
-		applyLocalFilters();
-	}
-
-	function setLocalOwnership(ownership: ModOwnership) {
-		if (disposed || !isModContent || !hasModpack || localOperationBusy) {
-			return;
-		}
-		filters.localOwnership = ownership;
-		checkedFiles.clear();
-		resultsRevision++;
-		selectProject(null);
-		applyLocalFilters();
-	}
-
-	function clearFilters() {
-		if (disposed) return;
-		filters.category = null;
-		filters.sort = "auto";
-		filters.localSort = "name-asc";
-		filters.localSource = "all";
-		filters.localStatus = "all";
-		filters.localOwnership = "own";
-		checkedFiles.clear();
-		if (filters.source === "local") {
-			resultsRevision++;
-			applyLocalFilters();
-		} else {
-			debouncedSearch(true);
-		}
-	}
-
 	function refresh() {
 		if (localOperationBusy) return;
-		if (filters.source === "local") return scanLocalItems();
-		return performSearch(true);
+		if (search.filters.source === "local") {
+			return localCatalog.scanLocalItems();
+		}
+		return search.performSearch(true);
 	}
 
 	function retry() {
-		if (filters.source === "local") return refresh();
-		return performSearch(
+		if (search.filters.source === "local") return refresh();
+		return search.performSearch(
 			pagination.items.length === 0,
 			pagination.failedPageOffset,
 		);
@@ -2062,7 +1587,10 @@ export function createMarketState(
 		if (!disposed && instance.uuid !== lastInstanceId) {
 			lastInstanceId = instance.uuid;
 			resetState();
-			Promise.all([scanLocalItems(true), performSearch(true)]);
+			Promise.all([
+				localCatalog.scanLocalItems(true),
+				search.performSearch(true),
+			]);
 		}
 	});
 
@@ -2071,7 +1599,7 @@ export function createMarketState(
 		instance.uuid,
 		() => {
 			if (localOperationBusy) return;
-			scanLocalItems(true);
+			localCatalog.scanLocalItems(true);
 		},
 	);
 
@@ -2092,13 +1620,11 @@ export function createMarketState(
 		selectedOptionalKeys.clear();
 		detailController?.abort();
 		detailController = undefined;
-		scanAgain = false;
-		loadingLocal = false;
 		pagination.clear();
 		detailGen++;
 		pendingLocalRename = null;
-		invalidateSearch();
-		localSearchGen++;
+		search.destroy();
+		localCatalog.destroy();
 		_unregisterRefresh();
 		localOperationReport = null;
 
@@ -2110,9 +1636,7 @@ export function createMarketState(
 		detail.versions = [];
 		detail.loading = false;
 		detail.error = null;
-		rawLocalItems = [];
 		checkedFiles.clear();
-		localModsById.clear();
 	}
 
 	return {
@@ -2122,7 +1646,7 @@ export function createMarketState(
 			isModContent && canUpdateOwnMod(project.installed),
 		get updatableModCount() {
 			return isModContent
-				? rawLocalItems.filter((item) =>
+				? localCatalog.rawLocalItems.filter((item) =>
 						canUpdateOwnMod(item.installed),
 					).length
 				: 0;
@@ -2163,8 +1687,8 @@ export function createMarketState(
 		clearChecked,
 		manageLocal,
 		importLocal,
-		setLocalStatus,
-		setLocalOwnership,
+		setLocalStatus: search.setLocalStatus,
+		setLocalOwnership: search.setLocalOwnership,
 		get localOperationBusy() {
 			return localOperationBusy;
 		},
@@ -2172,16 +1696,16 @@ export function createMarketState(
 			return localOperationReport;
 		},
 		get localCount() {
-			return rawLocalItems.length;
+			return localCatalog.rawLocalItems.length;
 		},
 		get hasModpack() {
-			return hasModpack;
+			return localCatalog.hasModpack;
 		},
 		get instanceBusy() {
 			return isInstanceBusy();
 		},
 		get itemCount() {
-			return filters.source === "local"
+			return search.filters.source === "local"
 				? pagination.items.length
 				: pagination.loadedCount;
 		},
@@ -2191,7 +1715,7 @@ export function createMarketState(
 		getItem,
 		ensureRange,
 		get filters() {
-			return filters;
+			return search.filters;
 		},
 		get items() {
 			return pagination.items;
@@ -2200,22 +1724,26 @@ export function createMarketState(
 			return pagination.total;
 		},
 		get loading() {
-			return loadingLocal || loadingRemote || searchPending;
+			return (
+				localCatalog.loadingLocal ||
+				search.loadingRemote ||
+				search.searchPending
+			);
 		},
 		get resultsRevision() {
 			return resultsRevision;
 		},
 		get loadingLocal() {
-			return loadingLocal;
+			return localCatalog.loadingLocal;
 		},
 		get loadingRemote() {
-			return loadingRemote;
+			return search.loadingRemote;
 		},
 		get loadingMore() {
-			return loadingMore;
+			return search.loadingMore;
 		},
 		get error() {
-			return error;
+			return search.error;
 		},
 		get hasMore() {
 			return pagination.hasMore;
@@ -2234,15 +1762,15 @@ export function createMarketState(
 		},
 		setSelectedVersion,
 		isVersionCompatible,
-		setSource,
-		setQuery,
-		setCategory,
-		setSort,
-		setLocalSort,
-		setLocalSource,
-		clearFilters,
+		setSource: search.setSource,
+		setQuery: search.setQuery,
+		setCategory: search.setCategory,
+		setSort: search.setSort,
+		setLocalSort: search.setLocalSort,
+		setLocalSource: search.setLocalSource,
+		clearFilters: search.clearFilters,
 		selectProject,
-		loadMore,
+		loadMore: search.loadMore,
 		prepareInstall,
 		confirmInstall,
 		uninstall,
