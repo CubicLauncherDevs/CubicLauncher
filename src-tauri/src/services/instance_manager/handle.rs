@@ -139,10 +139,10 @@ impl InstanceHandle {
     }
 
     pub fn set_status(&self, status: InstanceStatus) {
-        self.status.set(status);
-        emit(AppEvent::InstanceEdited {
+        self.status.set(status.clone());
+        emit(AppEvent::InstanceStatusChanged {
             id: self.uuid.to_compact_string(),
-            dto: None,
+            status,
         });
     }
 
