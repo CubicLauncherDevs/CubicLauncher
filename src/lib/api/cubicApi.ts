@@ -1013,8 +1013,8 @@ export async function getUserList(): Promise<MinecraftUser[]> {
 	);
 }
 
-export async function getAvatarSvg(uuid: string): Promise<string> {
-	return invoke<string>("get_avatar_svg", { uuid });
+export async function getAvatarImage(uuid: string): Promise<string> {
+	return invoke<string>("get_avatar_image", { uuid });
 }
 
 // ─────────────────────────────────────────────────────────────

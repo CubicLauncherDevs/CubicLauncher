@@ -1249,10 +1249,6 @@ export function createMarketState(
 							mod.source === target.source &&
 							mod.project_id === target.project_id,
 					);
-					if (matches.length > 1)
-						throw new Error(
-							t("market.modVersions.duplicateProject"),
-						);
 					const mod = matches[0];
 					if (!canUpdateOwnMod(mod)) {
 						modUpdateReport.skipped++;
@@ -1367,11 +1363,22 @@ export function createMarketState(
 		if (queue.length === 0) return;
 		if (localOperationBusy || quickInstallBusy)
 			throw new Error(t("market.modVersions.busy"));
+		let installed = project.installed;
 		if (isModContent) {
 			const mods = await getInstanceMods(instance.uuid, false);
 			if (disposed) return;
+			const target = queue[0];
+			installed =
+				mods.find(
+					(mod) => mod.filename === project.installed?.filename,
+				) ??
+				mods.find(
+					(mod) =>
+						mod.source === target?.source &&
+						mod.project_id === target?.project_id,
+				);
 			if (
-				isPackProtected(project.installed) ||
+				isPackProtected(installed) ||
 				queue.some((entry) =>
 					targetsProtectedMod(mods, entry.filename, entry.project_id),
 				)
@@ -1380,8 +1387,7 @@ export function createMarketState(
 			}
 		}
 
-		if (isModContent && project.installed) {
-			const installed = project.installed;
+		if (isModContent && installed) {
 			if (installed.pack_name != null || isPackProtected(installed))
 				throw new Error(t("modpack.protected"));
 			const source = project.source;

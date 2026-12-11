@@ -10,8 +10,8 @@
 		updateNotification,
 	} from "#lib/state/state.svelte.js";
 	import {
-		fetchAvatarSvg,
-		DEFAULT_AVATAR_SVG,
+		fetchAvatarSrc,
+		EMPTY_AVATAR,
 	} from "#lib/state/avatarCache.svelte.js";
 	import {
 		downloadDisplayName,
@@ -234,20 +234,15 @@
 
 	let username = $derived(activeUser?.username ?? "Steve");
 
-	let avatarSvg = $state(DEFAULT_AVATAR_SVG);
+	let avatarUrl = $state(EMPTY_AVATAR);
 
 	$effect(() => {
 		const user = activeUser;
 		if (!user) return;
 
 		let cancelled = false;
-		fetchAvatarSvg(
-			user.uuid,
-			user.user_type,
-			user.yggdrasil_server_url,
-			user.username,
-		).then((svg) => {
-			if (!cancelled) avatarSvg = svg;
+		fetchAvatarSrc(user.uuid, user.user_type).then((url) => {
+			if (!cancelled) avatarUrl = url;
 		});
 
 		return () => {
@@ -403,11 +398,8 @@
 			(e.key === "Enter" || e.key === " ") && onopenprofileview?.()}
 	>
 		<div class="sc-avatar-wrapper">
-			{#if avatarSvg}
-				<img
-					src={`data:image/svg+xml,${encodeURIComponent(avatarSvg)}`}
-					alt={username}
-				/>
+			{#if avatarUrl}
+				<img src={avatarUrl} alt={username} />
 			{:else}
 				<img src="/icons/brand/cubic.svg" alt={username} />
 			{/if}

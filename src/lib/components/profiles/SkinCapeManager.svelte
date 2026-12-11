@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from "svelte";
 	import { fly } from "svelte/transition";
+	import { convertFileSrc } from "@tauri-apps/api/core";
 	import { t } from "#lib/i18n/index.js";
 	import { open as openDialog } from "@tauri-apps/plugin-dialog";
 	import {
@@ -132,7 +133,7 @@
 		}
 		let previewUrl: string;
 		try {
-			previewUrl = await getSkinPreviewData(selected);
+			previewUrl = convertFileSrc(await getSkinPreviewData(selected));
 		} catch (e) {
 			showError(t("errors.title"), String(e));
 			return;

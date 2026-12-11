@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import {
 	avoidTextureUnitZero,
+	isStableTextureUrl,
 	isWebKitGtk,
+	rawTextureError,
 } from "../../../src/lib/utils/skin3dStage.ts";
 
 const TEXTURE0 = 33984;
@@ -95,4 +97,23 @@ test("el arreglo es solo para la ventana de Linux", () => {
 	expect(isWebKitGtk(webview2)).toBe(false);
 	expect(isWebKitGtk(chromeOnLinux)).toBe(false);
 	expect(isWebKitGtk(wkWebView)).toBe(false);
+});
+
+test("un Event de imagen no se convierte en [object Event]", () => {
+	expect(rawTextureError(new Event("error"))).toBeNull();
+	expect(rawTextureError(new Error("failed"))).toBe("failed");
+});
+
+test("las URLs locales no llevan cache busting", () => {
+	for (const url of [
+		"data:image/png;base64,AAAA",
+		"blob:http://localhost/abc",
+		"asset://localhost/Users/me/.cubic/cache/skins/abc.png",
+		"http://asset.localhost/C%3A%5CUsers%5Cme%5C.cubic%5Ccache%5Cskins%5Cabc.png",
+	]) {
+		expect(isStableTextureUrl(url)).toBe(true);
+	}
+	expect(isStableTextureUrl("https://textures.minecraft.net/texture/abc")).toBe(
+		false,
+	);
 });

@@ -1,10 +1,12 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { SvelteMap } from "svelte/reactivity";
-import { getAvatarSvg } from "#lib/api/cubicApi.js";
-import offlineAvatarSvg from "#lib/assets/offline-avatar.svg?raw";
+import { getAvatarImage } from "#lib/api/cubicApi.js";
+
+const OFFLINE_AVATAR = "/images/offline-avatar.png";
 
 interface CacheEntry {
-	// Render SVGs as <img> data URLs, never as inline HTML from the fallback service.
-	svg: string;
+	// Imagen lista para usar como src, nunca HTML inline.
+	image: string;
 	fetchedAt: number;
 }
 
@@ -41,17 +43,17 @@ function getCacheEntry(key: string): CacheEntry | undefined {
 }
 
 export function getAvatar(url: string): string | undefined {
-	return getCacheEntry(url)?.svg;
+	return getCacheEntry(url)?.image;
 }
 
-export function setAvatar(url: string, svg: string): void {
+export function setAvatar(url: string, image: string): void {
 	// Refreshing an existing entry must not evict an unrelated avatar.
 	cache.delete(url);
 	if (cache.size >= MAX) {
 		const first = cache.keys().next();
 		if (!first.done) cache.delete(first.value);
 	}
-	cache.set(url, { svg, fetchedAt: Date.now() });
+	cache.set(url, { image, fetchedAt: Date.now() });
 }
 
 export function invalidateAvatarCache(url: string) {
@@ -83,63 +85,40 @@ export function bumpAvatarVersion(uuid: string): number {
 	return next;
 }
 
-export function buildAvatarUrl(
-	uuid: string,
-	username: string,
-	user_type: string,
-	serverUrl?: string | null,
-): string {
-	const endpoint = user_type === "Yggdrasil" ? "elyby" : "mojang";
-	const version = getAvatarVersion(uuid);
-	const serverParam =
-		user_type === "Yggdrasil" && serverUrl
-			? `&server=${encodeURIComponent(serverUrl)}`
-			: "";
-	return `https://skins.cubiclauncher.org/api/${endpoint}/head/${encodeURIComponent(username)}?t=${version}${serverParam}`;
-}
+export const EMPTY_AVATAR = "";
 
-export const DEFAULT_AVATAR_SVG = "";
-
-export async function fetchAvatarSvg(
+export async function fetchAvatarSrc(
 	uuid: string,
 	userType: string,
-	serverUrl?: string | null,
-	username?: string,
 ): Promise<string> {
 	if (userType === "Cracked") {
-		return offlineAvatarSvg;
+		return OFFLINE_AVATAR;
 	}
 
 	if (!uuid) {
-		return DEFAULT_AVATAR_SVG;
+		return EMPTY_AVATAR;
 	}
 
 	const version = getAvatarVersion(uuid);
 	const key = cacheKey(uuid, version);
 	const cached = getCacheEntry(key);
-	if (cached) return cached.svg;
+	if (cached) return cached.image;
 
 	const pending = pendingFetches.get(key);
 	if (pending) return pending.promise;
 
 	const controller = new AbortController();
-	const fallbackUrl = buildAvatarUrl(
-		uuid,
-		username ?? "",
-		userType,
-		serverUrl,
-	);
-	const promise = loadAvatar(uuid, fallbackUrl, controller.signal)
-		.then((svg) => {
+	const promise = loadAvatar(uuid, controller.signal)
+		.then((image) => {
 			// Native requests cannot be aborted; reject results invalidated in flight.
 			if (
 				controller.signal.aborted ||
 				getAvatarVersion(uuid) !== version
 			) {
-				return DEFAULT_AVATAR_SVG;
+				return EMPTY_AVATAR;
 			}
-			if (svg) setAvatar(key, svg);
-			return svg;
+			if (image) setAvatar(key, image);
+			return image;
 		})
 		.finally(() => {
 			// An invalidation may already have started a replacement request.
@@ -151,22 +130,13 @@ export async function fetchAvatarSvg(
 	return promise;
 }
 
-async function loadAvatar(
-	uuid: string,
-	fallbackUrl: string,
-	signal: AbortSignal,
-): Promise<string> {
+async function loadAvatar(uuid: string, signal: AbortSignal): Promise<string> {
 	try {
-		return await getAvatarSvg(uuid);
+		const image = await getAvatarImage(uuid);
+		return image ? convertFileSrc(image) : OFFLINE_AVATAR;
 	} catch (error) {
-		if (signal.aborted) return DEFAULT_AVATAR_SVG;
-		console.error("Error cargando avatar:", error);
-	}
-
-	try {
-		const response = await fetch(fallbackUrl, { signal });
-		return response.ok ? await response.text() : DEFAULT_AVATAR_SVG;
-	} catch {
-		return DEFAULT_AVATAR_SVG;
+		if (signal.aborted) return EMPTY_AVATAR;
+		console.error(`Error cargando avatar de ${uuid}:`, error);
+		return OFFLINE_AVATAR;
 	}
 }

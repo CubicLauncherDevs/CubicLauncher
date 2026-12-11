@@ -74,10 +74,11 @@ fn rejects_malformed_profiles() {
 #[test]
 fn accepts_legacy_and_modern_skins_without_changing_pixels() {
     for height in [32, 64] {
+        let dir = tempfile::tempdir().unwrap();
         let bytes = png(64, height);
-        let data = skin_data_url(&bytes).unwrap();
-        let encoded = data.strip_prefix("data:image/png;base64,").unwrap();
-        assert_eq!(general_purpose::STANDARD.decode(encoded).unwrap(), bytes);
+        validate_skin_png(&bytes).unwrap();
+        let path = image_cache::store_in(dir.path(), &bytes, "png").unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
 }
 
@@ -115,11 +116,11 @@ fn only_mosaicary_pngs_come_from_the_catalog() {
 fn rejects_skins_the_viewer_cannot_draw() {
     for (width, height) in [(32, 32), (64, 48), (128, 128), (64, 128)] {
         assert!(
-            skin_data_url(&png(width, height)).is_err(),
+            validate_skin_png(&png(width, height)).is_err(),
             "{width}x{height}"
         );
     }
-    assert!(skin_data_url(b"<html>Service unavailable</html>").is_err());
+    assert!(validate_skin_png(b"<html>Service unavailable</html>").is_err());
     let bytes = png(64, 64);
-    assert!(skin_data_url(&bytes[..bytes.len() / 2]).is_err());
+    assert!(validate_skin_png(&bytes[..bytes.len() / 2]).is_err());
 }

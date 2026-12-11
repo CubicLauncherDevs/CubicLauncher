@@ -1,5 +1,7 @@
-use crate::{core::http_client::HTTP, services::SettingsManager};
-use base64::{Engine as _, engine::general_purpose};
+use crate::{
+    core::http_client::HTTP,
+    services::{SettingsManager, image_cache},
+};
 use image::ImageDecoder;
 use launchwerk::auth::AccountType;
 use reqwest::StatusCode;
@@ -80,7 +82,7 @@ async fn download(url: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(bytes))
 }
 
-fn skin_data_url(bytes: &[u8]) -> Result<String, String> {
+fn validate_skin_png(bytes: &[u8]) -> Result<(), String> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(64);
     limits.max_image_height = Some(64);
@@ -93,10 +95,13 @@ fn skin_data_url(bytes: &[u8]) -> Result<String, String> {
     // Decode once to reject incomplete/corrupt images before giving them to the viewer.
     image::DynamicImage::from_decoder(decoder)
         .map_err(|e| format!("Skin de Ely.by inválida: {e}"))?;
-    Ok(format!(
-        "data:image/png;base64,{}",
-        general_purpose::STANDARD.encode(bytes)
-    ))
+    Ok(())
+}
+
+fn skin_cache_path(bytes: &[u8]) -> Result<String, String> {
+    validate_skin_png(bytes)?;
+    let path = image_cache::store("skins", bytes, "png")?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -146,7 +151,7 @@ pub async fn get_ely_skin_profile(uuid: String) -> Result<ElySkinProfile, String
             MAX_SKIN_BYTES,
         )
         .await?
-        .map(|bytes| skin_data_url(&bytes))
+        .map(|bytes| skin_cache_path(&bytes))
         .transpose()?
     } else {
         None

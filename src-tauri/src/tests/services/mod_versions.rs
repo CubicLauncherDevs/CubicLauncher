@@ -188,7 +188,7 @@ fn same_filename_is_replaced_and_cache_identifies_the_exact_version() {
 }
 
 #[test]
-fn stale_original_collision_and_duplicate_versions_fail_before_mutating() {
+fn stale_original_and_filename_collision_fail_before_mutating() {
     let (temp, mut request, files, installed) = fixture(false);
     request.expected_sha1 = "0".repeat(40);
     assert!(
@@ -218,19 +218,32 @@ fn stale_original_collision_and_duplicate_versions_fail_before_mutating() {
         )
         .is_err()
     );
-    jar(&temp.path().join("mods/new.jar"), "sample", "0");
-    assert!(
-        plan_change(
-            temp.path(),
-            &temp.path().join("stage"),
-            &request,
-            &files[0],
-            &scan(temp.path()).unwrap()
-        )
-        .is_err()
-    );
     assert!(temp.path().join("mods/old.jar").is_file());
     assert!(!temp.path().join(modpack_update::JOURNAL_DIR).exists());
+}
+
+#[test]
+fn duplicate_copies_of_the_project_are_replaced_by_the_chosen_version() {
+    let (temp, request, files, _) = fixture(false);
+    jar(&temp.path().join("mods/copy.jar"), "sample", "0");
+    let installed = scan(temp.path()).unwrap();
+    let (name, operations) = plan_change(
+        temp.path(),
+        &temp.path().join("stage"),
+        &request,
+        &files[0],
+        &installed,
+    )
+    .unwrap();
+    assert_eq!(name, "new.jar");
+    modpack_update::stage_file_changes(temp.path(), &operations).unwrap();
+    modpack_update::commit_file_changes(temp.path()).unwrap();
+    let fresh = scan(temp.path()).unwrap();
+    assert_eq!(fresh.len(), 2);
+    assert!(fresh.iter().any(|file| file.filename == "new.jar"));
+    assert!(fresh.iter().any(|file| file.filename == "user.jar"));
+    assert!(!temp.path().join("mods/old.jar").exists());
+    assert!(!temp.path().join("mods/copy.jar").exists());
 }
 
 #[test]

@@ -3,7 +3,12 @@
  * Una tarjeta no gira ni se anima, así que no necesita un contexto WebGL propio.
  */
 
-import { createStage, releaseStage } from "#lib/utils/skin3dStage.js";
+import { describeTextureError } from "#lib/utils/skinErrors.js";
+import {
+	createStage,
+	isStableTextureUrl,
+	releaseStage,
+} from "#lib/utils/skin3dStage.js";
 import {
 	createThumbnailQueue,
 	type ThumbnailPainter,
@@ -25,10 +30,18 @@ async function makeStagePainter(): Promise<ThumbnailPainter> {
 	return {
 		async paint(url, model) {
 			const separator = url.includes("?") ? "&" : "?";
-			await stage.loadSkin(
-				url.startsWith("data:") ? url : `${url}${separator}_skin3d=1`,
-				{ model },
-			);
+			try {
+				await stage.loadSkin(
+					isStableTextureUrl(url)
+						? url
+						: `${url}${separator}_skin3d=1`,
+					{ model },
+				);
+			} catch (error) {
+				throw new Error(describeTextureError(error, url), {
+					cause: error,
+				});
+			}
 			stage.render();
 			return new Promise<Blob>((resolve, reject) => {
 				stage.canvas.toBlob((blob) => {
