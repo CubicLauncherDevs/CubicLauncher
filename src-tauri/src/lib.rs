@@ -85,6 +85,7 @@ pub fn run() {
             },
         )
         .invoke_handler(tauri::generate_handler![
+            // Instances
             commands::instance::get_instances,
             commands::instance::minecraft_jar::get_instance_minecraft_jar,
             commands::instance::minecraft_jar::instance_minecraft_jar_action,
@@ -149,6 +150,7 @@ pub fn run() {
             commands::instance::migration::cancel_launcher_migration,
             commands::instance::upload_custom_icon,
             commands::instance::reset_instance_icon,
+            // Downloads
             commands::download::add_to_queue,
             commands::download::get_available_versions,
             commands::download::get_fabric_versions,
@@ -166,6 +168,7 @@ pub fn run() {
             commands::download::get_quilt_loader_versions,
             commands::download::refresh_quilt_versions,
             commands::download::download_quilt,
+            // Settings, storage, i18n
             commands::others::open_url,
             commands::settings::get_settings,
             commands::settings::update_settings,
@@ -191,6 +194,7 @@ pub fn run() {
             commands::i18n::load_locale,
             commands::i18n::refresh_locale,
             commands::i18n::list_locales,
+            // Auth
             commands::auth::get_device_code,
             commands::auth::authenticate_with_device_code,
             commands::auth::start_webview_auth,
@@ -237,6 +241,7 @@ pub fn run() {
             commands::pack::download_curseforge_modpack,
             commands::pack::parse_curseforge_modpack,
             commands::pack::install_curseforge_modpack,
+            // Profiles, skins
             commands::profile::get_minecraft_profile,
             commands::ely_profile::get_ely_skin_profile,
             commands::yggdrasil_profile::get_yggdrasil_skin_profile,
@@ -253,6 +258,7 @@ pub fn run() {
             commands::skin_closet::remove_skin_from_closet,
             commands::skin_closet::rename_skin_in_closet,
             commands::skin_closet::equip_skin_from_closet,
+            // Runtime installers, discord, java, logs
             commands::forge::install_forge,
             commands::forge::download_forge,
             commands::optifine::get_optifine_versions,
@@ -300,17 +306,14 @@ pub fn run() {
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                tokio::join!(
-                    services::DownloadQueue::init(Some(handle.clone())),
-                    async {
-                        services::Launcher::init().set_handle(handle.clone());
-                    },
-                    InstanceManager::init(),
-                    async {
-                        core::init(handle.clone());
-                    },
-                    theme_watcher::ThemeWatcher::start(),
-                );
+                // Orden de dependencias: el event bus y los managers se
+                // inicializan antes que cualquier código que los consulte.
+                core::init(handle.clone());
+                InstanceManager::init().await;
+                services::DownloadQueue::init(Some(handle.clone())).await;
+                services::Launcher::init().set_handle(handle.clone());
+                theme_watcher::ThemeWatcher::start().await;
+
                 services::settings_manager::init_auto_save();
                 let settings = services::SettingsManager::read();
                 theme_watcher::ThemeWatcher::watch(

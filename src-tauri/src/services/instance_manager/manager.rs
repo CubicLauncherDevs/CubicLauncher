@@ -117,7 +117,7 @@ impl InstanceManager {
     pub fn get() -> &'static Arc<InstanceManager> {
         INSTANCE_MANAGER
             .get()
-            .expect("BUG: InstanceManager usado antes de inicializar")
+            .expect("InstanceManager debe inicializarse antes que cualquier command")
     }
 
     pub fn try_get() -> Option<&'static Arc<InstanceManager>> {

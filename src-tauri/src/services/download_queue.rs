@@ -11,6 +11,7 @@ use dashmap::{DashMap, DashSet};
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use tracing::{error, info};
 
@@ -637,12 +638,15 @@ fn parse_quilt_version(version: &str) -> Option<(String, String)> {
     Some((game.to_string(), loader.to_string()))
 }
 
+const PROGRESS_EMIT_MIN_INTERVAL: Duration = Duration::from_millis(100);
+
 async fn monitor_download_progress(
     version: Arc<str>,
     mut progress_rx: watch::Receiver<DownloadProgress>,
     queue: Arc<DownloadQueue>,
 ) {
     let mut last_stage: Option<String> = None;
+    let mut last_emit = Instant::now() - PROGRESS_EMIT_MIN_INTERVAL;
 
     loop {
         if progress_rx.changed().await.is_err() {
@@ -660,19 +664,25 @@ async fn monitor_download_progress(
         }
 
         let stage_str = progress.stage.as_str().to_string();
-        let current_item = progress.current_item.clone();
+        let stage_changed = last_stage.as_ref() != Some(&stage_str);
+        let now = Instant::now();
+        let due = now.duration_since(last_emit) >= PROGRESS_EMIT_MIN_INTERVAL;
 
-        emit(AppEvent::DProgress {
-            version: version.clone(),
-            stage: Cow::Borrowed(progress.stage.as_str()),
-            item_current: progress.item_current as u64,
-            item_total: progress.item_total as u64,
-            bytes_current: progress.bytes_current,
-            bytes_total: progress.bytes_total,
-            current_item,
-        });
+        if stage_changed || due {
+            let current_item = progress.current_item.clone();
+            emit(AppEvent::DProgress {
+                version: version.clone(),
+                stage: Cow::Borrowed(progress.stage.as_str()),
+                item_current: progress.item_current as u64,
+                item_total: progress.item_total as u64,
+                bytes_current: progress.bytes_current,
+                bytes_total: progress.bytes_total,
+                current_item,
+            });
+            last_emit = Instant::now();
+        }
 
-        if last_stage.as_ref() != Some(&stage_str) {
+        if stage_changed {
             emit(AppEvent::DStage {
                 version: version.clone(),
                 stage: Cow::Borrowed(progress.stage.as_str()),

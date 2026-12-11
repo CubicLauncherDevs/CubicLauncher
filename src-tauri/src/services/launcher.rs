@@ -335,20 +335,38 @@ impl LogRing {
     }
 }
 
-static LOG_RINGS: OnceLock<DashMap<Arc<str>, Arc<LogRing>>> = OnceLock::new();
+static LOG_STATE: OnceLock<LogState> = OnceLock::new();
+
+struct LogState {
+    rings: DashMap<Arc<str>, Arc<LogRing>>,
+    history: DashMap<Arc<str>, Vec<CrashRun>>,
+    snapshots: DashMap<Arc<str>, CrashLogSnapshot>,
+}
+
+impl LogState {
+    fn new() -> Self {
+        Self {
+            rings: DashMap::new(),
+            history: DashMap::new(),
+            snapshots: DashMap::new(),
+        }
+    }
+}
+
+fn log_state() -> &'static LogState {
+    LOG_STATE.get_or_init(LogState::new)
+}
 
 fn get_log_ring(id: &str) -> Arc<LogRing> {
-    let map = LOG_RINGS.get_or_init(DashMap::new);
-    map.entry(Arc::from(id))
+    log_state()
+        .rings
+        .entry(Arc::from(id))
         .or_insert_with(|| Arc::new(LogRing::new()))
         .clone()
 }
 
 pub async fn get_log_history(id: &str, limit: Option<usize>) -> Vec<LogLine> {
-    let ring = {
-        let map = LOG_RINGS.get_or_init(DashMap::new);
-        map.get(id).map(|entry| entry.clone())
-    };
+    let ring = log_state().rings.get(id).map(|entry| entry.clone());
 
     if let Some(ring) = ring {
         ring.snapshot(limit).await
@@ -358,8 +376,8 @@ pub async fn get_log_history(id: &str, limit: Option<usize>) -> Vec<LogLine> {
 }
 
 pub fn remove_log_ring(id: &str) {
-    if let Some(map) = LOG_RINGS.get() {
-        map.remove(id);
+    if let Some(state) = LOG_STATE.get() {
+        state.rings.remove(id);
     }
 }
 
@@ -429,8 +447,7 @@ pub fn clear_crash_runs(id: &str) {
 }
 
 fn crash_history() -> &'static DashMap<Arc<str>, Vec<CrashRun>> {
-    static HISTORY: OnceLock<DashMap<Arc<str>, Vec<CrashRun>>> = OnceLock::new();
-    HISTORY.get_or_init(DashMap::new)
+    &log_state().history
 }
 
 /// Salida del proceso del crash que dejó el snapshot actual.
@@ -457,8 +474,7 @@ async fn get_crash_log_snapshot(id: &str, limit: Option<usize>) -> Option<Vec<Lo
 }
 
 fn crash_log_snapshots() -> &'static DashMap<Arc<str>, CrashLogSnapshot> {
-    static SNAPSHOTS: OnceLock<DashMap<Arc<str>, CrashLogSnapshot>> = OnceLock::new();
-    SNAPSHOTS.get_or_init(DashMap::new)
+    &log_state().snapshots
 }
 
 const CRASH_LOG_SNAPSHOT_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
