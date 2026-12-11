@@ -1,3 +1,4 @@
+import type { LocalSort } from "#lib/state/market/types.js";
 import type { ModDto } from "#lib/types/types.js";
 import { localModToMarket, type MarketProject } from "#lib/types/market.js";
 
@@ -51,6 +52,27 @@ export function sameProjectList(
 	b: MarketProject[],
 ): boolean {
 	return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
+export function sortLocalItems(
+	list: MarketProject[],
+	sort: LocalSort,
+): MarketProject[] {
+	if (sort === "name-asc") {
+		return [...list].sort((a, b) => a.title.localeCompare(b.title));
+	}
+	if (sort === "name-desc") {
+		return [...list].sort((a, b) => b.title.localeCompare(a.title));
+	}
+	return list;
+}
+
+export function filterLocalItems(
+	list: MarketProject[],
+	query: string,
+): MarketProject[] {
+	if (!query) return list;
+	return list.filter((item) => matchesLocalQuery(item, query));
 }
 
 export function matchesLocalQuery(

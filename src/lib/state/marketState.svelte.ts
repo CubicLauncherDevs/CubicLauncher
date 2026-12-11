@@ -37,12 +37,7 @@ import {
 	modrinthVersionToMarket,
 	parseInstanceVersion,
 } from "#lib/types/market.js";
-import type {
-	CurseForgeProject,
-	InstanceDto,
-	ModDto,
-	ModrinthProjectFull,
-} from "#lib/types/types.js";
+import type { InstanceDto, ModDto } from "#lib/types/types.js";
 import { InstState } from "#lib/types/types.js";
 import { showWarning } from "#lib/state/state.svelte.js";
 import { t } from "#lib/i18n/index.js";
@@ -74,89 +69,42 @@ import {
 	targetsProtectedMod,
 } from "#lib/utils/modpackMods.js";
 import {
-	matchesLocalQuery,
+	filterLocalItems,
 	reconcileLocalProjects,
 	sameProjectList,
+	sortLocalItems,
 } from "#lib/utils/localCatalog.js";
+import {
+	CURSEFORGE_CATEGORY_IDS,
+	CURSEFORGE_CLASS_IDS,
+	MAX_CACHED_PAGES,
+	PAGE_SIZE,
+	type DependencyPrompt,
+	type LocalAction,
+	type LocalOperationReport,
+	type LocalSort,
+	type LocalSourceFilter,
+	type LocalStatusFilter,
+	type MarketDetailState,
+	type MarketFilters,
+	type MarketSort,
+	type MarketSource,
+	type ModUpdateReport,
+} from "#lib/state/market/types.js";
 
-const PAGE_SIZE = 20;
-const MAX_CACHED_PAGES = 15;
-
-export type MarketSource = "local" | "modrinth" | "curseforge";
-
-export type MarketSort = "auto" | "relevance" | "downloads" | "newest";
-export type LocalSort = "name-asc" | "name-desc";
-export type LocalSourceFilter = "all" | "modrinth" | "curseforge" | "local";
-export type LocalStatusFilter = "all" | "enabled" | "disabled";
-export type LocalAction = "enable" | "disable" | "delete";
-export interface LocalOperationReport {
-	total: number;
-	completed: number;
-	succeeded: number;
-	failures: { filename: string; error: string }[];
-}
-
-export interface ModUpdateReport {
-	total: number;
-	completed: number;
-	updated: number;
-	current: number;
-	skipped: number;
-	cancelled: boolean;
-	currentFile: string | null;
-	phase: "checking" | "updating" | null;
-	failures: { filename: string; error: string }[];
-}
-
-const CURSEFORGE_CATEGORY_IDS: Record<string, number> = {
-	adventure: 422,
-	magic: 419,
-	utility: 5191,
-	optimization: 6814,
-	equipment: 434,
-	worldgen: 406,
-	food: 436,
-	library: 421,
-	decoration: 424,
-	storage: 420,
-};
-
-// CurseForge class IDs for the Minecraft game (gameId 432).
-const CURSEFORGE_CLASS_IDS: Record<ContentType, number> = {
-	mods: 6,
-	resourcepacks: 12,
-	shaderpacks: 6552,
-};
-
-export interface MarketFilters {
-	source: MarketSource;
-	query: string;
-	loader: string;
-	gameVersion: string;
-	category: string | null;
-	sort: MarketSort;
-	localSort: LocalSort;
-	localSource: LocalSourceFilter;
-	localStatus: LocalStatusFilter;
-	localOwnership: ModOwnership;
-}
-
-export interface MarketDetailState {
-	fullProject?: ModrinthProjectFull | CurseForgeProject;
-	curseforgeDescription?: string;
-	versions: MarketVersion[];
-	loading: boolean;
-	error: string | null;
-}
-
-export interface DependencyPrompt {
-	project: MarketProject;
-	version: MarketVersion;
-	dependencies: ResolvedDependency[];
-	origin: "quick" | "detail";
-	busy: boolean;
-	error: string | null;
-}
+export type {
+	DependencyPrompt,
+	LocalAction,
+	LocalOperationReport,
+	LocalSort,
+	LocalSourceFilter,
+	LocalStatusFilter,
+	MarketDetailState,
+	MarketFilters,
+	MarketSort,
+	MarketSource,
+	ModUpdateReport,
+} from "#lib/state/market/types.js";
 
 export function createMarketState(
 	instance: InstanceDto,
@@ -216,7 +164,9 @@ export function createMarketState(
 	const localIcons = createLocalModIcons((files) =>
 		getInstanceModIcons(instance.uuid, files),
 	);
-	const sortedLocalItems = $derived.by(() => sortLocalItems(rawLocalItems));
+	const sortedLocalItems = $derived.by(() =>
+		sortLocalItems(rawLocalItems, filters.localSort),
+	);
 	const checkedFiles = new SvelteSet<string>();
 	let localOperationBusy = $state(false);
 	let modUpdateBusy = $state(false);
@@ -435,22 +385,6 @@ export function createMarketState(
 		}
 	}
 
-	function sortLocalItems(list: MarketProject[]): MarketProject[] {
-		const sort = filters.localSort;
-		if (sort === "name-asc") {
-			return [...list].sort((a, b) => a.title.localeCompare(b.title));
-		}
-		if (sort === "name-desc") {
-			return [...list].sort((a, b) => b.title.localeCompare(a.title));
-		}
-		return list;
-	}
-
-	function filterLocalItems(list: MarketProject[]): MarketProject[] {
-		if (!normalizedQuery) return list;
-		return list.filter((item) => matchesLocalQuery(item, normalizedQuery));
-	}
-
 	function syncInstalledToItems() {
 		if (filters.source === "local") return;
 		for (const [start, page] of pages) {
@@ -514,7 +448,7 @@ export function createMarketState(
 
 	function applyLocalFilters(merge = false) {
 		if (filters.source !== "local") return;
-		let filtered = filterLocalItems(sortedLocalItems);
+		let filtered = filterLocalItems(sortedLocalItems, normalizedQuery);
 		if (isModContent && hasModpack) {
 			filtered = filtered.filter((item) =>
 				matchesModOwnership(item.installed, filters.localOwnership),
