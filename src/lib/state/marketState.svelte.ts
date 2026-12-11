@@ -74,10 +74,10 @@ import {
 	sameProjectList,
 	sortLocalItems,
 } from "#lib/utils/localCatalog.js";
+import { createMarketPagination } from "#lib/state/market/pagination.svelte.js";
 import {
 	CURSEFORGE_CATEGORY_IDS,
 	CURSEFORGE_CLASS_IDS,
-	MAX_CACHED_PAGES,
 	PAGE_SIZE,
 	type DependencyPrompt,
 	type LocalAction,
@@ -148,17 +148,12 @@ export function createMarketState(
 		localOwnership: "own",
 	});
 
-	// API metadata is immutable. Replacing the list avoids a deep proxy/source
-	// graph for every cached project and lets evicted pages be collected directly.
-	let items = $state.raw<MarketProject[]>([]);
-	let total = $state(0);
+	const pagination = createMarketPagination();
 	let loadingLocal = $state(false);
 	let hasModpack = $state(false);
 	let loadingRemote = $state(false);
 	let loadingMore = $state(false);
 	let error = $state<string | null>(null);
-	let offset = $state(0);
-	let hasMore = $state(true);
 	const localModsById = new SvelteMap<string, ModDto>();
 	let rawLocalItems = $state.raw<MarketProject[]>([]);
 	const localIcons = createLocalModIcons((files) =>
@@ -207,13 +202,9 @@ export function createMarketState(
 	let detailController: AbortController | undefined;
 	let scanInFlight: Promise<void> | undefined;
 	let scanAgain = false;
-	const pages = new SvelteMap<number, MarketProject[]>();
-	const visiblePositions = new SvelteMap<string, number>();
-	let loadedCount = $state(0);
-	let failedPageOffset: number | undefined;
 
 	const selectedProject = $derived<MarketProject | null>(
-		items.find((i) => i.id === selectedId) ?? null,
+		pagination.items.find((i) => i.id === selectedId) ?? null,
 	);
 
 	const selectedVersion = $derived.by<MarketVersion | null>(() => {
@@ -239,15 +230,8 @@ export function createMarketState(
 	});
 
 	function resetPagination() {
-		pages.clear();
-		visiblePositions.clear();
-		loadedCount = 0;
-		failedPageOffset = undefined;
+		pagination.reset();
 		resultsRevision++;
-		offset = 0;
-		hasMore = true;
-		items = [];
-		total = 0;
 	}
 
 	function resetState() {
@@ -307,62 +291,14 @@ export function createMarketState(
 		error = null;
 	}
 
-	function appendRemoteItems(
-		mapped: MarketProject[],
-		resultTotal: number,
-		pageOffset: number,
-	) {
-		if (pageOffset >= loadedCount) {
-			hasMore =
-				mapped.length > 0 && pageOffset + mapped.length < resultTotal;
-		}
-		loadedCount = Math.min(
-			resultTotal,
-			Math.max(loadedCount, pageOffset + mapped.length),
-		);
-		offset = loadedCount;
-		total = resultTotal;
-		pages.delete(pageOffset);
-		pages.set(pageOffset, mapped);
-		while (pages.size > MAX_CACHED_PAGES) {
-			const oldest = pages.keys().next().value;
-			if (oldest === undefined) break;
-			pages.delete(oldest);
-		}
-		// The virtual grid keeps provider offsets even when pages overlap.
-		// Null slots are duplicates; absent pages alone need fetching again.
-		visiblePositions.clear();
-		const retained: MarketProject[] = [];
-		for (const [start, page] of pages) {
-			for (let i = 0; i < page.length; i++) {
-				const item = page[i];
-				const previous = visiblePositions.get(item.id);
-				visiblePositions.set(
-					item.id,
-					Math.min(previous ?? Infinity, start + i),
-				);
-				if (previous === undefined) {
-					retained.push(item);
-				}
-			}
-		}
-		items = retained;
-	}
-
 	function getItem(index: number): MarketProject | null | undefined {
-		if (filters.source === "local") return items[index];
-		for (const [start, page] of pages) {
-			if (index >= start && index < start + page.length) {
-				const item = page[index - start];
-				return visiblePositions.get(item.id) === index ? item : null;
-			}
-		}
-		return undefined;
+		if (filters.source === "local") return pagination.items[index];
+		return pagination.getItem(index);
 	}
 
 	function ensureRange(first: number, last: number) {
 		if (!disposed && !selectedId && filters.source === "local") {
-			localIcons.request(items.slice(first, last + 1));
+			localIcons.request(pagination.items.slice(first, last + 1));
 			return;
 		}
 		if (
@@ -376,8 +312,13 @@ export function createMarketState(
 		) {
 			return;
 		}
-		for (let index = first; index <= last && index < loadedCount; index++) {
-			const cached = getItem(index) !== undefined || pages.has(index);
+		for (
+			let index = first;
+			index <= last && index < pagination.loadedCount;
+			index++
+		) {
+			const cached =
+				getItem(index) !== undefined || pagination.pages.has(index);
 			if (!cached) {
 				void performSearch(false, index);
 				return;
@@ -387,7 +328,7 @@ export function createMarketState(
 
 	function syncInstalledToItems() {
 		if (filters.source === "local") return;
-		for (const [start, page] of pages) {
+		for (const [start, page] of pagination.pages) {
 			const next = page.map((item) => {
 				const id = item.modrinthProjectId ?? item.curseforgeProjectId;
 				const installed = id ? localModsById.get(id) : undefined;
@@ -395,9 +336,9 @@ export function createMarketState(
 					? item
 					: { ...item, installed };
 			});
-			if (!sameProjectList(page, next)) pages.set(start, next);
+			if (!sameProjectList(page, next)) pagination.pages.set(start, next);
 		}
-		const updated = [...items];
+		const updated = [...pagination.items];
 		for (let i = 0; i < updated.length; i++) {
 			const item = updated[i];
 			const id = item.modrinthProjectId ?? item.curseforgeProjectId;
@@ -407,7 +348,8 @@ export function createMarketState(
 				updated[i] = { ...item, installed };
 			}
 		}
-		if (!sameProjectList(items, updated)) items = updated;
+		if (!sameProjectList(pagination.items, updated))
+			pagination.items = updated;
 	}
 
 	function toggleDisabledSuffix(filename: string, enabled: boolean): string {
@@ -421,14 +363,14 @@ export function createMarketState(
 
 	function setLocalItems(sorted: MarketProject[], merge = false) {
 		let next = sorted;
-		if (merge && items.length > 0) {
+		if (merge && pagination.items.length > 0) {
 			const updated: MarketProject[] = [];
 			const newByFilename = new SvelteMap<string, MarketProject>();
 			for (const item of sorted) {
 				const key = item.installed?.filename ?? item.id;
 				newByFilename.set(key, item);
 			}
-			for (const item of items) {
+			for (const item of pagination.items) {
 				const key = item.installed?.filename ?? item.id;
 				const replacement = newByFilename.get(key);
 				if (replacement) {
@@ -441,9 +383,9 @@ export function createMarketState(
 			}
 			next = updated;
 		}
-		if (!sameProjectList(items, next)) items = next;
-		total = sorted.length;
-		hasMore = false;
+		if (!sameProjectList(pagination.items, next)) pagination.items = next;
+		pagination.total = sorted.length;
+		pagination.hasMore = false;
 	}
 
 	function applyLocalFilters(merge = false) {
@@ -558,14 +500,14 @@ export function createMarketState(
 
 		if (reset) {
 			resetPagination();
-		} else if ((pageOffset === undefined && !hasMore) || loadingMore) {
+		} else if ((pageOffset === undefined && !pagination.hasMore) || loadingMore) {
 			return;
 		}
 
 		const gen = ++searchGen;
 		const controller = new AbortController();
 		searchController = controller;
-		const currentOffset = pageOffset ?? offset;
+		const currentOffset = pageOffset ?? pagination.offset;
 
 		if (reset) {
 			loadingRemote = true;
@@ -603,11 +545,11 @@ export function createMarketState(
 				return project;
 			});
 
-			appendRemoteItems(mapped, result.total_hits, currentOffset);
-			failedPageOffset = undefined;
+			pagination.append(mapped, result.total_hits, currentOffset);
+			pagination.failedPageOffset = undefined;
 		} catch (e) {
 			if (gen === searchGen) {
-				failedPageOffset = currentOffset;
+				pagination.failedPageOffset = currentOffset;
 				error = String(e ?? t("market.browse.searchError"));
 			}
 		} finally {
@@ -625,14 +567,14 @@ export function createMarketState(
 
 		if (reset) {
 			resetPagination();
-		} else if ((pageOffset === undefined && !hasMore) || loadingMore) {
+		} else if ((pageOffset === undefined && !pagination.hasMore) || loadingMore) {
 			return;
 		}
 
 		const gen = ++searchGen;
 		const controller = new AbortController();
 		searchController = controller;
-		const currentOffset = pageOffset ?? offset;
+		const currentOffset = pageOffset ?? pagination.offset;
 
 		if (reset) {
 			loadingRemote = true;
@@ -674,15 +616,15 @@ export function createMarketState(
 				return project;
 			});
 
-			appendRemoteItems(
+			pagination.append(
 				mapped,
 				result.pagination.totalCount,
 				currentOffset,
 			);
-			failedPageOffset = undefined;
+			pagination.failedPageOffset = undefined;
 		} catch (e) {
 			if (gen === searchGen) {
-				failedPageOffset = currentOffset;
+				pagination.failedPageOffset = currentOffset;
 				error = String(e ?? t("market.browse.searchError"));
 			}
 		} finally {
@@ -1543,7 +1485,8 @@ export function createMarketState(
 
 			if (selectedId === project.id) {
 				const current =
-					items.find((i) => i.id === project.id) ?? project;
+					pagination.items.find((i) => i.id === project.id) ??
+					project;
 				await loadDetail(current);
 			}
 		} catch (e) {
@@ -1812,7 +1755,7 @@ export function createMarketState(
 		if (disposed || localOperationBusy) return;
 		if (checkedFiles.has(filename)) checkedFiles.delete(filename);
 		else if (
-			items.some(
+			pagination.items.some(
 				(item) =>
 					item.installed?.filename === filename &&
 					!isPackProtected(item.installed),
@@ -1826,7 +1769,7 @@ export function createMarketState(
 		if (disposed || localOperationBusy || filters.source !== "local") {
 			return;
 		}
-		for (const item of items) {
+		for (const item of pagination.items) {
 			if (item.installed && !isPackProtected(item.installed)) {
 				checkedFiles.add(item.installed.filename);
 			}
@@ -1886,7 +1829,7 @@ export function createMarketState(
 				await scanLocalItems(true);
 				if (
 					selectedId &&
-					!items.some((item) => item.id === selectedId)
+					!pagination.items.some((item) => item.id === selectedId)
 				) {
 					selectProject(null);
 				}
@@ -1980,7 +1923,7 @@ export function createMarketState(
 			filters.source !== "local" &&
 			searchTimer === undefined &&
 			!error &&
-			hasMore &&
+			pagination.hasMore &&
 			!loadingRemote &&
 			!loadingMore
 		) {
@@ -2107,7 +2050,10 @@ export function createMarketState(
 
 	function retry() {
 		if (filters.source === "local") return refresh();
-		return performSearch(items.length === 0, failedPageOffset);
+		return performSearch(
+			pagination.items.length === 0,
+			pagination.failedPageOffset,
+		);
 	}
 
 	// Watch instance changes and reset
@@ -2148,10 +2094,7 @@ export function createMarketState(
 		detailController = undefined;
 		scanAgain = false;
 		loadingLocal = false;
-		pages.clear();
-		visiblePositions.clear();
-		loadedCount = 0;
-		hasMore = false;
+		pagination.clear();
 		detailGen++;
 		pendingLocalRename = null;
 		invalidateSearch();
@@ -2159,9 +2102,7 @@ export function createMarketState(
 		_unregisterRefresh();
 		localOperationReport = null;
 
-		items = [];
 		localIcons.destroy();
-		total = 0;
 		selectedId = null;
 		overrideVersionId = null;
 		detail.fullProject = undefined;
@@ -2240,10 +2181,12 @@ export function createMarketState(
 			return isInstanceBusy();
 		},
 		get itemCount() {
-			return filters.source === "local" ? items.length : loadedCount;
+			return filters.source === "local"
+				? pagination.items.length
+				: pagination.loadedCount;
 		},
 		get cachedPageCount() {
-			return pages.size;
+			return pagination.cachedPageCount;
 		},
 		getItem,
 		ensureRange,
@@ -2251,10 +2194,10 @@ export function createMarketState(
 			return filters;
 		},
 		get items() {
-			return items;
+			return pagination.items;
 		},
 		get total() {
-			return total;
+			return pagination.total;
 		},
 		get loading() {
 			return loadingLocal || loadingRemote || searchPending;
@@ -2275,7 +2218,7 @@ export function createMarketState(
 			return error;
 		},
 		get hasMore() {
-			return hasMore;
+			return pagination.hasMore;
 		},
 		get selectedId() {
 			return selectedId;
