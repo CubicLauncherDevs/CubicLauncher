@@ -480,7 +480,8 @@
 			"reportIssue": "Reportar problema",
 			"creditMadeBy": "hecho por",
 			"creditAnd": "y",
-			"creditSuffix": "(mitkomm)"
+			"creditSuffix": "(mitkomm)",
+			"forkNotice": "Si distribuís una versión modificada, incluí un enlace a este repositorio y el crédito a CubicLauncher."
 		},
 		"java": {
 			"configTitle": "Configuración de Java",

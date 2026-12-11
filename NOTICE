@@ -1,0 +1,27 @@
+CubicLauncher
+Copyright (C) 2025-2027 Santiagolxx (Mitkomm) y Notstaff (staFF6773)
+
+El crate crates/communicator es obra exclusiva de Santiagolxx:
+Copyright (C) 2025-2027 Santiagolxx
+
+Este proyecto se distribuye bajo la GNU General Public License, versión 3
+únicamente (GPL-3.0-only). El texto completo está en LICENSE.
+
+Términos adicionales al amparo de la sección 7 de la GPLv3
+-----------------------------------------------------------
+Al distribuir este software o una versión modificada del mismo, además de
+cumplir la GPLv3, tenés que:
+
+1. Conservar sin cambios este archivo NOTICE y el archivo LICENSE.
+2. Indicar de forma clara y visible que tu versión es una modificación y no la
+   versión oficial de CubicLauncher, e incluir un enlace al proyecto original:
+   https://github.com/CubicLauncherDevs/CubicLauncher
+3. Incluir el crédito "Basado en CubicLauncher" con ese enlace en el README de
+   tu distribución y en la sección "Acerca de" (o avisos legales) de la
+   aplicación.
+4. No presentar tu versión como el proyecto oficial ni como respaldada por sus
+   autores.
+
+Estos términos son los permitidos por la sección 7(b) y 7(c) de la GPLv3
+(preservar avisos de autoría y evitar que se falsee el origen del material).
+No limitan los derechos que la GPLv3 te otorga sobre el código.

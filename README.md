@@ -340,4 +340,6 @@ y la AI Slop Reduction Policy para agentes de IA en [AGENTS.md](AGENTS.md).
 
 Todo el código del launcher, incluidos todos los crates del workspace, se distribuye bajo la licencia [GPL-3.0-only](LICENSE). Es software libre y de código abierto, sin cláusula de versiones posteriores.
 
+Los forks y versiones modificadas deben conservar los avisos de [NOTICE](NOTICE): indicar que son una modificación, dar crédito a CubicLauncher y enlazar al repositorio original. La licencia sigue siendo GPL-3.0-only.
+
 La participación en el proyecto se rige por el [Código de conducta](CODE_OF_CONDUCT.md).
