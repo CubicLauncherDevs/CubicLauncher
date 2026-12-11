@@ -21,4 +21,6 @@ pub use manifest::{resolve_version_data, resolve_version_data_official};
 pub use progress::{DownloadProgress, DownloadReporter, DownloadStage, ProgressSender};
 pub use provider::{DownloadProvider, download_provider, set_download_provider};
 pub use types::*;
-pub use utilities::{infer_java_version, java_runtime_preferences, parse_java_major_version};
+pub use utilities::{
+    infer_java_version, java_runtime_preferences, parse_java_major_version, sha1_reader,
+};

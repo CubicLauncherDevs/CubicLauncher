@@ -70,7 +70,7 @@ struct YggdrasilTexture {
 }
 
 async fn render_yggdrasil_avatar(uuid: &str, server_url: &str) -> Result<String, String> {
-    let auth = launchwerk::auth::yggdrasil::YggdrasilAuth::new();
+    let auth = launchwerk::auth::yggdrasil::YggdrasilAuth::new()?;
     let api_root = auth
         .resolve_api_url(server_url)
         .await

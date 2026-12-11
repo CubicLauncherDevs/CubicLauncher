@@ -1,6 +1,5 @@
 use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
-use sha1::{Digest, Sha1};
 use std::collections::HashMap;
 use std::fs::File;
 use std::hash::{Hash, Hasher};
@@ -153,20 +152,8 @@ impl ModSource {
 
 /// Compute SHA1 of a file synchronously (for use in spawn_blocking)
 pub fn compute_file_sha1(path: &Path) -> Result<String, String> {
-    let mut file = File::open(path).map_err(|e| format!("Failed to open {:?}: {}", path, e))?;
-    let mut hasher = Sha1::new();
-    let mut buf = [0u8; 8192];
-    loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|e| format!("Failed to read {:?}: {}", path, e))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    let hash = hasher.finalize();
-    Ok(hash.iter().map(|b| format!("{:02x}", b)).collect())
+    let file = File::open(path).map_err(|e| format!("Failed to open {:?}: {}", path, e))?;
+    aqua::sha1_reader(file).map_err(|e| format!("Failed to read {:?}: {}", path, e))
 }
 
 // ── Pack cache (resourcepacks / shaderpacks) via ablage ──────────────────────

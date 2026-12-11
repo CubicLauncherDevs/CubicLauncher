@@ -836,39 +836,46 @@ impl Launcher {
                     match yggdrasil::download_authlib_injector(&shared_dir).await {
                         Ok(jar_path) => {
                             // Fetch metadata and base64 encode for prefetch
-                            let ygg_auth = YggdrasilAuth::new();
-                            match ygg_auth.resolve_api_url(server_url).await {
-                                Ok(api_root) => {
-                                    match yggdrasil::fetch_metadata_prefetch(&api_root).await {
-                                        Ok(metadata_b64) => {
-                                            let agent_arg = format!(
-                                                "-javaagent:{}={}",
-                                                jar_path.display(),
-                                                api_root
-                                            );
-                                            builder = builder
-                                                .authlib_injector_path(jar_path)
-                                                .yggdrasil_metadata_b64(metadata_b64);
-                                            extra_jvm_args.push(agent_arg);
-                                        }
-                                        Err(e) => {
-                                            warn!(
-                                                "Failed to fetch Yggdrasil metadata for prefetch: {}. Launching without prefetch.",
-                                                e
-                                            );
-                                            let agent_arg = format!(
-                                                "-javaagent:{}={}",
-                                                jar_path.display(),
-                                                api_root
-                                            );
-                                            builder = builder.authlib_injector_path(jar_path);
-                                            extra_jvm_args.push(agent_arg);
+                            match YggdrasilAuth::new() {
+                                Ok(ygg_auth) => match ygg_auth.resolve_api_url(server_url).await {
+                                    Ok(api_root) => {
+                                        match yggdrasil::fetch_metadata_prefetch(&api_root).await {
+                                            Ok(metadata_b64) => {
+                                                let agent_arg = format!(
+                                                    "-javaagent:{}={}",
+                                                    jar_path.display(),
+                                                    api_root
+                                                );
+                                                builder = builder
+                                                    .authlib_injector_path(jar_path)
+                                                    .yggdrasil_metadata_b64(metadata_b64);
+                                                extra_jvm_args.push(agent_arg);
+                                            }
+                                            Err(e) => {
+                                                warn!(
+                                                    "Failed to fetch Yggdrasil metadata for prefetch: {}. Launching without prefetch.",
+                                                    e
+                                                );
+                                                let agent_arg = format!(
+                                                    "-javaagent:{}={}",
+                                                    jar_path.display(),
+                                                    api_root
+                                                );
+                                                builder = builder.authlib_injector_path(jar_path);
+                                                extra_jvm_args.push(agent_arg);
+                                            }
                                         }
                                     }
-                                }
+                                    Err(e) => {
+                                        warn!(
+                                            "Failed to resolve Yggdrasil server URL: {}. Launching without authlib-injector.",
+                                            e
+                                        );
+                                    }
+                                },
                                 Err(e) => {
                                     warn!(
-                                        "Failed to resolve Yggdrasil server URL: {}. Launching without authlib-injector.",
+                                        "Failed to create Yggdrasil HTTP client: {}. Launching without authlib-injector.",
                                         e
                                     );
                                 }
@@ -1328,7 +1335,8 @@ async fn refresh_yggdrasil_token(mut user: MinecraftUser) -> Result<MinecraftUse
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
     info!("Validando token Yggdrasil...");
-    let auth = YggdrasilAuth::new();
+    let auth =
+        YggdrasilAuth::new().map_err(|e| AppError::CoreError(crate::core::CoreError::Other(e)))?;
     let valid = auth
         .validate(&server_url, &user.access_token, &client_token)
         .await;

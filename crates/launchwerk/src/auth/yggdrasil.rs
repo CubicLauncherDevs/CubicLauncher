@@ -83,17 +83,12 @@ pub struct YggdrasilAuth {
     client: Client,
 }
 
-impl Default for YggdrasilAuth {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl YggdrasilAuth {
-    pub fn new() -> Self {
-        let client = yggdrasil_client(DEFAULT_TIMEOUT).expect("Failed to create HTTP client");
+    pub fn new() -> Result<Self, String> {
+        let client = yggdrasil_client(DEFAULT_TIMEOUT)
+            .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
 
-        Self { client }
+        Ok(Self { client })
     }
 
     /// Resolve API Location Indication (ALI) — converts a user-provided URL

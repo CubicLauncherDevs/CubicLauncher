@@ -574,31 +574,32 @@ pub async fn run_java_process(
     Ok(())
 }
 
-/// Compute SHA1 hash of a file (synchronous, for post-processor output verification).
-pub fn compute_sha1_sync(path: &Path) -> Result<String, AquaError> {
-    use sha1::{Digest, Sha1};
-
-    let mut file = std::fs::File::open(path).map_err(|e| AquaError::ForgeOutputVerification {
-        file: path.display().to_string(),
-        expected: "N/A".into(),
-        actual: format!("Cannot open file: {e}"),
-    })?;
+/// Compute SHA1 hash of a reader as lowercase hex.
+pub fn sha1_reader(mut reader: impl std::io::Read) -> std::io::Result<String> {
     let mut hasher = Sha1::new();
     let mut buf = [0u8; 8192];
     loop {
-        let n = std::io::Read::read(&mut file, &mut buf).map_err(|e| {
-            AquaError::ForgeOutputVerification {
-                file: path.display().to_string(),
-                expected: "N/A".into(),
-                actual: format!("Read error: {e}"),
-            }
-        })?;
+        let n = std::io::Read::read(&mut reader, &mut buf)?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
     }
     Ok(hex_encode(hasher.finalize().as_slice()))
+}
+
+/// Compute SHA1 hash of a file (synchronous, for post-processor output verification).
+pub fn compute_sha1_sync(path: &Path) -> Result<String, AquaError> {
+    let mut file = std::fs::File::open(path).map_err(|e| AquaError::ForgeOutputVerification {
+        file: path.display().to_string(),
+        expected: "N/A".into(),
+        actual: format!("Cannot open file: {e}"),
+    })?;
+    sha1_reader(&mut file).map_err(|e| AquaError::ForgeOutputVerification {
+        file: path.display().to_string(),
+        expected: "N/A".into(),
+        actual: format!("Read error: {e}"),
+    })
 }
 
 #[cfg(test)]

@@ -21,6 +21,53 @@ pub static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .expect("Failed to create HTTP client")
 });
 
+#[derive(Debug)]
+pub(crate) enum DownloadError {
+    Request(reqwest::Error),
+    Status(reqwest::StatusCode),
+    TooLarge,
+    Read(reqwest::Error),
+}
+
+/// Descarga acotada a `limit` bytes. `Ok((status, None))` corresponde a
+/// 204/404, que cada caller interpreta según su protocolo.
+pub(crate) async fn download_bytes(
+    client: &reqwest::Client,
+    url: &str,
+    limit: usize,
+) -> Result<(reqwest::StatusCode, Option<Vec<u8>>), DownloadError> {
+    let mut response = client
+        .get(url)
+        .header(reqwest::header::CACHE_CONTROL, "no-cache")
+        .send()
+        .await
+        .map_err(DownloadError::Request)?;
+    let status = response.status();
+    if matches!(
+        status,
+        reqwest::StatusCode::NO_CONTENT | reqwest::StatusCode::NOT_FOUND
+    ) {
+        return Ok((status, None));
+    }
+    if !status.is_success() {
+        return Err(DownloadError::Status(status));
+    }
+    if response
+        .content_length()
+        .is_some_and(|len| len > limit as u64)
+    {
+        return Err(DownloadError::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(DownloadError::Read)? {
+        if chunk.len() > limit - bytes.len() {
+            return Err(DownloadError::TooLarge);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok((status, Some(bytes)))
+}
+
 pub static YGGDRASIL_HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)

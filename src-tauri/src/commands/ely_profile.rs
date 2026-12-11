@@ -4,7 +4,6 @@ use crate::{
 };
 use image::ImageDecoder;
 use launchwerk::auth::AccountType;
-use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 
@@ -51,35 +50,17 @@ fn is_ely_server(server: &str) -> bool {
 }
 
 async fn download(url: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
-    let mut response = HTTP
-        .get(url)
-        .header(reqwest::header::CACHE_CONTROL, "no-cache")
-        .send()
-        .await
-        .map_err(|e| format!("Error de conexión con Ely.by: {e}"))?;
-    if matches!(
-        response.status(),
-        StatusCode::NO_CONTENT | StatusCode::NOT_FOUND
-    ) {
-        return Ok(None);
-    }
-    if !response.status().is_success() {
-        return Err(format!("Error de Ely.by (HTTP {})", response.status()));
-    }
-    if response
-        .content_length()
-        .is_some_and(|len| len > limit as u64)
-    {
-        return Err("La respuesta de Ely.by supera el tamaño permitido".to_string());
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-        if chunk.len() > limit - bytes.len() {
-            return Err("La respuesta de Ely.by supera el tamaño permitido".to_string());
+    use crate::core::http_client::{DownloadError, download_bytes};
+
+    match download_bytes(&HTTP, url, limit).await {
+        Ok((_, bytes)) => Ok(bytes),
+        Err(DownloadError::Request(e)) => Err(format!("Error de conexión con Ely.by: {e}")),
+        Err(DownloadError::Status(status)) => Err(format!("Error de Ely.by (HTTP {status})")),
+        Err(DownloadError::TooLarge) => {
+            Err("La respuesta de Ely.by supera el tamaño permitido".to_string())
         }
-        bytes.extend_from_slice(&chunk);
+        Err(DownloadError::Read(e)) => Err(e.to_string()),
     }
-    Ok(Some(bytes))
 }
 
 fn validate_skin_png(bytes: &[u8]) -> Result<(), String> {

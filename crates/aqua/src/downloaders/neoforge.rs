@@ -248,11 +248,11 @@ impl NeoForgeBatch {
         )
     }
 
-    fn extract_dir(&self) -> PathBuf {
+    fn extract_dir(&self) -> Result<PathBuf, AquaError> {
         self.staging_dir
             .parent()
-            .expect("staging must have parent")
-            .join("extracted")
+            .map(|parent| parent.join("extracted"))
+            .ok_or_else(|| AquaError::ForgeExtract("staging directory has no parent".into()))
     }
 
     async fn run(self, shared_dir: &Path) -> Result<VersionManifest, AquaError> {
@@ -284,6 +284,7 @@ impl DownloadBatch for NeoForgeBatch {
         let extract_dir = self.extract_dir();
 
         Box::pin(async move {
+            let extract_dir = extract_dir?;
             // Write version.json to staging/versions/{id}/
             let staging_versions = staging_dir.join("versions").join(&version_id);
             tokio::fs::create_dir_all(&staging_versions).await?;
@@ -325,6 +326,7 @@ impl DownloadBatch for NeoForgeBatch {
         };
 
         Box::pin(async move {
+            let extract_dir = extract_dir?;
             if is_legacy {
                 info!("NeoForge legacy (spec 0): no post-processors needed");
                 commit_and_cleanup(&staging_dir, &shared_dir)?;

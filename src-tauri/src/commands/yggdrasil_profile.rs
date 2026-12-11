@@ -78,32 +78,20 @@ fn parse_skin(body: &[u8]) -> Result<Option<(String, &'static str)>, String> {
 }
 
 async fn download(url: &str, limit: usize) -> Result<Vec<u8>, String> {
-    let mut response = HTTP
-        .get(url)
-        .header(reqwest::header::CACHE_CONTROL, "no-cache")
-        .send()
-        .await
-        .map_err(|e| format!("Error de conexión con el servidor: {e}"))?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "El servidor respondió HTTP {} al pedir la skin",
-            response.status()
-        ));
+    use crate::core::http_client::{DownloadError, download_bytes};
+
+    match download_bytes(&HTTP, url, limit).await {
+        Ok((_, Some(bytes))) => Ok(bytes),
+        Ok((status, None)) => Err(format!(
+            "El servidor respondió HTTP {status} al pedir la skin"
+        )),
+        Err(DownloadError::Request(e)) => Err(format!("Error de conexión con el servidor: {e}")),
+        Err(DownloadError::Status(status)) => Err(format!(
+            "El servidor respondió HTTP {status} al pedir la skin"
+        )),
+        Err(DownloadError::TooLarge) => Err("La skin supera el tamaño permitido".to_string()),
+        Err(DownloadError::Read(e)) => Err(e.to_string()),
     }
-    if response
-        .content_length()
-        .is_some_and(|len| len > limit as u64)
-    {
-        return Err("La skin supera el tamaño permitido".to_string());
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-        if chunk.len() > limit - bytes.len() {
-            return Err("La skin supera el tamaño permitido".to_string());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
 }
 
 fn validate_skin_png(bytes: &[u8]) -> Result<(), String> {
@@ -148,7 +136,7 @@ async fn api_root_of(user: &MinecraftUser) -> Result<String, String> {
         .yggdrasil_server_url
         .as_deref()
         .ok_or_else(|| "La cuenta no tiene un servidor configurado".to_string())?;
-    let api_root = launchwerk::auth::yggdrasil::YggdrasilAuth::new()
+    let api_root = launchwerk::auth::yggdrasil::YggdrasilAuth::new()?
         .resolve_api_url(server)
         .await
         .map_err(|e| format!("No se pudo conectar con el servidor: {e}"))?;
@@ -169,7 +157,7 @@ async fn refresh_user_tokens(
         .client_token
         .clone()
         .ok_or_else(|| "Tu sesión caducó. Volvé a iniciar sesión.".to_string())?;
-    let refreshed = launchwerk::auth::yggdrasil::YggdrasilAuth::new()
+    let refreshed = launchwerk::auth::yggdrasil::YggdrasilAuth::new()?
         .refresh(
             api_root,
             &user.access_token,
