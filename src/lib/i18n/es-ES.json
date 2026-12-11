@@ -586,6 +586,12 @@
 			"restart": "La actualización se instaló, pero no se pudo reiniciar el launcher. Puedes reintentar el reinicio."
 		}
 	},
+	"discord": {
+		"presence": {
+			"idle": "Navegando el launcher",
+			"playing": "Jugando a {name}"
+		}
+	},
 	"main": {
 		"noInstanceTitle": "No se ha seleccionado ninguna instancia",
 		"noInstanceDesc": "Elige una instancia de la barra lateral para comenzar"

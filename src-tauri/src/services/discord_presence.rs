@@ -1,5 +1,6 @@
 use communicator::{Activity, DiscordRpcClient};
-use std::sync::OnceLock;
+use parking_lot::Mutex as ParkingMutex;
+use std::sync::{LazyLock, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, watch};
 use tracing::{error, info, warn};
@@ -7,6 +8,26 @@ use tracing::{error, info, warn};
 use crate::services::SettingsManager;
 
 const CLIENT_ID: &str = "1305247641252397059";
+
+/// Textos traducidos que envía el frontend. El backend no conoce los idiomas
+/// disponibles, así que reutiliza la traducción de la interfaz.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PresenceStrings {
+    idle: String,
+    playing: String,
+}
+
+impl Default for PresenceStrings {
+    fn default() -> Self {
+        Self {
+            idle: "Navegando el launcher".to_string(),
+            playing: "Jugando a {name}".to_string(),
+        }
+    }
+}
+
+static PRESENCE_STRINGS: LazyLock<ParkingMutex<PresenceStrings>> =
+    LazyLock::new(|| ParkingMutex::new(PresenceStrings::default()));
 
 /// How long `init` waits for the first handshake before returning and letting
 /// the background loop keep retrying.
@@ -66,10 +87,10 @@ impl PresenceState {
         }
     }
 
-    fn to_activity(&self, session_start: u64) -> Activity {
+    fn to_activity(&self, strings: &PresenceStrings, session_start: u64) -> Activity {
         match self {
             Self::Idle => Activity::builder()
-                .details("Navegando el launcher")
+                .details(fit(strings.idle.clone(), 128))
                 .state("CubicLauncher")
                 .start_timestamp(session_start)
                 .large_image("logo", "CubicLauncher")
@@ -87,10 +108,11 @@ impl PresenceState {
                 if *others > 0 {
                     state.push_str(&format!(" · +{others}"));
                 }
-                let details = match modpack_name.as_deref().filter(|n| !n.trim().is_empty()) {
-                    Some(pack) => fit(format!("Jugando a {pack}"), 128),
-                    None => fit(format!("Jugando a {name}"), 128),
-                };
+                let target = modpack_name
+                    .as_deref()
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or(name);
+                let details = fit(strings.playing.replace("{name}", target), 128);
                 let (image, text) = match modpack_icon.as_deref() {
                     Some(icon) if valid_icon(icon) => (
                         icon.to_string(),
@@ -293,7 +315,8 @@ async fn apply(state: &PresenceState) -> bool {
     let Some(presence) = DISCORD.get() else {
         return false;
     };
-    let activity = state.to_activity(presence.session_start);
+    let strings = PRESENCE_STRINGS.lock().clone();
+    let activity = state.to_activity(&strings, presence.session_start);
 
     let guard = presence.client.lock().await;
     let Some(client) = guard.as_ref() else {
@@ -306,6 +329,24 @@ async fn apply(state: &PresenceState) -> bool {
             error!("Failed to update Discord presence: {e}");
             false
         }
+    }
+}
+
+/// Actualiza los textos traducidos. Si Discord ya está conectado, reenvía el
+/// estado actual para que el cambio de idioma se refleje al instante.
+pub async fn set_strings(playing: String, idle: String) {
+    let next = PresenceStrings { idle, playing };
+    {
+        let mut current = PRESENCE_STRINGS.lock();
+        if *current == next {
+            return;
+        }
+        *current = next;
+    }
+
+    if let Some(presence) = DISCORD.get() {
+        let current = presence.state_tx.borrow().clone();
+        let _ = apply(&current).await;
     }
 }
 
@@ -330,6 +371,10 @@ mod tests {
             modpack_icon: icon.map(str::to_owned),
             ..instance(name, 10)
         }
+    }
+
+    fn activity(state: PresenceState, start: u64) -> Activity {
+        state.to_activity(&PresenceStrings::default(), start)
     }
 
     #[test]
@@ -372,7 +417,7 @@ mod tests {
 
     #[test]
     fn playing_activity_uses_the_instance_start() {
-        let activity = PresenceState::resolve(&[instance("a", 10)]).to_activity(99);
+        let activity = activity(PresenceState::resolve(&[instance("a", 10)]), 99);
 
         assert_eq!(activity.details.as_deref(), Some("Jugando a a"));
         assert_eq!(activity.state.as_deref(), Some("1.21.1 · fabric"));
@@ -380,9 +425,23 @@ mod tests {
     }
 
     #[test]
+    fn activity_uses_the_translated_strings() {
+        let strings = PresenceStrings {
+            idle: "Browsing the launcher".to_string(),
+            playing: "Playing {name}".to_string(),
+        };
+
+        let playing = PresenceState::resolve(&[instance("a", 10)]).to_activity(&strings, 0);
+        assert_eq!(playing.details.as_deref(), Some("Playing a"));
+
+        let idle = PresenceState::Idle.to_activity(&strings, 0);
+        assert_eq!(idle.details.as_deref(), Some("Browsing the launcher"));
+    }
+
+    #[test]
     fn extra_instances_are_reflected_in_the_state_line() {
         let running = vec![instance("a", 1), instance("b", 2)];
-        let activity = PresenceState::resolve(&running).to_activity(0);
+        let activity = activity(PresenceState::resolve(&running), 0);
 
         assert_eq!(activity.state.as_deref(), Some("1.21.1 · fabric · +1"));
     }
@@ -390,12 +449,14 @@ mod tests {
     #[test]
     fn modpack_with_icon_uses_its_name_and_art() {
         let icon = "https://cdn.modrinth.com/data/project/icon.png";
-        let activity = PresenceState::resolve(&[modpack_instance(
-            "lobby",
-            "Fabulously Optimized",
-            Some(icon),
-        )])
-        .to_activity(0);
+        let activity = activity(
+            PresenceState::resolve(&[modpack_instance(
+                "lobby",
+                "Fabulously Optimized",
+                Some(icon),
+            )]),
+            0,
+        );
 
         assert_eq!(
             activity.details.as_deref(),
@@ -414,8 +475,10 @@ mod tests {
             Some("http://insecure.example/icon.png"),
             Some("local/path/icon.png"),
         ] {
-            let activity = PresenceState::resolve(&[modpack_instance("lobby", "Cave pack", icon)])
-                .to_activity(0);
+            let activity = activity(
+                PresenceState::resolve(&[modpack_instance("lobby", "Cave pack", icon)]),
+                0,
+            );
             let assets = activity.assets.as_ref().unwrap();
             assert_eq!(assets.large_image.as_deref(), Some("mc"));
             assert_eq!(assets.large_text.as_deref(), Some("Minecraft"));
@@ -425,7 +488,7 @@ mod tests {
 
     #[test]
     fn plain_instance_keeps_the_instance_name_and_art() {
-        let activity = PresenceState::resolve(&[instance("a", 10)]).to_activity(0);
+        let activity = activity(PresenceState::resolve(&[instance("a", 10)]), 0);
         let assets = activity.assets.as_ref().unwrap();
 
         assert_eq!(activity.details.as_deref(), Some("Jugando a a"));
@@ -435,7 +498,10 @@ mod tests {
     #[test]
     fn long_modpack_names_are_truncated() {
         let pack = "p".repeat(200);
-        let activity = PresenceState::resolve(&[modpack_instance("a", &pack, None)]).to_activity(0);
+        let activity = activity(
+            PresenceState::resolve(&[modpack_instance("a", &pack, None)]),
+            0,
+        );
         let details = activity.details.unwrap();
 
         assert_eq!(details.chars().count(), 128);
@@ -445,15 +511,17 @@ mod tests {
     #[test]
     fn overlong_icon_urls_are_rejected() {
         let long = format!("https://example.com/{}", "a".repeat(300));
-        let activity =
-            PresenceState::resolve(&[modpack_instance("a", "Pack", Some(&long))]).to_activity(0);
+        let activity = activity(
+            PresenceState::resolve(&[modpack_instance("a", "Pack", Some(&long))]),
+            0,
+        );
 
         assert_eq!(activity.assets.unwrap().large_image.as_deref(), Some("mc"));
     }
 
     #[test]
     fn idle_activity_keeps_the_launcher_start() {
-        let activity = PresenceState::Idle.to_activity(99);
+        let activity = activity(PresenceState::Idle, 99);
 
         assert_eq!(activity.state.as_deref(), Some("CubicLauncher"));
         assert_eq!(activity.timestamps.and_then(|t| t.start), Some(99));

@@ -268,6 +268,7 @@ pub fn run() {
             commands::neoforge::install_neoforge,
             commands::discord::init_discord_presence,
             commands::discord::shutdown_discord_presence,
+            commands::discord::set_discord_presence_strings,
             commands::java::get_jre_status,
             commands::java::install_jre,
             commands::java::uninstall_jre,
