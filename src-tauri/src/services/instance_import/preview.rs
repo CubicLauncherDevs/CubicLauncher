@@ -82,13 +82,19 @@ fn sessions() -> &'static SessionMap {
 pub fn register_preview(preview_dir: PathBuf) -> String {
     let session = PreviewSession::new(preview_dir);
     let token = session.token().to_string();
-    sessions().lock().unwrap().insert(token.clone(), session);
+    sessions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(token.clone(), session);
     token
 }
 
 /// Recupera y remueve una sesión de preview por su token.
 pub fn take_preview(token: &str) -> Option<PreviewSession> {
-    sessions().lock().unwrap().remove(token)
+    sessions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(token)
 }
 
 /// Cancela una sesión de preview, limpiando sus recursos.

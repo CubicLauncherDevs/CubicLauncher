@@ -145,7 +145,7 @@ struct ActiveWorker<'a> {
 impl Drop for ActiveWorker<'_> {
     fn drop(&mut self) {
         if self.active.fetch_sub(1, Ordering::Relaxed) == 1 {
-            *self.done.lock().unwrap() = true;
+            *self.done.lock().unwrap_or_else(|e| e.into_inner()) = true;
             self.done_cv.notify_all();
         }
     }
@@ -223,7 +223,7 @@ fn move_tree(
                         // Si ya no queda trabajo sin reclamar, un cancel tardío no
                         // debe abortar un traslado que en realidad terminó.
                         if next.load(Ordering::Relaxed) < entries.len() {
-                            let mut slot = cancelled_at.lock().unwrap();
+                            let mut slot = cancelled_at.lock().unwrap_or_else(|e| e.into_inner());
                             if slot.is_none() {
                                 *slot = entries
                                     .get(next.load(Ordering::Relaxed))
@@ -255,7 +255,7 @@ fn move_tree(
                             );
                             failures
                                 .lock()
-                                .unwrap()
+                                .unwrap_or_else(|e| e.into_inner())
                                 .push(entry.relative.to_string_lossy().to_string());
                         }
                     }
@@ -268,11 +268,11 @@ fn move_tree(
         // no puede tocarse desde varios workers. El `Condvar` despierta al
         // terminar para no añadir latencia al final de cada instancia.
         let mut last_report = std::time::Instant::now();
-        let mut done_guard = done.lock().unwrap();
+        let mut done_guard = done.lock().unwrap_or_else(|e| e.into_inner());
         while !*done_guard {
             let (guard, timeout) = done_cv
                 .wait_timeout(done_guard, std::time::Duration::from_millis(100))
-                .unwrap();
+                .unwrap_or_else(|e| e.into_inner());
             done_guard = guard;
             if *done_guard {
                 break;
@@ -294,7 +294,7 @@ fn move_tree(
         }
     });
 
-    if let Some(path) = cancelled_at.into_inner().unwrap() {
+    if let Some(path) = cancelled_at.into_inner().unwrap_or_else(|e| e.into_inner()) {
         return Err((path, std::io::Error::other("Cancelado")));
     }
     let strategy = if used_copy.load(Ordering::Relaxed) {
@@ -302,7 +302,7 @@ fn move_tree(
     } else {
         "hardlink"
     };
-    let failures = failures.into_inner().unwrap();
+    let failures = failures.into_inner().unwrap_or_else(|e| e.into_inner());
     progress(
         copied.load(Ordering::Relaxed),
         total,
