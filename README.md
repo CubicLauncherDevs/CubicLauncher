@@ -128,14 +128,15 @@ CubicLauncher separa la interfaz del trabajo pesado. El frontend SvelteKit enví
 - `~/.cubic/instances/<nombre>/`: datos de la instancia y su archivo `instance.cub`.
 - `~/.cubic/shared/`: `versions`, `libraries`, `assets`, `natives` y `runtimes`.
 - `~/.cubic/settings/settings.cub`: ajustes, cuentas y preferencias.
-- `~/.cubic/themes/` y `~/.cubic/skins/`: temas y skins del usuario.
+- `~/.cubic/themes/`: temas del usuario.
+- `~/.cubic/cache/skins/`: skins descargadas, en caché por contenido.
 
 ## Flujo general
 
 ```mermaid
 flowchart TD
     subgraph ARRANQUE["1. Arranque"]
-        A(["Inicio"]) --> B["Tauri: PathManager.ensure_dirs<br/>~/.cubic/{instances,shared,settings,themes,skins}<br/>y scopes de assets"]
+        A(["Inicio"]) --> B["Tauri: PathManager.ensure_dirs<br/>~/.cubic/{instances,shared,settings,themes,cache}<br/>y scopes de assets"]
         B --> C["Crea la ventana principal"]
         C --> D["Inicializa en paralelo<br/>DownloadQueue · Launcher · InstanceManager<br/>EventBus · ThemeWatcher · auto-guardado de Settings"]
         D --> E["Carga settings.cub, instance.cub<br/>y el tema activo"]
