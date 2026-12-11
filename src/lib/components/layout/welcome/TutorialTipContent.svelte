@@ -40,6 +40,7 @@
 				<li>{t("tutorial.licenseBullet2")}</li>
 				<li>{t("tutorial.licenseBullet3")}</li>
 			</ul>
+			<p class="license-copyright">{t("tutorial.licenseCopyright")}</p>
 			<button
 				type="button"
 				class="license-link"

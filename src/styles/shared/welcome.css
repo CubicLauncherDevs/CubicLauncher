@@ -181,6 +181,12 @@
 	margin-bottom: 4px;
 }
 
+.license-copyright {
+	margin: 0;
+	font-size: 0.7rem;
+	color: var(--text-tertiary);
+}
+
 .license-link {
 	align-self: flex-start;
 	display: inline-flex;
