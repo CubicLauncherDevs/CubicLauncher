@@ -7,7 +7,7 @@
 		onclick,
 	}: {
 		username: string;
-		avatarUrl: string;
+		avatarUrl: string | null;
 		isPremium: boolean;
 		userTypeLabel: string;
 		onclick: () => void;
@@ -23,7 +23,10 @@
 	style="cursor: pointer;"
 >
 	<div class="user-avatar-wrapper">
-		{#if avatarUrl}
+		{#if avatarUrl === null}
+			<span class="avatar-skeleton sk-block sk-delayed" aria-hidden="true"
+			></span>
+		{:else if avatarUrl}
 			<img src={avatarUrl} alt={username} />
 		{:else}
 			<img src="/icons/brand/cubic.svg" alt={username} />
@@ -58,6 +61,12 @@
 		width: 100%;
 		height: 100%;
 		display: block;
+		border-radius: inherit;
+	}
+
+	.avatar-skeleton {
+		width: 100%;
+		height: 100%;
 		border-radius: inherit;
 	}
 

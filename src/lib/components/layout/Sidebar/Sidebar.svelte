@@ -2,10 +2,7 @@
 	import { deleteInst, getActiveUser } from "#lib/api/launcherService.js";
 	import { pinInstance } from "#lib/api/cubicApi.js";
 	import { launcherStore } from "#lib/state/state.svelte.js";
-	import {
-		fetchAvatarSrc,
-		EMPTY_AVATAR,
-	} from "#lib/state/avatarCache.svelte.js";
+	import { fetchAvatarSrc } from "#lib/state/avatarCache.svelte.js";
 	import type { InstanceDto } from "#lib/types/types.js";
 	import { t } from "#lib/i18n/index.js";
 	import Icon from "#lib/icons/Icon.svelte";
@@ -57,13 +54,17 @@
 				: t("userMenu.offline"),
 	);
 
-	let avatarUrl = $state(EMPTY_AVATAR);
+	let avatarUrl = $state<string | null>(null);
 
 	$effect(() => {
 		const user = activeUser;
-		if (!user) return;
+		if (!user) {
+			avatarUrl = "";
+			return;
+		}
 
 		let cancelled = false;
+		avatarUrl = null;
 		fetchAvatarSrc(user.uuid, user.user_type).then((url) => {
 			if (!cancelled) avatarUrl = url;
 		});
