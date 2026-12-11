@@ -1,12 +1,13 @@
 import type {
+	CurseForgeFile,
+	CurseForgeFileDependency,
+	CurseForgeProject,
+	InstanceDto,
 	ModDto,
 	ModrinthDependency,
 	ModrinthProject,
 	ModrinthProjectFull,
 	ModrinthVersion,
-	CurseForgeProject,
-	CurseForgeFile,
-	InstanceDto,
 } from "./types";
 
 export type MarketSource = "local" | "modrinth" | "curseforge";
@@ -49,6 +50,7 @@ export interface MarketVersion {
 	isInstalled: boolean;
 	primaryFileUrl: string;
 	primaryFileName: string;
+	primaryFileSha1?: string;
 	/** CurseForge keeps the file off the CDN when the author forbids redistribution. */
 	redistributionAllowed: boolean;
 	dependencies: MarketDependency[];
@@ -129,6 +131,25 @@ function extractCurseForgeLoaders(file: CurseForgeFile): string[] {
 		.map(normalizeCurseForgeLoader);
 }
 
+export function curseforgeDependencyToMarket(
+	dep: CurseForgeFileDependency,
+): MarketDependency | null {
+	const dependencyType =
+		dep.relationType === 2
+			? "optional"
+			: dep.relationType === 3
+				? "required"
+				: dep.relationType === 5
+					? "incompatible"
+					: null;
+	if (!dependencyType || dep.modId == null) return null;
+	return {
+		projectId: String(dep.modId),
+		versionId: dep.fileId != null ? String(dep.fileId) : null,
+		dependencyType,
+	};
+}
+
 export function curseforgeVersionToMarket(
 	file: CurseForgeFile,
 	installedFileId?: string | number,
@@ -160,8 +181,12 @@ export function curseforgeVersionToMarket(
 					file.id === Number(installedFileId),
 		primaryFileUrl: file.downloadUrl ?? "",
 		primaryFileName: file.fileName,
+		primaryFileSha1: file.hashes?.find((hash) => hash.algo === 1)?.value,
 		redistributionAllowed: distributionAllowed,
-		dependencies: [],
+		dependencies: file.dependencies.flatMap((dep) => {
+			const mapped = curseforgeDependencyToMarket(dep);
+			return mapped ? [mapped] : [];
+		}),
 	};
 }
 
@@ -276,6 +301,7 @@ export function modrinthVersionToMarket(
 			: version.id === installedVersionId,
 		primaryFileUrl: primaryFile?.url ?? "",
 		primaryFileName: primaryFile?.filename ?? "",
+		primaryFileSha1: primaryFile?.hashes?.sha1,
 		redistributionAllowed: true,
 		dependencies: (version.dependencies ?? []).map(
 			modrinthDependencyToMarket,

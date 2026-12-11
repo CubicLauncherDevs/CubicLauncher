@@ -185,7 +185,7 @@ mock.module(`${lib}/i18n`, () => ({ t: (key) => key }));
 
 const { createMarketState } =
 	await import("../../../src/lib/state/marketState.svelte.ts");
-const { getMarketProjectId, localModToMarket } =
+const { curseforgeVersionToMarket, getMarketProjectId, localModToMarket } =
 	await import("../../../src/lib/types/market");
 const { InstState } = await import("../../../src/lib/types/types");
 const instance = {
@@ -239,6 +239,7 @@ beforeEach(() => {
 	scan.mockReset().mockImplementation(async () => structuredClone(disk));
 	getModrinthProjectVersions.mockReset().mockResolvedValue([]);
 	getCurseForgeProjectFiles.mockReset().mockResolvedValue([]);
+	getModrinthProject.mockReset().mockResolvedValue(null);
 	getCurseForgeProject
 		.mockReset()
 		.mockResolvedValue({ allowModDistribution: true });
@@ -1582,9 +1583,9 @@ test("detail install downloads only the selected version", async () => {
 		primaryFileName: "v2.jar",
 		redistributionAllowed: true,
 	});
-	expect(api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id)).toEqual(
-		["quick"],
-	);
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["quick"]);
 });
 
 test("detail install replaces the installed file with the selected version", async () => {
@@ -1894,6 +1895,431 @@ test("CurseForge installs refuse projects that forbid redistribution", async () 
 	).rejects.toThrow("market.quickInstall.noRedistribution");
 	expect(api.downloadMods).not.toHaveBeenCalled();
 	expect(getCurseForgeFileDownloadUrl).not.toHaveBeenCalled();
+});
+
+test("CurseForge file dependencies keep required, optional and incompatible relations", () => {
+	const version = curseforgeVersionToMarket({
+		id: 2,
+		fileName: "root.jar",
+		fileDate: "2026-01-01",
+		gameVersions: ["1.21.1", "Fabric"],
+		isAvailable: true,
+		releaseType: 1,
+		dependencies: [
+			{ modId: 10, relationType: 3, fileId: 100 },
+			{ modId: 11, relationType: 2 },
+			{ modId: 12, relationType: 5 },
+			{ modId: 13, relationType: 1 },
+		],
+	});
+	expect(version.dependencies).toEqual([
+		{ projectId: "10", versionId: "100", dependencyType: "required" },
+		{ projectId: "11", versionId: null, dependencyType: "optional" },
+		{ projectId: "12", versionId: null, dependencyType: "incompatible" },
+	]);
+});
+
+test("required dependencies open a modal and download with the mod", async () => {
+	const project = await quickFixture();
+	getModrinthProjectVersions.mockImplementation(async (projectId) => {
+		if (projectId === "quick") {
+			return [
+				modVersion("v2", "b".repeat(40), {
+					dependencies: [
+						{
+							project_id: "lib",
+							version_id: "lib-v1",
+							dependency_type: "required",
+						},
+						{
+							project_id: "optional",
+							version_id: null,
+							dependency_type: "optional",
+						},
+					],
+				}),
+			];
+		}
+		if (projectId === "lib") {
+			return [
+				modVersion("lib-v1", "c".repeat(40), {
+					files: [
+						{
+							primary: true,
+							filename: "lib-v1.jar",
+							url: "https://example.test/lib-v1.jar",
+							hashes: { sha1: "c".repeat(40) },
+						},
+					],
+				}),
+			];
+		}
+		return [];
+	});
+	getModrinthProject.mockImplementation(async (projectId) => ({
+		id: projectId,
+		title: projectId === "lib" ? "Library" : projectId,
+		icon_url: null,
+	}));
+
+	await state.installQuick(project);
+
+	expect(api.downloadMods).not.toHaveBeenCalled();
+	expect(
+		state.dependencyPrompt.dependencies.map(
+			(dependency) => dependency.projectId,
+		),
+	).toEqual(["lib"]);
+	expect(state.dependencyPrompt.dependencies[0].title).toBe("Library");
+
+	await state.confirmDependencies();
+
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["quick", "lib"]);
+	expect(state.dependencyPrompt).toBeNull();
+});
+
+test("transitive required dependencies are resolved and deduplicated", async () => {
+	const project = await quickFixture();
+	getModrinthProjectVersions.mockImplementation(async (projectId) => {
+		if (projectId === "quick") {
+			return [
+				modVersion("v2", "b".repeat(40), {
+					dependencies: [
+						{
+							project_id: "lib",
+							version_id: "lib-v1",
+							dependency_type: "required",
+						},
+					],
+				}),
+			];
+		}
+		if (projectId === "lib") {
+			return [
+				modVersion("lib-v1", "c".repeat(40), {
+					dependencies: [
+						{
+							project_id: "nested",
+							version_id: "nested-v1",
+							dependency_type: "required",
+						},
+					],
+				}),
+			];
+		}
+		if (projectId === "nested") {
+			return [modVersion("nested-v1", "d".repeat(40))];
+		}
+		return [];
+	});
+	getModrinthProject.mockImplementation(async (projectId) => ({
+		id: projectId,
+		title: projectId,
+		icon_url: null,
+	}));
+
+	await state.installQuick(project);
+
+	expect(
+		state.dependencyPrompt.dependencies.map(
+			(dependency) => dependency.projectId,
+		),
+	).toEqual(["lib", "nested"]);
+
+	await state.confirmDependencies();
+
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["quick", "lib", "nested"]);
+});
+
+test("installed required dependencies are not downloaded again", async () => {
+	const project = await quickFixture();
+	disk = [
+		file("lib.jar", {
+			source: "modrinth",
+			project_id: "lib",
+			version_id: "lib-v1",
+		}),
+	];
+	getModrinthProjectVersions.mockImplementation(async (projectId) =>
+		projectId === "quick"
+			? [
+					modVersion("v2", "b".repeat(40), {
+						dependencies: [
+							{
+								project_id: "lib",
+								version_id: "lib-v1",
+								dependency_type: "required",
+							},
+						],
+					}),
+				]
+			: [modVersion("lib-v1", "c".repeat(40))],
+	);
+	getModrinthProject.mockImplementation(async (projectId) => ({
+		id: projectId,
+		title: projectId,
+		icon_url: null,
+	}));
+
+	await state.installQuick(project);
+
+	expect(state.dependencyPrompt).toBeNull();
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["quick"]);
+});
+
+test("a dependency installed from another provider is not downloaded twice", async () => {
+	await quickFixture();
+	await source("curseforge");
+	const project = state.items[0];
+	disk = [
+		file("fabric-api.jar", {
+			source: "modrinth",
+			project_id: "P7dR8mSH",
+			slug: "fabric-api",
+			name: "Fabric API",
+			version_id: "mr-1",
+		}),
+	];
+	getCurseForgeProjectFiles.mockImplementation(async (modId) => {
+		if (modId === 42) {
+			return [
+				{
+					id: 2,
+					fileName: "root.jar",
+					fileDate: "2026-01-01",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					dependencies: [{ modId: 306612, relationType: 3 }],
+				},
+			];
+		}
+		if (modId === 306612) {
+			return [
+				{
+					id: 9,
+					fileName: "fabric-api-cf.jar",
+					fileDate: "2026-01-02",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					dependencies: [],
+				},
+			];
+		}
+		return [];
+	});
+	getCurseForgeProject.mockImplementation(async (modId) => ({
+		id: modId,
+		name: modId === 306612 ? "Fabric API" : String(modId),
+		slug: modId === 306612 ? "fabric-api" : "root",
+		allowModDistribution: true,
+		logo: null,
+	}));
+
+	await state.installQuick(project);
+
+	expect(state.dependencyPrompt).toBeNull();
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["42"]);
+});
+
+test("a same dependency with a different separator is recognized by filename", async () => {
+	await quickFixture();
+	await source("curseforge");
+	const project = state.items[0];
+	disk = [
+		file("fabric-api-0.169.0+26.3.jar", {
+			source: "modrinth",
+			project_id: "P7dR8mSH",
+			slug: null,
+			name: "Fabric API",
+			version_id: "mr-1",
+		}),
+	];
+	getCurseForgeProjectFiles.mockImplementation(async (modId) => {
+		if (modId === 42) {
+			return [
+				{
+					id: 2,
+					fileName: "root.jar",
+					fileDate: "2026-01-01",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					dependencies: [{ modId: 306612, relationType: 3 }],
+				},
+			];
+		}
+		if (modId === 306612) {
+			return [
+				{
+					id: 9,
+					fileName: "fabric-api-0.169.0-26.3.jar",
+					fileDate: "2026-01-02",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					dependencies: [],
+				},
+			];
+		}
+		return [];
+	});
+	// Metadata failure must not defeat the on-disk filename comparison.
+	getCurseForgeProject.mockResolvedValue(null);
+
+	await state.installQuick(project);
+
+	expect(state.dependencyPrompt).toBeNull();
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["42"]);
+});
+
+test("a byte-identical dependency is recognized by SHA1", async () => {
+	await quickFixture();
+	await source("curseforge");
+	const project = state.items[0];
+	const sha1 = "c44058a55280aea963774abe2861bdb21a22620f";
+	disk = [
+		file("fabric-api-modrinth-copy.jar", {
+			source: "modrinth",
+			project_id: "P7dR8mSH",
+			slug: null,
+			name: "Fabric API",
+			sha1,
+			version_id: "mr-1",
+		}),
+	];
+	getCurseForgeProjectFiles.mockImplementation(async (modId) => {
+		if (modId === 42) {
+			return [
+				{
+					id: 2,
+					fileName: "root.jar",
+					fileDate: "2026-01-01",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					dependencies: [{ modId: 306612, relationType: 3 }],
+				},
+			];
+		}
+		if (modId === 306612) {
+			return [
+				{
+					id: 9,
+					fileName: "fabric-api-cf-copy.jar",
+					fileDate: "2026-01-02",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					hashes: [{ algo: 1, value: sha1 }],
+					dependencies: [],
+				},
+			];
+		}
+		return [];
+	});
+	getCurseForgeProject.mockResolvedValue(null);
+
+	await state.installQuick(project);
+
+	expect(state.dependencyPrompt).toBeNull();
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["42"]);
+});
+
+test("an unresolved required dependency blocks the whole installation", async () => {
+	const project = await quickFixture();
+	getModrinthProjectVersions.mockImplementation(async (projectId) =>
+		projectId === "quick"
+			? [
+					modVersion("v2", "b".repeat(40), {
+						dependencies: [
+							{
+								project_id: "missing",
+								version_id: null,
+								dependency_type: "required",
+							},
+						],
+					}),
+				]
+			: [],
+	);
+
+	await state.installQuick(project);
+
+	expect(state.dependencyPrompt.dependencies[0].projectId).toBe("missing");
+	expect(state.dependencyPrompt.dependencies[0].version).toBeNull();
+	await state.confirmDependencies();
+	expect(api.downloadMods).not.toHaveBeenCalled();
+	expect(state.dependencyPrompt.error).toBe("market.dependencies.blocked");
+});
+
+test("CurseForge required dependencies resolve through project files", async () => {
+	await quickFixture();
+	await source("curseforge");
+	const project = state.items[0];
+	getCurseForgeProjectFiles.mockImplementation(async (modId) => {
+		if (modId === 42) {
+			return [
+				{
+					id: 2,
+					fileName: "root.jar",
+					fileDate: "2026-01-01",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					dependencies: [{ modId: 7, relationType: 3, fileId: 70 }],
+				},
+			];
+		}
+		if (modId === 7) {
+			return [
+				{
+					id: 70,
+					fileName: "cf-lib.jar",
+					fileDate: "2026-01-02",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					dependencies: [],
+				},
+			];
+		}
+		return [];
+	});
+	getCurseForgeProject.mockImplementation(async (modId) => ({
+		id: modId,
+		name: modId === 7 ? "CF Library" : String(modId),
+		allowModDistribution: true,
+		logo: null,
+	}));
+
+	await state.installQuick(project);
+
+	expect(
+		state.dependencyPrompt.dependencies.map(
+			(dependency) => dependency.projectId,
+		),
+	).toEqual(["7"]);
+	expect(state.dependencyPrompt.dependencies[0].title).toBe("CF Library");
+
+	await state.confirmDependencies();
+
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["42", "7"]);
 });
 
 test("resource packs install their primary file directly", async () => {

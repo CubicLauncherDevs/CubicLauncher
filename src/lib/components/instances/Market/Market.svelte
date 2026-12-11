@@ -12,6 +12,7 @@
 	import MarketDetail from "#lib/components/market/MarketDetail.svelte";
 	import MarketEmptyState from "#lib/components/market/MarketEmptyState.svelte";
 	import MarketLayout from "#lib/components/market/MarketLayout.svelte";
+	import MarketDependenciesModal from "#lib/components/market/MarketDependenciesModal.svelte";
 	import InstalledToolbar from "#lib/components/market/InstalledToolbar.svelte";
 	import InstalledItem from "#lib/components/market/InstalledItem.svelte";
 	import { animDuration } from "#lib/utils/animations.js";
@@ -36,7 +37,8 @@
 		market.localOperationBusy ||
 			market.quickInstallBusy ||
 			market.instanceBusy ||
-			confirmingDelete,
+			confirmingDelete ||
+			market.dependencyPrompt !== null,
 	);
 
 	function requestInstall(project: MarketProject) {
@@ -257,6 +259,11 @@
 			{/if}
 		{/snippet}
 	</MarketLayout>
+	<MarketDependenciesModal
+		prompt={market.dependencyPrompt}
+		onConfirm={market.confirmDependencies}
+		onCancel={market.cancelDependencies}
+	/>
 </div>
 
 <style>

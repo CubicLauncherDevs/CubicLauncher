@@ -595,6 +595,7 @@ export interface CurseForgeSearchResult {
 export interface CurseForgeFileDependency {
 	modId?: number;
 	relationType: number;
+	fileId?: number;
 }
 
 export interface CurseForgeFile {

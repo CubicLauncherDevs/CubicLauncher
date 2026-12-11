@@ -1481,6 +1481,17 @@
 		"loaderSearchPlaceholder": "Search loader version..."
 	},
 	"market": {
+		"dependencies": {
+			"title": "Dependencies",
+			"subtitle": "\"{name}\" needs these add-ons to work.",
+			"installed": "Already installed",
+			"unavailable": "Unavailable",
+			"willInstall": "Will install",
+			"none": "No required dependencies were found.",
+			"loading": "Looking up dependencies…",
+			"blocked": "A required dependency is missing. The installation cannot continue.",
+			"install": "Install {count} files"
+		},
 		"quickInstall": {
 			"installing": "Installing…",
 			"retry": "Retry",

@@ -1481,6 +1481,17 @@
 		"loaderSearchPlaceholder": "Buscar versión del loader..."
 	},
 	"market": {
+		"dependencies": {
+			"title": "Dependencias",
+			"subtitle": "«{name}» necesita estos complementos para funcionar.",
+			"installed": "Ya instalada",
+			"unavailable": "No disponible",
+			"willInstall": "Se instalará",
+			"none": "No se encontraron dependencias obligatorias.",
+			"loading": "Buscando dependencias…",
+			"blocked": "Falta una dependencia obligatoria. No se puede completar la instalación.",
+			"install": "Instalar {count} archivos"
+		},
 		"quickInstall": {
 			"installing": "Instalando…",
 			"retry": "Reintentar",
