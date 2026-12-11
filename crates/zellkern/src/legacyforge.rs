@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 use crate::Loader;
-use crate::forge::{maven_to_path, parse_maven_coord};
+use crate::forge::{maven_path_string, maven_to_path, parse_maven_coord};
 use crate::version::{GameVersion, parse_version};
 
 pub const LEGACYFORGE_FORMAT_VERSION: u32 = 1;
@@ -510,12 +510,12 @@ impl LegacyForgeManifest {
             .iter()
             .map(|library| {
                 validate_maven_coordinate(&library.name)?;
-                let path = maven_to_path(&library.name);
+                let path = maven_path_string(&library.name);
                 Ok(serde_json::json!({
                     "name": library.name,
                     "downloads": {
                         "artifact": {
-                            "path": path.to_string_lossy(),
+                            "path": path,
                             "url": library.download,
                             "sha1": library.sha1,
                             "size": library.size,

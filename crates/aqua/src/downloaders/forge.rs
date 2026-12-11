@@ -5,7 +5,8 @@ use std::pin::Pin;
 
 use log::{debug, error, info, warn};
 use zellkern::{
-    InstallProfile, LegacyInstallProfile, Processor, ProfileLibrary, VersionManifest, maven_to_path,
+    InstallProfile, LegacyInstallProfile, Processor, ProfileLibrary, VersionManifest,
+    maven_path_string, maven_to_path,
 };
 
 use super::batch::{DownloadBatch, DownloadItemSpec};
@@ -579,7 +580,7 @@ fn add_modern_libs(
         }
         // Fallback: lib has `url` base but no `downloads.artifact` — compute path from name
         if let Some(ref base_url) = lib.url {
-            let path = maven_to_path(&lib.name).to_string_lossy().into_owned();
+            let path = maven_path_string(&lib.name);
             if !seen.contains(&path) {
                 let full_url = format!("{}/{path}", base_url.trim_end_matches('/'));
                 let dest = staging_libs.join(&path);
@@ -636,7 +637,7 @@ fn add_vj_lib(
         }
     } else if let Some(base_url) = vj_lib.get("url").and_then(|u| u.as_str()) {
         // Old-style lib with url at lib level but found inside version.json
-        let path = maven_to_path(&name).to_string_lossy().into_owned();
+        let path = maven_path_string(&name);
         if !seen.contains(&path) {
             let full_url = format!("{}/{path}", base_url.trim_end_matches('/'));
             let dest = staging_libs.join(&path);

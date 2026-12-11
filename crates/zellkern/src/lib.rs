@@ -12,7 +12,7 @@ pub mod version;
 pub use error::Error;
 pub use forge::{
     DataEntry, InstallProfile, LegacyInstallProfile, LegacyLibrary, LegacyVersionInfo, Processor,
-    ProfileLibrary, maven_to_path, parse_maven_coord,
+    ProfileLibrary, maven_path_string, maven_to_path, parse_maven_coord,
 };
 pub use identity::offline_uuid;
 pub use launch_config::{LaunchConfig, LaunchConfigBuilder, QuickPlay};

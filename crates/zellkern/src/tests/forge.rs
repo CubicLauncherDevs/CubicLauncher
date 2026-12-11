@@ -27,6 +27,14 @@ fn maven_coord_with_extension_override() {
 }
 
 #[test]
+fn maven_path_string_uses_forward_slashes() {
+    assert_eq!(
+        maven_path_string("net.minecraftforge:forge:1.7.10-10.13.4.1614-1.7.10:universal"),
+        "net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10-universal.jar"
+    );
+}
+
+#[test]
 fn parse_simple_coord() {
     let (g, a, v, c, e) = parse_maven_coord("org.ow2.asm:asm:9.9.1");
     assert_eq!(g, "org.ow2.asm");

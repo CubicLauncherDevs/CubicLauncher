@@ -64,7 +64,7 @@ impl LegacyLibrary {
     /// Construct full download URL from base Maven URL + maven path.
     pub fn download_url(&self) -> Option<String> {
         let base = self.url.as_deref()?;
-        let path = maven_to_path(&self.name).to_string_lossy().into_owned();
+        let path = maven_path_string(&self.name);
         let base = base.trim_end_matches('/');
         Some(format!("{base}/{path}"))
     }
@@ -150,6 +150,12 @@ pub fn maven_to_path(coord: &str) -> PathBuf {
         .join(&artifact)
         .join(&version)
         .join(filename)
+}
+
+/// Ruta Maven como texto con separadores `/`. Es el formato de los JSON de
+/// versiones y de las URLs, así que no debe depender del sistema operativo.
+pub fn maven_path_string(coord: &str) -> String {
+    maven_to_path(coord).to_string_lossy().replace('\\', "/")
 }
 
 /// Parse a Maven coordinate into its parts.
