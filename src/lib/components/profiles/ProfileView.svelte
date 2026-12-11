@@ -7,6 +7,7 @@
 		EMPTY_AVATAR,
 	} from "#lib/state/avatarCache.svelte.js";
 	import { SvelteMap } from "svelte/reactivity";
+	import { cubicOut } from "svelte/easing";
 	import { fly } from "svelte/transition";
 	import { animDuration } from "#lib/utils/animations.js";
 	import {
@@ -217,256 +218,278 @@
 	const activeUserIdx = $derived(launcherStore.settings.active_user_idx ?? 0);
 	const totalAccounts = $derived(launcherStore.settings.user.length);
 	const flyDuration = $derived(animDuration(200));
+	const panelDuration = $derived(animDuration(280));
+
+	// The panel covers the main area, so sliding it by its own height makes the
+	// whole section rise from the bottom edge and sink back on close.
+	function slidePanel(
+		_node: HTMLElement,
+		{ duration }: { duration: number },
+	) {
+		return {
+			duration,
+			easing: cubicOut,
+			css: (_t: number, u: number) =>
+				`transform: translateY(${u * 100}%)`,
+		};
+	}
 </script>
 
 <svelte:window onkeydown={onKeydown} />
 
-<div
-	class="profile-view"
-	inert={accountProvider !== null}
-	transition:fly={{ y: 16, duration: flyDuration }}
->
-	<header class="profile-header">
-		<h2 class="profile-title">{t("userMenu.title")}</h2>
-		<button
-			type="button"
-			class="close-btn"
-			onclick={handleClose}
-			title={t("userMenu.close")}
-			aria-label={t("userMenu.close")}
-		>
-			<CloseIcon size={18} />
-		</button>
-	</header>
+<div class="profile-view-clip">
+	<div
+		class="profile-view"
+		inert={accountProvider !== null}
+		transition:slidePanel|global={{ duration: panelDuration }}
+	>
+		<header class="profile-header">
+			<h2 class="profile-title">{t("userMenu.title")}</h2>
+			<button
+				type="button"
+				class="close-btn"
+				onclick={handleClose}
+				title={t("userMenu.close")}
+				aria-label={t("userMenu.close")}
+			>
+				<CloseIcon size={18} />
+			</button>
+		</header>
 
-	<div class="profile-layout">
-		<section class="profile-hero">
-			{#if selectedUser}
-				<div class="hero-content">
-					<div class="hero-identity">
-						<div class="hero-avatar">
-							{#if selectedAvatar}
-								<img
-									src={selectedAvatar}
-									alt={selectedUser.username}
-								/>
-							{:else}
-								<img
-									src="/icons/brand/cubic.svg"
-									alt={selectedUser?.username}
-								/>
-							{/if}
-						</div>
-						<div class="hero-meta">
-							{#if editingIdx === selectedIdx}
-								<div class="hero-edit-row">
-									<!-- svelte-ignore a11y_autofocus -->
-									<input
-										type="text"
-										bind:value={editingName}
-										maxlength="16"
-										autofocus
-										class="hero-name-input"
-										onkeydown={(e) => {
-											if (e.key === "Enter")
-												handleSaveName(selectedIdx);
-											if (e.key === "Escape")
-												cancelEditingName();
-										}}
+		<div class="profile-layout">
+			<section class="profile-hero">
+				{#if selectedUser}
+					<div class="hero-content">
+						<div class="hero-identity">
+							<div class="hero-avatar">
+								{#if selectedAvatar}
+									<img
+										src={selectedAvatar}
+										alt={selectedUser.username}
 									/>
+								{:else}
+									<img
+										src="/icons/brand/cubic.svg"
+										alt={selectedUser?.username}
+									/>
+								{/if}
+							</div>
+							<div class="hero-meta">
+								{#if editingIdx === selectedIdx}
+									<div class="hero-edit-row">
+										<!-- svelte-ignore a11y_autofocus -->
+										<input
+											type="text"
+											bind:value={editingName}
+											maxlength="16"
+											autofocus
+											class="hero-name-input"
+											onkeydown={(e) => {
+												if (e.key === "Enter")
+													handleSaveName(selectedIdx);
+												if (e.key === "Escape")
+													cancelEditingName();
+											}}
+										/>
+										<button
+											type="button"
+											class="btn-icon"
+											onclick={() =>
+												handleSaveName(selectedIdx)}
+										>
+											✓
+										</button>
+										<button
+											type="button"
+											class="btn-icon"
+											onclick={cancelEditingName}
+										>
+											✕
+										</button>
+									</div>
+								{:else}
+									<!-- El nombre y, a su lado, si es la cuenta en uso. -->
+									<div class="hero-name-row">
+										<h3 class="hero-name">
+											{selectedUser.username}
+										</h3>
+										{#if selectedIdx === activeUserIdx}
+											<span class="hero-status">
+												{t("userMenu.active")}
+											</span>
+										{/if}
+									</div>
+								{/if}
+								<span class="hero-type">
+									{getUserTypeLabel(selectedUser)}
+								</span>
+							</div>
+
+							<!-- Las acciones de la cuenta, al final de la fila del nombre. -->
+							<div class="hero-id-actions">
+								{#if selectedIdx !== activeUserIdx}
 									<button
 										type="button"
-										class="btn-icon"
+										class="btn-primary"
 										onclick={() =>
-											handleSaveName(selectedIdx)}
+											handleSwitchUser(selectedIdx)}
 									>
-										✓
+										{t("userMenu.activate")}
+									</button>
+								{/if}
+
+								{#if selectedUser.user_type === "Microsoft" && selectedIdx === activeUserIdx}
+									<button
+										type="button"
+										class="btn-secondary"
+										onclick={handleLogout}
+									>
+										{t("userMenu.logout")}
+									</button>
+								{/if}
+
+								{#if selectedUser.user_type === "Cracked" && editingIdx !== selectedIdx}
+									<button
+										type="button"
+										class="btn-secondary"
+										onclick={startEditingName}
+									>
+										{t("userMenu.editName")}
+									</button>
+								{/if}
+
+								{#if removingUserUuid === selectedUser.uuid}
+									<button
+										type="button"
+										class="btn-primary confirm-yes"
+										onclick={() =>
+											handleRemoveUser(selectedUser.uuid)}
+									>
+										{t("userMenu.yes")}
 									</button>
 									<button
 										type="button"
-										class="btn-icon"
-										onclick={cancelEditingName}
+										class="btn-secondary confirm-no"
+										onclick={() =>
+											(removingUserUuid = null)}
 									>
-										✕
+										{t("userMenu.no")}
 									</button>
-								</div>
-							{:else}
-								<!-- El nombre y, a su lado, si es la cuenta en uso. -->
-								<div class="hero-name-row">
-									<h3 class="hero-name">
-										{selectedUser.username}
-									</h3>
-									{#if selectedIdx === activeUserIdx}
-										<span class="hero-status">
-											{t("userMenu.active")}
-										</span>
-									{/if}
-								</div>
-							{/if}
-							<span class="hero-type">
-								{getUserTypeLabel(selectedUser)}
-							</span>
+								{:else}
+									<button
+										type="button"
+										class="btn-danger"
+										onclick={() =>
+											(removingUserUuid =
+												selectedUser.uuid)}
+									>
+										{t("userMenu.removeUser")}
+									</button>
+								{/if}
+							</div>
 						</div>
 
-						<!-- Las acciones de la cuenta, al final de la fila del nombre. -->
-						<div class="hero-id-actions">
-							{#if selectedIdx !== activeUserIdx}
-								<button
-									type="button"
-									class="btn-primary"
-									onclick={() =>
-										handleSwitchUser(selectedIdx)}
-								>
-									{t("userMenu.activate")}
-								</button>
-							{/if}
-
-							{#if selectedUser.user_type === "Microsoft" && selectedIdx === activeUserIdx}
-								<button
-									type="button"
-									class="btn-secondary"
-									onclick={handleLogout}
-								>
-									{t("userMenu.logout")}
-								</button>
-							{/if}
-
-							{#if selectedUser.user_type === "Cracked" && editingIdx !== selectedIdx}
-								<button
-									type="button"
-									class="btn-secondary"
-									onclick={startEditingName}
-								>
-									{t("userMenu.editName")}
-								</button>
-							{/if}
-
-							{#if removingUserUuid === selectedUser.uuid}
-								<button
-									type="button"
-									class="btn-primary confirm-yes"
-									onclick={() =>
-										handleRemoveUser(selectedUser.uuid)}
-								>
-									{t("userMenu.yes")}
-								</button>
-								<button
-									type="button"
-									class="btn-secondary confirm-no"
-									onclick={() => (removingUserUuid = null)}
-								>
-									{t("userMenu.no")}
-								</button>
-							{:else}
-								<button
-									type="button"
-									class="btn-danger"
-									onclick={() =>
-										(removingUserUuid = selectedUser.uuid)}
-								>
-									{t("userMenu.removeUser")}
-								</button>
-							{/if}
-						</div>
-					</div>
-
-					<div class="hero-stats">
-						<div class="stat-card">
-							<span class="stat-value">{totalAccounts}</span>
-							<span class="stat-label">
-								{totalAccounts === 1
-									? t("userMenu.accountSingular")
-									: t("userMenu.accountPlural")}
-							</span>
-						</div>
-						<div class="stat-card">
-							<span class="stat-value">
-								{t(
-									`userMenu.accountSetup.${getAccountProvider(selectedUser)}`,
-								)}
-							</span>
-							<span class="stat-label">{t("userMenu.type")}</span>
-						</div>
-						{#if selectedUser.user_type === "Yggdrasil"}
-							<div class="stat-card wide">
+						<div class="hero-stats">
+							<div class="stat-card">
+								<span class="stat-value">{totalAccounts}</span>
+								<span class="stat-label">
+									{totalAccounts === 1
+										? t("userMenu.accountSingular")
+										: t("userMenu.accountPlural")}
+								</span>
+							</div>
+							<div class="stat-card">
 								<span class="stat-value">
-									{getYggdrasilServer(selectedUser)}
+									{t(
+										`userMenu.accountSetup.${getAccountProvider(selectedUser)}`,
+									)}
 								</span>
 								<span class="stat-label"
-									>{t("userMenu.server")}</span
+									>{t("userMenu.type")}</span
 								>
 							</div>
-						{/if}
+							{#if selectedUser.user_type === "Yggdrasil"}
+								<div class="stat-card wide">
+									<span class="stat-value">
+										{getYggdrasilServer(selectedUser)}
+									</span>
+									<span class="stat-label"
+										>{t("userMenu.server")}</span
+									>
+								</div>
+							{/if}
+						</div>
+
+						{#key selectedUserKey}
+							{#if selectedUser.user_type === "Microsoft"}
+								<div
+									class="hero-skin-cape"
+									in:fly={{ y: 40, duration: flyDuration }}
+								>
+									<SkinCapeManager uuid={selectedUser.uuid} />
+								</div>
+							{:else if isElyByAccount(selectedUser)}
+								<div
+									class="hero-skin-cape"
+									in:fly={{ y: 40, duration: flyDuration }}
+								>
+									<ElySkinManager uuid={selectedUser.uuid} />
+								</div>
+							{:else if getAccountProvider(selectedUser) === "cubicAuth"}
+								<div
+									class="hero-skin-cape"
+									in:fly={{ y: 40, duration: flyDuration }}
+								>
+									<CubicAuthSkinManager
+										uuid={selectedUser.uuid}
+									/>
+								</div>
+							{/if}
+						{/key}
 					</div>
+				{:else}
+					<div class="hero-empty">
+						<span class="hero-empty-icon">
+							<Lupa width="48" height="48" />
+						</span>
+						<h3 class="hero-empty-title">
+							{t("userMenu.noAccountsTitle")}
+						</h3>
+						<p class="hero-empty-subtitle">
+							{t("userMenu.noAccountsSubtitle")}
+						</p>
+					</div>
+				{/if}
+			</section>
 
-					{#key selectedUserKey}
-						{#if selectedUser.user_type === "Microsoft"}
-							<div
-								class="hero-skin-cape"
-								in:fly={{ y: 40, duration: flyDuration }}
-							>
-								<SkinCapeManager uuid={selectedUser.uuid} />
-							</div>
-						{:else if isElyByAccount(selectedUser)}
-							<div
-								class="hero-skin-cape"
-								in:fly={{ y: 40, duration: flyDuration }}
-							>
-								<ElySkinManager uuid={selectedUser.uuid} />
-							</div>
-						{:else if getAccountProvider(selectedUser) === "cubicAuth"}
-							<div
-								class="hero-skin-cape"
-								in:fly={{ y: 40, duration: flyDuration }}
-							>
-								<CubicAuthSkinManager
-									uuid={selectedUser.uuid}
-								/>
-							</div>
-						{/if}
-					{/key}
-				</div>
-			{:else}
-				<div class="hero-empty">
-					<span class="hero-empty-icon">
-						<Lupa width="48" height="48" />
-					</span>
-					<h3 class="hero-empty-title">
-						{t("userMenu.noAccountsTitle")}
-					</h3>
-					<p class="hero-empty-subtitle">
-						{t("userMenu.noAccountsSubtitle")}
-					</p>
-				</div>
-			{/if}
-		</section>
+			<aside class="profile-list">
+				<AddAccountCard onselect={openAccountSetup} />
 
-		<aside class="profile-list">
-			<AddAccountCard onselect={openAccountSetup} />
-
-			{#if launcherStore.settings.user.length > 0}
-				<h3 class="list-title">{t("userMenu.savedAccounts")}</h3>
-				<div class="account-list">
-					{#each launcherStore.settings.user as u, i (i)}
-						<AccountListItem
-							user={u}
-							typeLabel={getUserTypeLabel(u)}
-							isActive={i === activeUserIdx}
-							isSelected={i === selectedIdx}
-							avatarUrl={avatars.get(userKey(u)) ?? EMPTY_AVATAR}
-							onselect={() => {
-								selectedIdx = i;
-								editingIdx = null;
-							}}
-						/>
-					{/each}
-				</div>
-			{:else}
-				<div class="list-empty">
-					<p>{t("userMenu.addFirstAccount")}</p>
-				</div>
-			{/if}
-		</aside>
+				{#if launcherStore.settings.user.length > 0}
+					<h3 class="list-title">{t("userMenu.savedAccounts")}</h3>
+					<div class="account-list">
+						{#each launcherStore.settings.user as u, i (i)}
+							<AccountListItem
+								user={u}
+								typeLabel={getUserTypeLabel(u)}
+								isActive={i === activeUserIdx}
+								isSelected={i === selectedIdx}
+								avatarUrl={avatars.get(userKey(u)) ??
+									EMPTY_AVATAR}
+								onselect={() => {
+									selectedIdx = i;
+									editingIdx = null;
+								}}
+							/>
+						{/each}
+					</div>
+				{:else}
+					<div class="list-empty">
+						<p>{t("userMenu.addFirstAccount")}</p>
+					</div>
+				{/if}
+			</aside>
+		</div>
 	</div>
 </div>
 
@@ -479,6 +502,16 @@
 {/if}
 
 <style>
+	.profile-view-clip {
+		position: absolute;
+		inset: 0;
+		z-index: 5;
+		overflow: hidden;
+		/* The panel slides past its own box; keep those frames from creating
+		   scroll overflow (and a scrollbar) in the main-content scroller. */
+		pointer-events: none;
+	}
+
 	.profile-view {
 		position: absolute;
 		inset: 0;
@@ -487,6 +520,7 @@
 		overflow: hidden;
 		background: var(--bg-main);
 		z-index: 5;
+		pointer-events: auto;
 	}
 
 	.profile-header {
