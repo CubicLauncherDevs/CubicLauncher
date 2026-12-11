@@ -16,10 +16,12 @@
 		prompt,
 		onConfirm,
 		onCancel,
+		onEnableDependency,
 	}: {
 		prompt: DependencyPrompt | null;
 		onConfirm: () => void;
 		onCancel: () => void;
+		onEnableDependency: (filename: string) => void;
 	} = $props();
 
 	let open = $derived(prompt !== null);
@@ -61,7 +63,9 @@
 					<li
 						class="dependency-row"
 						class:installed={dependency.installed}
+						class:disabled={!!dependency.disabledFile}
 						class:error={!dependency.installed &&
+							!dependency.disabledFile &&
 							!!dependency.error}
 					>
 						<span class="dependency-icon">
@@ -85,6 +89,8 @@
 								{sourceLabel(dependency.source)}
 								{#if dependency.installed}
 									· {t("market.dependencies.installed")}
+								{:else if dependency.disabledFile}
+									· {t("market.dependencies.disabled")}
 								{:else if dependency.version}
 									· {dependency.version.versionNumber}
 								{:else if dependency.error}
@@ -92,15 +98,36 @@
 								{/if}
 							</span>
 						</span>
+						{#if dependency.disabledFile}
+							<button
+								type="button"
+								class="dependency-enable"
+								disabled={prompt.busy}
+								onclick={() => {
+									if (dependency.disabledFile) {
+										onEnableDependency(
+											dependency.disabledFile,
+										);
+									}
+								}}
+							>
+								{t("market.dependencies.enable")}
+							</button>
+						{/if}
 						<span
 							class="dependency-status"
 							class:success={dependency.installed}
+							class:warning={!!dependency.disabledFile}
 							class:failure={!dependency.installed &&
+								!dependency.disabledFile &&
 								!!dependency.error}
 						>
 							{#if dependency.installed}
 								<Icon name="ui:check-circle" size={14} />
 								{t("market.dependencies.installed")}
+							{:else if dependency.disabledFile}
+								<Icon name="ui:status-warning" size={14} />
+								{t("market.dependencies.disabled")}
 							{:else if dependency.error}
 								<Icon name="ui:error" size={14} />
 								{t("market.dependencies.unavailable")}
@@ -192,6 +219,14 @@
 		border-color: color-mix(in srgb, var(--color-error) 30%, var(--border));
 	}
 
+	.dependency-row.disabled {
+		border-color: color-mix(
+			in srgb,
+			var(--color-warning) 30%,
+			var(--border)
+		);
+	}
+
 	.dependency-icon {
 		width: 34px;
 		height: 34px;
@@ -256,6 +291,32 @@
 
 	.dependency-status.failure {
 		color: var(--color-error);
+	}
+
+	.dependency-status.warning {
+		color: var(--color-warning);
+	}
+
+	.dependency-enable {
+		flex-shrink: 0;
+		padding: 4px 8px;
+		font: inherit;
+		font-size: 0.7rem;
+		font-weight: 700;
+		color: var(--text-primary);
+		background: var(--surface-card);
+		border: var(--border-width) solid var(--border);
+		border-radius: var(--border-radius-sm);
+		cursor: pointer;
+	}
+
+	.dependency-enable:hover:not(:disabled) {
+		background: var(--surface-hover);
+	}
+
+	.dependency-enable:disabled {
+		opacity: 0.55;
+		cursor: wait;
 	}
 
 	.dependency-empty {

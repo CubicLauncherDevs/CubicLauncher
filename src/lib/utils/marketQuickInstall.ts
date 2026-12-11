@@ -12,6 +12,22 @@ export function fileAlias(value: string): string {
 	return projectAlias(value.replace(/\.disabled$/i, ""));
 }
 
+/**
+ * Jar name without its version or loader markers. This is the last identity
+ * signal when the same mod comes from both providers at different versions:
+ * `fabric-api-0.100.4+1.21.jar` and `fabric-api-0.100.2+1.21.jar` share
+ * `fabric-api`.
+ */
+export function modNameStem(value: string): string {
+	const name = value.replace(/\.disabled$/i, "").replace(/\.(jar|zip)$/i, "");
+	const withoutVersion = name.replace(/[-_.+ ]?\d.*$/, "");
+	const withoutLoader = withoutVersion.replace(
+		/[-_.+ ](fabric|forge|neoforge|quilt|liteloader|cauldron|mc)$/i,
+		"",
+	);
+	return projectAlias(withoutLoader);
+}
+
 export interface QueueProject {
 	project_id: string;
 	title: string;
@@ -35,11 +51,18 @@ export function mergeDownloadQueue(
 	const queue: ModDownloadInfo[] = [];
 	const filenames = new Map<string, string>();
 	const projects = new Set<string>();
+	const stems = new Map<string, string>();
 
 	for (const { source, project, file } of entries) {
 		const filename = fileAlias(file.filename);
 		const projectKey = `${source}:${project.project_id}`;
 		if (projects.has(projectKey)) continue;
+		const stem = modNameStem(file.filename);
+		if (stem.length >= 4) {
+			const stemProject = stems.get(stem);
+			if (stemProject && stemProject !== projectKey) continue;
+			stems.set(stem, projectKey);
+		}
 		const conflict = installed.some(
 			(mod) =>
 				fileAlias(mod.filename) === filename &&

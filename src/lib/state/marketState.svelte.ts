@@ -51,6 +51,7 @@ import {
 	downloadQueue,
 	fileAlias,
 	mergeDownloadQueue,
+	modNameStem,
 	type QueueEntry,
 } from "#lib/utils/marketQuickInstall.js";
 import {
@@ -1631,9 +1632,11 @@ export function createMarketState(
 		installed: ModDto[],
 	): Promise<ModDownloadInfo[]> {
 		const entries: QueueEntry[] = [];
+		const enabledInstalled = installed.filter((mod) => mod.enabled);
 		for (const dependency of dependencies) {
 			if (
 				dependency.installed ||
+				dependency.disabledFile ||
 				!dependency.version ||
 				dependency.error
 			) {
@@ -1641,7 +1644,7 @@ export function createMarketState(
 			}
 			// The modal can stay open while another scan installs this one.
 			if (
-				installed.some((mod) =>
+				enabledInstalled.some((mod) =>
 					matchesInstalledDependency(mod, dependency),
 				)
 			) {
@@ -1650,15 +1653,23 @@ export function createMarketState(
 			const sha1 = dependency.version.primaryFileSha1?.toLowerCase();
 			if (
 				sha1 &&
-				installed.some((mod) => mod.sha1?.toLowerCase() === sha1)
+				enabledInstalled.some((mod) => mod.sha1?.toLowerCase() === sha1)
 			) {
 				continue;
 			}
-			const filename = dependency.version?.primaryFileName;
+			const filename = dependency.version.primaryFileName;
 			if (
-				filename &&
-				installed.some(
+				enabledInstalled.some(
 					(mod) => fileAlias(mod.filename) === fileAlias(filename),
+				)
+			) {
+				continue;
+			}
+			const stem = modNameStem(filename);
+			if (
+				stem.length >= 4 &&
+				enabledInstalled.some(
+					(mod) => modNameStem(mod.filename) === stem,
 				)
 			) {
 				continue;
@@ -1745,6 +1756,58 @@ export function createMarketState(
 		dependencyController?.abort();
 		dependencyController = undefined;
 		dependencyPrompt = null;
+	}
+
+	async function enableDependency(filename: string) {
+		const prompt = dependencyPrompt;
+		if (!prompt || prompt.busy || disposed) return;
+		if (isInstanceBusy()) {
+			showWarning(t("errors.title"), t("errors.INST_BUSY"));
+			prompt.error = t("errors.INST_BUSY");
+			return;
+		}
+		const controller = new AbortController();
+		dependencyController?.abort();
+		dependencyController = controller;
+		prompt.busy = true;
+		prompt.error = null;
+		try {
+			const mods = await getInstanceMods(instance.uuid, false);
+			if (disposed) return;
+			const target = mods.find((mod) => mod.filename === filename);
+			if (!target) {
+				throw new Error(t("market.dependencies.missingFile"));
+			}
+			if (isPackProtected(target)) {
+				throw new Error(t("modpack.protected"));
+			}
+			if (!target.enabled) {
+				await toggleInstanceMod(instance.uuid, filename, true);
+				if (disposed) return;
+				await scanLocalItems(true);
+				if (disposed) return;
+			}
+			const fresh = await getInstanceMods(instance.uuid, false);
+			if (disposed) return;
+			const dependencies = await resolveDependencies(
+				prompt.project,
+				prompt.version,
+				fresh,
+				controller.signal,
+			);
+			if (disposed || dependencyPrompt !== prompt) return;
+			prompt.dependencies = dependencies;
+		} catch (cause) {
+			if (!disposed && dependencyPrompt === prompt) {
+				prompt.error =
+					cause instanceof Error ? cause.message : String(cause);
+			}
+		} finally {
+			if (dependencyController === controller) {
+				dependencyController = undefined;
+			}
+			if (!disposed && dependencyPrompt === prompt) prompt.busy = false;
+		}
 	}
 
 	async function uninstall(project: MarketProject) {
@@ -2200,6 +2263,7 @@ export function createMarketState(
 		},
 		confirmDependencies,
 		cancelDependencies,
+		enableDependency,
 		get quickInstallBusy() {
 			return quickInstallBusy;
 		},

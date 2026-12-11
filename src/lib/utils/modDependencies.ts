@@ -13,7 +13,11 @@ import {
 	type MarketVersion,
 } from "#lib/types/market.js";
 import type { ModDto } from "#lib/types/types.js";
-import { fileAlias, projectAlias } from "#lib/utils/marketQuickInstall.js";
+import {
+	fileAlias,
+	modNameStem,
+	projectAlias,
+} from "#lib/utils/marketQuickInstall.js";
 
 export type DependencySource = "modrinth" | "curseforge";
 
@@ -26,6 +30,7 @@ export interface RequiredDependency {
 	icon: string | null;
 	depth: number;
 	installed: boolean;
+	disabledFile: string | null;
 	version: MarketVersion | null;
 	error: string | null;
 }
@@ -150,31 +155,61 @@ export function matchesInstalledDependency(
 	return !!installedName && installedName === dependencyName;
 }
 
+function preferredMatch(matches: ModDto[]): ModDto | undefined {
+	return matches.find((mod) => mod.enabled) ?? matches[0];
+}
+
 function findInstalledDependency(
 	installed: ModDto[],
 	identity: DependencyIdentity,
 	version: MarketVersion | null,
 ): ModDto | undefined {
-	const matched = installed.find((mod) =>
-		matchesInstalledDependency(mod, identity),
+	const matched = preferredMatch(
+		installed.filter((mod) => matchesInstalledDependency(mod, identity)),
 	);
 	if (matched) return matched;
 	// Byte-identical content is the strongest signal: the same jar can be
 	// published by both providers with different names.
 	const sha1 = version?.primaryFileSha1?.toLowerCase();
 	if (sha1) {
-		const byHash = installed.find(
-			(mod) => mod.sha1?.toLowerCase() === sha1,
+		const byHash = preferredMatch(
+			installed.filter((mod) => mod.sha1?.toLowerCase() === sha1),
 		);
 		if (byHash) return byHash;
 	}
+	const filename = version?.primaryFileName;
+	if (!filename) return undefined;
 	// Metadata can fail while the file list still resolves. The same jar can be
 	// named `fabric-api-...+26.3.jar` by one provider and `...-26.3.jar` by the
 	// other, so compare the alphanumeric part instead of the raw name.
-	const filename = version?.primaryFileName;
-	if (!filename) return undefined;
 	const alias = fileAlias(filename);
-	return installed.find((mod) => fileAlias(mod.filename) === alias);
+	const byFile = preferredMatch(
+		installed.filter((mod) => fileAlias(mod.filename) === alias),
+	);
+	if (byFile) return byFile;
+	// Different versions of the same mod: compare the name without version or
+	// loader (`fabric-api-0.100.4+1.21.jar` vs `fabric-api-0.100.2+1.21.jar`).
+	const stem = modNameStem(filename);
+	if (stem.length < 4) return undefined;
+	return preferredMatch(
+		installed.filter((mod) => modNameStem(mod.filename) === stem),
+	);
+}
+
+function findInstalledByVersionHash(
+	installed: ModDto[],
+	versions: MarketVersion[],
+): { mod: ModDto; version: MarketVersion } | undefined {
+	const matches: { mod: ModDto; version: MarketVersion }[] = [];
+	for (const mod of installed) {
+		const sha1 = mod.sha1?.toLowerCase();
+		if (!sha1) continue;
+		const version = versions.find(
+			(candidate) => candidate.primaryFileSha1?.toLowerCase() === sha1,
+		);
+		if (version) matches.push({ mod, version });
+	}
+	return matches.find((match) => match.mod.enabled) ?? matches[0];
 }
 
 async function resolveModrinthDependency(
@@ -201,22 +236,33 @@ async function resolveModrinthDependency(
 		slug,
 		title,
 	};
-	let installed = options.installed.find((mod) =>
-		matchesInstalledDependency(mod, identity),
+	let installed = preferredMatch(
+		options.installed.filter((mod) =>
+			matchesInstalledDependency(mod, identity),
+		),
 	);
 	const mapped = versions
 		.map((version) => modrinthVersionToMarket(version))
 		.filter((version) =>
 			isCompatible(version, options.loader, options.gameVersion),
 		);
+	// A dependency is satisfied if any compatible file, not only the newest
+	// one, has the same content as an installed mod.
+	const hashMatch = findInstalledByVersionHash(options.installed, mapped);
+	if (!installed && hashMatch) installed = hashMatch.mod;
+	const installedVersion =
+		hashMatch?.version ??
+		mapped.find((version) => version.id === installed?.version_id);
 	const version = pickVersion(
 		mapped,
-		installed?.version_id,
+		installedVersion?.id,
 		item.dependency.versionId,
 	);
-	installed =
+	const matched =
 		findInstalledDependency(options.installed, identity, version) ??
 		installed;
+	const disabledFile = matched && !matched.enabled ? matched.filename : null;
+	const enabled = matched?.enabled ? matched : undefined;
 
 	return {
 		key: dependencyKey(item.source, projectId),
@@ -226,7 +272,8 @@ async function resolveModrinthDependency(
 		slug,
 		icon: full?.icon_url ?? null,
 		depth: item.depth,
-		installed: !!installed,
+		installed: !!enabled,
+		disabledFile,
 		version,
 		error: version ? null : t("market.quickInstall.noCompatibleVersion"),
 	};
@@ -240,13 +287,15 @@ async function resolveCurseForgeDependency(
 	const numericId = Number(projectId);
 	if (!Number.isFinite(numericId)) {
 		const title = `CurseForge ${projectId}`;
-		const installed = options.installed.find((mod) =>
-			matchesInstalledDependency(mod, {
-				source: item.source,
-				projectId,
-				slug: null,
-				title,
-			}),
+		const matched = preferredMatch(
+			options.installed.filter((mod) =>
+				matchesInstalledDependency(mod, {
+					source: item.source,
+					projectId,
+					slug: null,
+					title,
+				}),
+			),
 		);
 		return {
 			key: dependencyKey(item.source, projectId),
@@ -256,7 +305,8 @@ async function resolveCurseForgeDependency(
 			slug: null,
 			icon: null,
 			depth: item.depth,
-			installed: !!installed,
+			installed: !!matched?.enabled,
+			disabledFile: matched && !matched.enabled ? matched.filename : null,
 			version: null,
 			error: t("market.quickInstall.noCompatibleVersion"),
 		};
@@ -281,8 +331,10 @@ async function resolveCurseForgeDependency(
 		slug,
 		title,
 	};
-	let installed = options.installed.find((mod) =>
-		matchesInstalledDependency(mod, identity),
+	let installed = preferredMatch(
+		options.installed.filter((mod) =>
+			matchesInstalledDependency(mod, identity),
+		),
 	);
 	const distributionAllowed = full?.allowModDistribution ?? true;
 	const mapped = files
@@ -298,14 +350,23 @@ async function resolveCurseForgeDependency(
 		.filter((version) =>
 			isCompatible(version, options.loader, options.gameVersion),
 		);
+	// A dependency is satisfied if any compatible file, not only the newest
+	// one, has the same content as an installed mod.
+	const hashMatch = findInstalledByVersionHash(options.installed, mapped);
+	if (!installed && hashMatch) installed = hashMatch.mod;
+	const installedVersion =
+		hashMatch?.version ??
+		mapped.find((version) => version.id === installed?.version_id);
 	const version = pickVersion(
 		mapped,
-		installed?.version_id,
+		installedVersion?.id,
 		item.dependency.versionId,
 	);
-	installed =
+	const matched =
 		findInstalledDependency(options.installed, identity, version) ??
 		installed;
+	const disabledFile = matched && !matched.enabled ? matched.filename : null;
+	const enabled = matched?.enabled ? matched : undefined;
 
 	return {
 		key: dependencyKey(item.source, projectId),
@@ -315,11 +376,12 @@ async function resolveCurseForgeDependency(
 		slug,
 		icon: full?.logo?.url ?? null,
 		depth: item.depth,
-		installed: !!installed,
+		installed: !!enabled,
+		disabledFile,
 		version,
 		error: !version
 			? t("market.quickInstall.noCompatibleVersion")
-			: !installed && !distributionAllowed
+			: !enabled && !distributionAllowed
 				? t("market.quickInstall.noRedistribution")
 				: null,
 	};
@@ -337,13 +399,15 @@ async function resolveDependency(
 		if (options.signal.aborted || cause instanceof DOMException)
 			throw cause;
 		const title = `${item.source === "curseforge" ? "CurseForge" : "Modrinth"} ${item.dependency.projectId}`;
-		const installed = options.installed.find((mod) =>
-			matchesInstalledDependency(mod, {
-				source: item.source,
-				projectId: item.dependency.projectId,
-				slug: null,
-				title,
-			}),
+		const matched = preferredMatch(
+			options.installed.filter((mod) =>
+				matchesInstalledDependency(mod, {
+					source: item.source,
+					projectId: item.dependency.projectId,
+					slug: null,
+					title,
+				}),
+			),
 		);
 		return {
 			key: dependencyKey(item.source, item.dependency.projectId),
@@ -353,7 +417,8 @@ async function resolveDependency(
 			slug: null,
 			icon: null,
 			depth: item.depth,
-			installed: !!installed,
+			installed: !!matched?.enabled,
+			disabledFile: matched && !matched.enabled ? matched.filename : null,
 			version: null,
 			error: cause instanceof Error ? cause.message : String(cause),
 		};
@@ -370,10 +435,13 @@ export async function resolveRequiredDependencies(
 	);
 	const seen = new Set([rootKey]);
 	const seenAliases = new Set<string>();
+	const seenStems = new Set<string>();
 	const rootAlias = projectAlias(
 		options.project.slug ?? options.project.title,
 	);
 	if (rootAlias) seenAliases.add(rootAlias);
+	const rootStem = modNameStem(options.version.primaryFileName);
+	if (rootStem.length >= 4) seenStems.add(rootStem);
 	const result: RequiredDependency[] = [];
 	let frontier: QueuedDependency[] = requiredDependencies(
 		options.version,
@@ -405,6 +473,11 @@ export async function resolveRequiredDependencies(
 			const alias = projectAlias(dependency.slug ?? dependency.title);
 			if (alias && seenAliases.has(alias)) continue;
 			if (alias) seenAliases.add(alias);
+			const stem = dependency.version
+				? modNameStem(dependency.version.primaryFileName)
+				: "";
+			if (stem.length >= 4 && seenStems.has(stem)) continue;
+			if (stem.length >= 4) seenStems.add(stem);
 			result.push(dependency);
 			if (
 				!dependency.version ||
@@ -430,7 +503,10 @@ export function missingRequiredDependencies(
 ): RequiredDependency[] {
 	return dependencies.filter(
 		(dependency) =>
-			!dependency.installed && !!dependency.version && !dependency.error,
+			!dependency.installed &&
+			!dependency.disabledFile &&
+			!!dependency.version &&
+			!dependency.error,
 	);
 }
 
@@ -440,6 +516,8 @@ export function hasBlockedDependency(
 	return dependencies.some(
 		(dependency) =>
 			!dependency.installed &&
-			(!dependency.version || !!dependency.error),
+			(!dependency.version ||
+				!!dependency.error ||
+				!!dependency.disabledFile),
 	);
 }

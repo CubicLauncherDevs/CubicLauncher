@@ -187,6 +187,8 @@ const { createMarketState } =
 	await import("../../../src/lib/state/marketState.svelte.ts");
 const { curseforgeVersionToMarket, getMarketProjectId, localModToMarket } =
 	await import("../../../src/lib/types/market");
+const { modNameStem } =
+	await import("../../../src/lib/utils/marketQuickInstall");
 const { InstState } = await import("../../../src/lib/types/types");
 const instance = {
 	uuid: "instance",
@@ -1919,6 +1921,14 @@ test("CurseForge file dependencies keep required, optional and incompatible rela
 	]);
 });
 
+test("jar stems ignore versions and loader suffixes", () => {
+	expect(modNameStem("fabric-api-0.100.4+1.21.jar")).toBe("fabricapi");
+	expect(modNameStem("fabric-api-0.100.2+1.21.jar")).toBe("fabricapi");
+	expect(modNameStem("sodium-fabric-0.9.4+mc26.3.jar")).toBe("sodium");
+	expect(modNameStem("Jade-mc26.3-Fabric-26.3.5.jar")).toBe("jade");
+	expect(modNameStem("fabric-api-extra-1.0.jar")).toBe("fabricapiextra");
+});
+
 test("required dependencies open a modal and download with the mod", async () => {
 	const project = await quickFixture();
 	getModrinthProjectVersions.mockImplementation(async (projectId) => {
@@ -2229,6 +2239,187 @@ test("a byte-identical dependency is recognized by SHA1", async () => {
 		}
 		return [];
 	});
+	getCurseForgeProject.mockResolvedValue(null);
+
+	await state.installQuick(project);
+
+	expect(state.dependencyPrompt).toBeNull();
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["42"]);
+});
+
+test("a dependency installed at an older version is matched by hash", async () => {
+	await quickFixture();
+	await source("curseforge");
+	const project = state.items[0];
+	const installedSha1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+	const newestSha1 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+	disk = [
+		file("fabric-api-old.jar", {
+			source: "modrinth",
+			project_id: "P7dR8mSH",
+			slug: null,
+			name: "Fabric API",
+			sha1: installedSha1,
+			version_id: "mr-old",
+		}),
+	];
+	getCurseForgeProjectFiles.mockImplementation(async (modId) => {
+		if (modId === 42) {
+			return [
+				{
+					id: 2,
+					fileName: "root.jar",
+					fileDate: "2026-01-01",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					dependencies: [{ modId: 306612, relationType: 3 }],
+				},
+			];
+		}
+		if (modId === 306612) {
+			return [
+				{
+					id: 10,
+					fileName: "fabric-api-new.jar",
+					fileDate: "2026-02-01",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					hashes: [{ algo: 1, value: newestSha1 }],
+					dependencies: [],
+				},
+				{
+					id: 9,
+					fileName: "fabric-api-old-cf.jar",
+					fileDate: "2026-01-01",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					hashes: [{ algo: 1, value: installedSha1 }],
+					dependencies: [],
+				},
+			];
+		}
+		return [];
+	});
+	getCurseForgeProject.mockResolvedValue(null);
+
+	await state.installQuick(project);
+
+	expect(state.dependencyPrompt).toBeNull();
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["42"]);
+});
+
+test("a disabled dependency is reported and can be enabled before installing", async () => {
+	const project = await quickFixture();
+	disk = [
+		file("lib.jar.disabled", {
+			source: "modrinth",
+			project_id: "lib",
+			version_id: "lib-v1",
+			enabled: false,
+		}),
+	];
+	getModrinthProjectVersions.mockImplementation(async (projectId) => {
+		if (projectId === "quick") {
+			return [
+				modVersion("v2", "b".repeat(40), {
+					dependencies: [
+						{
+							project_id: "lib",
+							version_id: "lib-v1",
+							dependency_type: "required",
+						},
+					],
+				}),
+			];
+		}
+		if (projectId === "lib") {
+			return [modVersion("lib-v1", "c".repeat(40))];
+		}
+		return [];
+	});
+	getModrinthProject.mockImplementation(async (projectId) => ({
+		id: projectId,
+		title: projectId,
+		icon_url: null,
+	}));
+
+	await state.installQuick(project);
+
+	expect(state.dependencyPrompt.dependencies[0].installed).toBe(false);
+	expect(state.dependencyPrompt.dependencies[0].disabledFile).toBe(
+		"lib.jar.disabled",
+	);
+	await state.confirmDependencies();
+	expect(api.downloadMods).not.toHaveBeenCalled();
+	expect(state.dependencyPrompt.error).toBe("market.dependencies.blocked");
+
+	await state.enableDependency("lib.jar.disabled");
+
+	expect(state.dependencyPrompt.dependencies[0].installed).toBe(true);
+	expect(state.dependencyPrompt.dependencies[0].disabledFile).toBeNull();
+	await state.confirmDependencies();
+	expect(
+		api.downloadMods.mock.calls[0][1].map((entry) => entry.project_id),
+	).toEqual(["quick"]);
+});
+
+test("different versions of a dependency are matched by the jar stem", async () => {
+	await quickFixture();
+	await source("curseforge");
+	const project = state.items[0];
+	disk = [
+		file("fabric-api-0.168.0+26.3.jar", {
+			source: "modrinth",
+			project_id: "P7dR8mSH",
+			slug: null,
+			name: "Display Name From Metadata",
+			sha1: "1111111111111111111111111111111111111111",
+			version_id: "mr-old",
+		}),
+	];
+	getCurseForgeProjectFiles.mockImplementation(async (modId) => {
+		if (modId === 42) {
+			return [
+				{
+					id: 2,
+					fileName: "root.jar",
+					fileDate: "2026-01-01",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					dependencies: [{ modId: 306612, relationType: 3 }],
+				},
+			];
+		}
+		if (modId === 306612) {
+			return [
+				{
+					id: 9,
+					fileName: "fabric-api-0.169.0-26.3.jar",
+					fileDate: "2026-02-01",
+					gameVersions: ["1.21.1", "Fabric"],
+					isAvailable: true,
+					releaseType: 1,
+					hashes: [
+						{
+							algo: 1,
+							value: "2222222222222222222222222222222222222222",
+						},
+					],
+					dependencies: [],
+				},
+			];
+		}
+		return [];
+	});
+	// Metadata failure forces the stem comparison.
 	getCurseForgeProject.mockResolvedValue(null);
 
 	await state.installQuick(project);

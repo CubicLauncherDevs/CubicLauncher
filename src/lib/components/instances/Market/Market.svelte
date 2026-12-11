@@ -263,6 +263,7 @@
 		prompt={market.dependencyPrompt}
 		onConfirm={market.confirmDependencies}
 		onCancel={market.cancelDependencies}
+		onEnableDependency={market.enableDependency}
 	/>
 </div>
 
