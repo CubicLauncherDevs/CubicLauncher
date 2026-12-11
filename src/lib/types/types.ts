@@ -503,16 +503,6 @@ export interface ModrinthProjectFull {
 	date_modified: string;
 }
 
-export interface ModFileSource {
-	project_id: string;
-	version_id: string;
-	filename: string;
-}
-
-export interface InstanceModsMetadata {
-	mods: ModFileSource[];
-}
-
 export interface CurseForgeAuthor {
 	name: string;
 }
