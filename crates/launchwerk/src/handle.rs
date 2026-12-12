@@ -159,6 +159,14 @@ impl InstanceHandle {
         let mut env: std::collections::HashMap<String, String> = config.env.clone();
         crate::xrandr::ensure_xrandr(&mut env);
         crate::native_libs::extend_ld_library_path(&config.java_path, &mut env);
+        // El wrapper de Nix exporta estas variables con la Mesa del flake para el
+        // WebKit del launcher. Heredadas por el juego, usan esa Mesa en vez de la
+        // del sistema y en GPUs híbridas eligen la integrada. Se limpian antes del
+        // loop: lo que el usuario fijó en env_vars se aplica después y prevalece.
+        cmd.env_remove("LIBGL_DRIVERS_PATH")
+            .env_remove("__EGL_VENDOR_LIBRARY_FILENAMES")
+            .env_remove("GBM_BACKENDS_PATH")
+            .env_remove("LD_LIBRARY_PATH");
         for (k, v) in &env {
             cmd.env(k, v);
         }
