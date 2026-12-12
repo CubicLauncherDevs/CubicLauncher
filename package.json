@@ -1,6 +1,6 @@
 {
 	"name": "cubiclauncher",
-	"version": "39.0.0-beta.1",
+	"version": "39.0.0-beta.2",
 	"description": "",
 	"type": "module",
 	"imports": {
