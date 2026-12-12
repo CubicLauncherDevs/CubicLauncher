@@ -38,7 +38,7 @@
 rustPlatform.buildRustPackage rec {
   # Identidad y versión del paquete.
   pname = "cubiclauncher";
-  version = "38.0.2";
+  version = "39.0.0-beta.2";
 
   # Código fuente del proyecto, excluyendo los archivos que Nix
   # considera innecesarios mediante cleanSource.
@@ -46,7 +46,7 @@ rustPlatform.buildRustPackage rec {
 
   # Hash de las dependencias de Rust gestionadas por Cargo.
   # Debe actualizarse cuando cambie el conjunto de dependencias.
-  cargoHash = "sha256-6K3eNXm4DEF7V2gKCotxKQBKnNIovgB8m2brBFR+LLg=";
+  cargoHash = "sha256-GXCWSlJaGl3cx9Y9H66VBEki71KtC5eWlmOSzsR9HvY=";
 
   # Derivación independiente para las dependencias del frontend.
   #
