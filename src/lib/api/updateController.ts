@@ -49,7 +49,7 @@ export function createUpdateController(
 	state: UpdaterState,
 	dependencies: {
 		check: () => Promise<UpdateHandle | null>;
-		relaunch: () => Promise<void>;
+		relaunch: (reason?: "restart" | "update") => Promise<void>;
 		canAutoPrompt?: () => boolean;
 		now?: () => number;
 	},
@@ -205,10 +205,10 @@ export function createUpdateController(
 		}
 	}
 
-	async function restart() {
+	async function restart(reason: "restart" | "update" = "restart") {
 		begin("restarting");
 		try {
-			await dependencies.relaunch();
+			await dependencies.relaunch(reason);
 		} catch (error) {
 			fail("restart", error);
 		}
@@ -232,7 +232,7 @@ export function createUpdateController(
 			/* Already released by the installer. */
 		}
 		update = null;
-		await restart();
+		await restart("update");
 	}
 
 	async function retry() {

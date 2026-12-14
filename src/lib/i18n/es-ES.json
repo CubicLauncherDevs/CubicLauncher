@@ -1810,5 +1810,28 @@
 		"subview": {
 			"crashOriginLauncher": "El último arranque ni llegó a abrir el juego; el problema está en los archivos de la instancia (mira los avisos de arriba)."
 		}
+	},
+	"crashHandler": {
+		"title": "CubicLauncher ha dejado de funcionar",
+		"lead": "El launcher se cerró de forma inesperada. Minecraft, Java y tus instancias no se vieron afectados.",
+		"reasonLabel": "Motivo",
+		"componentLabel": "Componente afectado",
+		"versionLabel": "Versión",
+		"timeLabel": "Fecha y hora",
+		"exitCodeLabel": "Código de salida",
+		"incidentLabel": "Incidente",
+		"technicalSummary": "Información técnica",
+		"reportLocation": "Ubicación del reporte",
+		"reportUnavailable": "No se pudo escribir el reporte en disco.",
+		"unknown": "Desconocido",
+		"loopWarning": "CubicLauncher falló {count} veces seguidas durante el arranque. Revisa el reporte antes de volver a iniciarlo.",
+		"restart": "Reiniciar CubicLauncher",
+		"copy": "Copiar información",
+		"copyDone": "Información copiada al portapapeles.",
+		"copyFailed": "No se pudo copiar la información.",
+		"openReport": "Abrir reporte",
+		"openFolder": "Abrir carpeta de reportes",
+		"reportIssue": "Reportar problema en GitHub",
+		"close": "Cerrar"
 	}
 }

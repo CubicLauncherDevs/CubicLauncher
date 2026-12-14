@@ -31,6 +31,8 @@ pub async fn update_settings(mut new_settings: SettingsManager) -> Result<(), St
         );
     }
     new_settings.console_history_limit = new_settings.console_history_limit.clamp(100, 5000);
+    new_settings.crash_report_limit = new_settings.crash_report_limit.clamp(1, 1000);
+    new_settings.crash_report_max_bytes = new_settings.crash_report_max_bytes.max(1024 * 1024);
     new_settings.normalize_notification_preferences();
     new_settings.interface_preferences.normalize();
     // El directorio de instancias solo cambia con la migración completa

@@ -82,6 +82,8 @@ export const launcherStore = $state<LauncherState>({
 		disable_background_image: false,
 		reduce_skin3d_quality: false,
 		download_provider: "official",
+		crash_report_limit: 30,
+		crash_report_max_bytes: 100 * 1024 * 1024,
 	},
 });
 

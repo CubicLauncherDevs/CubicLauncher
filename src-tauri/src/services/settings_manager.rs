@@ -73,6 +73,12 @@ fn default_jre_vendor() -> CompactString {
 fn default_download_provider() -> CompactString {
     CompactString::from("official")
 }
+fn default_crash_report_limit() -> u32 {
+    crate::crash::DEFAULT_REPORT_LIMIT
+}
+fn default_crash_report_max_bytes() -> u64 {
+    crate::crash::DEFAULT_REPORT_MAX_BYTES
+}
 fn default_user() -> Vec<MinecraftUser> {
     let vec = vec![MinecraftUser::cracked("Steve")];
     vec
@@ -185,6 +191,10 @@ pub struct SettingsManager {
     /// Proveedor de descargas: `official` (Mojang) o `bmclapi` (espejo China).
     #[serde(default = "default_download_provider")]
     pub download_provider: CompactString,
+    #[serde(default = "default_crash_report_limit")]
+    pub crash_report_limit: u32,
+    #[serde(default = "default_crash_report_max_bytes")]
+    pub crash_report_max_bytes: u64,
     #[serde(skip)]
     pub dirty: bool,
     #[serde(skip)]
@@ -280,6 +290,8 @@ impl Default for SettingsManager {
             custom_instances_dir: PathBuf::new(),
             custom_shared_dir: PathBuf::new(),
             download_provider: default_download_provider(),
+            crash_report_limit: default_crash_report_limit(),
+            crash_report_max_bytes: default_crash_report_max_bytes(),
             dirty: true,
             revision: 0,
         }

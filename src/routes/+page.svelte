@@ -228,6 +228,7 @@
 	});
 
 	onMount(async () => {
+		window.__cubicBooted = true;
 		injectProjectFonts();
 		initEventListeners(logParams ? "logs" : "main");
 		if (logParams) {

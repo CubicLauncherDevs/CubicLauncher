@@ -112,6 +112,8 @@ export interface Settings {
 	reduce_skin3d_quality: boolean;
 	/** Proveedor de descargas: "official" (Mojang) o "bmclapi" (espejo China). */
 	download_provider: string;
+	crash_report_limit: number;
+	crash_report_max_bytes: number;
 }
 
 export interface JreStatus {

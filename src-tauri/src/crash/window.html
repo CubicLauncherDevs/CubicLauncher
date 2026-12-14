@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>CubicLauncher</title>
+		<link rel="stylesheet" href="/window.css" />
+	</head>
+	<body>
+		<main class="crash">
+			<div class="heading">
+				<div class="mark" aria-hidden="true"></div>
+				<div>
+					<h1 id="title"></h1>
+					<p id="lead" class="lead"></p>
+				</div>
+			</div>
+
+			<p id="loop-warning" class="warning" hidden></p>
+
+			<section class="summary" aria-live="polite">
+				<div class="row">
+					<span id="reason-label"></span>
+					<strong id="reason"></strong>
+				</div>
+				<div class="row">
+					<span id="component-label"></span>
+					<strong id="component"></strong>
+				</div>
+				<div class="row">
+					<span id="version-label"></span>
+					<strong id="version"></strong>
+				</div>
+				<div class="row">
+					<span id="time-label"></span>
+					<strong id="time"></strong>
+				</div>
+				<div class="row">
+					<span id="exit-label"></span>
+					<strong id="exit-code"></strong>
+				</div>
+				<div class="row">
+					<span id="incident-label"></span>
+					<code id="incident"></code>
+				</div>
+			</section>
+
+			<details class="technical">
+				<summary id="technical-summary"></summary>
+				<pre id="technical"></pre>
+			</details>
+
+			<div class="report">
+				<span id="report-label"></span>
+				<code id="report-path"></code>
+			</div>
+
+			<div class="actions">
+				<button id="restart" class="primary" type="button"></button>
+				<button id="copy" type="button"></button>
+				<button id="open-report" type="button"></button>
+				<button id="open-folder" type="button"></button>
+				<button id="report-issue" type="button"></button>
+				<button id="close" class="ghost" type="button"></button>
+			</div>
+			<p id="status" class="status" role="status"></p>
+		</main>
+		<script src="/data.js"></script>
+		<script src="/app.js"></script>
+	</body>
+</html>

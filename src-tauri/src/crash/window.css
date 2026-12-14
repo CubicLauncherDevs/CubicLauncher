@@ -1,0 +1,247 @@
+:root {
+	color-scheme: dark;
+	--bg: #0a0a0a;
+	--card: #111113;
+	--text: #f4f4f5;
+	--muted: #a1a1aa;
+	--border: rgba(255, 255, 255, 0.08);
+	--danger: #f87171;
+	--danger-bg: rgba(248, 113, 113, 0.1);
+	--accent: #ffffff;
+	--accent-text: #0a0a0a;
+	font-family:
+		system-ui,
+		-apple-system,
+		"Segoe UI",
+		Roboto,
+		Ubuntu,
+		sans-serif;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	margin: 0;
+	min-height: 100%;
+	background: var(--bg);
+	color: var(--text);
+}
+
+body {
+	padding: 28px;
+}
+
+.crash {
+	max-width: 720px;
+	margin: 0 auto;
+}
+
+.heading {
+	display: flex;
+	gap: 16px;
+	align-items: flex-start;
+	margin-bottom: 22px;
+}
+
+.mark {
+	width: 34px;
+	height: 34px;
+	flex: 0 0 auto;
+	border-radius: 50%;
+	background: var(--danger-bg);
+	border: 1px solid rgba(248, 113, 113, 0.35);
+	position: relative;
+}
+
+.mark::before,
+.mark::after {
+	content: "";
+	position: absolute;
+	left: 50%;
+	transform: translateX(-50%);
+	background: var(--danger);
+	border-radius: 2px;
+}
+
+.mark::before {
+	top: 8px;
+	width: 3px;
+	height: 11px;
+}
+
+.mark::after {
+	bottom: 7px;
+	width: 3px;
+	height: 3px;
+}
+
+h1 {
+	margin: 0 0 6px;
+	font-size: 1.25rem;
+	font-weight: 650;
+	letter-spacing: -0.01em;
+}
+
+.lead {
+	margin: 0;
+	color: var(--muted);
+	font-size: 0.9rem;
+	line-height: 1.5;
+}
+
+.warning {
+	margin: 0 0 18px;
+	padding: 10px 12px;
+	border-radius: 6px;
+	background: var(--danger-bg);
+	border: 1px solid rgba(248, 113, 113, 0.25);
+	color: #fecaca;
+	font-size: 0.82rem;
+	line-height: 1.45;
+}
+
+.summary {
+	display: grid;
+	gap: 1px;
+	background: var(--border);
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	overflow: hidden;
+}
+
+.row {
+	display: grid;
+	grid-template-columns: 150px minmax(0, 1fr);
+	gap: 12px;
+	padding: 10px 12px;
+	background: var(--card);
+	font-size: 0.82rem;
+	line-height: 1.45;
+}
+
+.row span {
+	color: var(--muted);
+}
+
+.row strong,
+.row code {
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+
+code {
+	font-family:
+		ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+	font-size: 0.78rem;
+}
+
+.technical {
+	margin-top: 16px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--card);
+}
+
+.technical summary {
+	cursor: pointer;
+	padding: 10px 12px;
+	font-size: 0.82rem;
+	color: var(--muted);
+	user-select: none;
+}
+
+.technical pre {
+	margin: 0;
+	padding: 0 12px 12px;
+	max-height: 220px;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font-size: 0.75rem;
+	line-height: 1.45;
+	color: #d4d4d8;
+}
+
+.report {
+	display: flex;
+	gap: 8px;
+	align-items: baseline;
+	flex-wrap: wrap;
+	margin-top: 14px;
+	font-size: 0.78rem;
+	color: var(--muted);
+}
+
+.report code {
+	color: var(--text);
+	overflow-wrap: anywhere;
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 20px;
+}
+
+button {
+	appearance: none;
+	border: 1px solid var(--border);
+	border-radius: 5px;
+	background: var(--card);
+	color: var(--text);
+	padding: 8px 13px;
+	font: inherit;
+	font-size: 0.8rem;
+	cursor: pointer;
+}
+
+button:hover {
+	border-color: rgba(255, 255, 255, 0.2);
+	background: #18181a;
+}
+
+button:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+button.primary {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: var(--accent-text);
+	font-weight: 600;
+}
+
+button.primary:hover {
+	background: #e4e4e7;
+	border-color: #e4e4e7;
+}
+
+button.ghost {
+	background: transparent;
+}
+
+button[hidden] {
+	display: none;
+}
+
+.status {
+	min-height: 1.2em;
+	margin: 12px 0 0;
+	color: var(--muted);
+	font-size: 0.78rem;
+}
+
+@media (max-width: 620px) {
+	body {
+		padding: 20px;
+	}
+	.row {
+		grid-template-columns: 1fr;
+		gap: 3px;
+	}
+}

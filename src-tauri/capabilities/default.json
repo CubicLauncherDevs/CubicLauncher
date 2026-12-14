@@ -5,7 +5,8 @@
   "windows": [
     "main",
     "log-*",
-    "microsoft_auth_*"
+    "microsoft_auth_*",
+    "crash"
   ],
   "permissions": [
     "core:default",

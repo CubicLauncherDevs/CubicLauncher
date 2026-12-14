@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { launcherStore } from "#lib/state/state.svelte.js";
@@ -9,7 +10,12 @@ let automaticPromptAllowed = false;
 
 export const updater = createUpdateController(updaterState, {
 	check: () => check({ timeout: 30_000 }),
-	relaunch,
+	relaunch: async (reason = "restart") => {
+		await invoke("mark_launcher_intentional_exit", { reason }).catch(
+			() => {},
+		);
+		await relaunch();
+	},
 	canAutoPrompt: () =>
 		automaticPromptAllowed &&
 		launcherStore.settings.auto_updates &&

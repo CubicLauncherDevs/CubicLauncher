@@ -63,9 +63,10 @@ fastnbt = "2"
 flate2 = "1"
 tempfile = "3"
 hickory-resolver = "0.26.3"
+time = "0.3"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 icns = { version = "0.5", default-features = false, features = ["pngio"] }
