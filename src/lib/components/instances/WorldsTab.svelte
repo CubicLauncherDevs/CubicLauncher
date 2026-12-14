@@ -20,7 +20,7 @@
 	import ListSkeleton from "#lib/components/ui/ListSkeleton.svelte";
 
 	let { instance }: { instance: InstanceDto } = $props();
-	let worlds = $state<WorldDto[]>([]);
+	let worlds = $state.raw<WorldDto[]>([]);
 	let loading = $state(true);
 	let operation = $state<string | null>(null);
 	let error = $state("");

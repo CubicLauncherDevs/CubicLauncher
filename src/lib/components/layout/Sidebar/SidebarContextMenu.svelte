@@ -12,8 +12,7 @@
 	import type { ContextMenuItem } from "#lib/components/layout/ContextMenu.svelte";
 	import type ContextMenuComponent from "#lib/components/layout/ContextMenu.svelte";
 	import { save } from "@tauri-apps/plugin-dialog";
-	import MrpackExportModal from "./MrpackExportModal.svelte";
-	import ShortcutModal from "./ShortcutModal.svelte";
+	import { lazyComponent } from "#lib/utils/lazyComponent.svelte.js";
 
 	type ContextMenuConstructor = typeof ContextMenuComponent;
 
@@ -35,6 +34,30 @@
 	let mrpackInstanceId = $state("");
 	let shortcutOpen = $state(false);
 	let shortcutInstance = $state<InstanceDto | null>(null);
+
+	const mrpackPanel = lazyComponent(
+		() => import("./MrpackExportModal.svelte"),
+		() => mrpackOpen,
+		(error) => {
+			mrpackOpen = false;
+			showErrorParsed(error);
+		},
+	);
+	const MrpackExportModal = $derived(mrpackPanel.component);
+	const shortcutPanel = lazyComponent(
+		() => import("./ShortcutModal.svelte"),
+		() => shortcutOpen && shortcutInstance !== null,
+		(error) => {
+			shortcutOpen = false;
+			showErrorParsed(error);
+		},
+	);
+	const ShortcutModal = $derived(shortcutPanel.component);
+
+	function preloadModals() {
+		void import("./MrpackExportModal.svelte").catch(() => {});
+		void import("./ShortcutModal.svelte").catch(() => {});
+	}
 
 	async function loadMenuComponent() {
 		if (MenuComponent) return;
@@ -151,6 +174,7 @@
 		ctxItems = buildInstanceMenu(instance);
 		ctxX = e.clientX;
 		ctxY = e.clientY;
+		preloadModals();
 
 		await loadMenuComponent();
 		ctxOpen = true;
@@ -161,13 +185,13 @@
 	<MenuComponent bind:open={ctxOpen} x={ctxX} y={ctxY} items={ctxItems} />
 {/if}
 
-{#if mrpackOpen}
+{#if mrpackOpen && MrpackExportModal}
 	{#key mrpackInstanceId}
 		<MrpackExportModal bind:open={mrpackOpen} id={mrpackInstanceId} />
 	{/key}
 {/if}
 
-{#if shortcutInstance}
+{#if shortcutInstance && ShortcutModal}
 	{#key shortcutInstance.uuid}
 		<ShortcutModal bind:open={shortcutOpen} instance={shortcutInstance} />
 	{/key}

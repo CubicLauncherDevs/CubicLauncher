@@ -89,6 +89,11 @@ export function hasDownloads(): boolean {
 	return downloads.size > 0;
 }
 
+export function isVersionDownloading(versionId: string): boolean {
+	const item = downloads.get(versionId);
+	return !!item && !item.done && !item.error;
+}
+
 export function getDownloadQueueItems(): DownloadQueueItem[] {
 	return [...downloads.values()];
 }
@@ -117,20 +122,25 @@ export function initDownloadQueueState(): void {
 	initialized = true;
 	destroyed = false;
 
-	getDownloadQueue().then((queue) => {
-		if (destroyed) return;
-		for (const item of queue) {
-			if (!downloads.has(item.version)) {
+	getDownloadQueue()
+		.then((queue) => {
+			if (destroyed) return;
+			for (const item of queue) {
+				if (downloads.has(item.version)) continue;
+				const failed =
+					typeof item.status === "object" ? item.status.error : null;
 				downloads.set(item.version, {
 					version: item.version,
 					activeType: null,
 					segs: emptySegs(),
-					done: item.status === "done",
-					error: null,
+					done: item.status === "done" || failed !== null,
+					error: failed,
 				});
 			}
-		}
-	});
+		})
+		.catch((error) => {
+			console.warn("Could not load download queue:", error);
+		});
 
 	unsubs.push(
 		onAppEvent("DEnqueue", (payload) => {

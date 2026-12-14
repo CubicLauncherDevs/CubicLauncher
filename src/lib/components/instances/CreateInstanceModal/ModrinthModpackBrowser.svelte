@@ -56,17 +56,17 @@
 		category: null,
 		gameVersion: null,
 	});
-	let gameVersions = $state<MinecraftVersion[]>([]);
+	let gameVersions = $state.raw<MinecraftVersion[]>([]);
 	let query = $state("");
-	let projects = $state<ModrinthProject[]>([]);
-	let items = $state<ModpackItem[]>([]);
+	let projects = $state.raw<ModrinthProject[]>([]);
+	let items = $state.raw<ModpackItem[]>([]);
 	let totalHits = $state(0);
 	let searching = $state(false);
 	let loadingMore = $state(false);
 	let offset = $state(0);
 	let selectedItem = $state<ModpackItem | null>(null);
 	let selectedPack = $state<ModrinthProject | null>(null);
-	let versions = $state<ModrinthVersion[]>([]);
+	let versions = $state.raw<ModrinthVersion[]>([]);
 	let selectedVersion = $state<string>("");
 	let loadingVersions = $state(false);
 	let installing = $state(false);

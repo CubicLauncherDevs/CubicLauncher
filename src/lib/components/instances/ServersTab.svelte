@@ -3,7 +3,7 @@
 	import { t } from "#lib/i18n/index.js";
 	import { InstState, type InstanceDto } from "#lib/types/types.js";
 	import { launchInstance } from "#lib/api/cubicApi.js";
-	import { isVersionDownloading } from "#lib/state/downloadState.svelte.js";
+	import { isVersionDownloading } from "#lib/state/downloadQueueState.svelte.js";
 	import {
 		getInstanceServers,
 		serverAction,

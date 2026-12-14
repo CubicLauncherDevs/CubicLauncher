@@ -12,6 +12,16 @@ export class LogRenderer {
 	private pool: HTMLDivElement[] = [];
 	private readonly maxPoolSize = 500;
 	private scrollTicking = false;
+	private frames = new Set<number>();
+
+	private scheduleFrame(callback: () => void) {
+		let frame = 0;
+		frame = requestAnimationFrame(() => {
+			this.frames.delete(frame);
+			callback();
+		});
+		this.frames.add(frame);
+	}
 
 	constructor(private state: LogState) {}
 
@@ -20,6 +30,9 @@ export class LogRenderer {
 	}
 
 	detach() {
+		for (const frame of this.frames) cancelAnimationFrame(frame);
+		this.frames.clear();
+		this.scrollTicking = false;
 		this.viewport = undefined;
 		this.pool.length = 0;
 	}
@@ -109,7 +122,7 @@ export class LogRenderer {
 		}
 		container.appendChild(frag);
 
-		requestAnimationFrame(() => {
+		this.scheduleFrame(() => {
 			if (!this.viewport) return;
 			this.updateMatches(false);
 			if (atBottom) {
@@ -143,7 +156,7 @@ export class LogRenderer {
 		}
 		container.appendChild(frag);
 
-		requestAnimationFrame(() => {
+		this.scheduleFrame(() => {
 			if (!this.viewport) return;
 			for (const div of inserted) {
 				div.classList.remove("new");
@@ -266,7 +279,7 @@ export class LogRenderer {
 	) {
 		if (!this.viewport || this.scrollTicking) return;
 		this.scrollTicking = true;
-		requestAnimationFrame(() => {
+		this.scheduleFrame(() => {
 			this.scrollTicking = false;
 			const atBottom = this.isAtBottom();
 			const unseen = atBottom ? 0 : this.computeUnseenCount();

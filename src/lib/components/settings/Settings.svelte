@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy } from "svelte";
+	import { onDestroy } from "svelte";
 	import { invoke } from "@tauri-apps/api/core";
 	import {
 		launcherStore,
@@ -94,7 +94,6 @@
 
 	function selectTab(id: string) {
 		currentTab = id;
-		if (id === "java") void refreshJreVendors();
 	}
 
 	async function handleInstallJre(version: number) {
@@ -179,9 +178,16 @@
 		availableThemes = await listThemes();
 	}
 
-	onMount(() => {
-		loadThemes();
-		refreshJreStatus();
+	const currentVersion = __APP_VERSION__;
+
+	let javaOpened = false;
+	$effect(() => {
+		if (currentTab !== "java") return;
+		if (!javaOpened) {
+			javaOpened = true;
+			void refreshJreStatus();
+			void refreshJreVendors();
+		}
 
 		const unsubEnqueue = onAppEvent("DEnqueue", (payload) => {
 			const v = (payload.data as { version: string }).version;
@@ -195,11 +201,11 @@
 			const match = v.match(/^jre-(\d+)$/);
 			if (match) {
 				jreActionStates[Number(match[1])] = undefined;
-				refreshJreStatus();
+				void refreshJreStatus();
 			}
 		});
 		const unsubJRE = onAppEvent("JREChanged", () => {
-			refreshJreStatus();
+			void refreshJreStatus();
 		});
 
 		return () => {
@@ -208,15 +214,12 @@
 			unsubJRE();
 		};
 	});
-	const currentVersion = __APP_VERSION__;
 
-	// The panel is mounted per opening: a Java runtime installed meanwhile shows
-	// up through the change event, not through a listener left in the background.
-	let javaOpened = false;
+	let themesLoaded = false;
 	$effect(() => {
-		if (currentTab === "java" && !javaOpened) {
-			javaOpened = true;
-			void refreshJreStatus();
+		if (currentTab === "launcher" && !themesLoaded) {
+			themesLoaded = true;
+			void loadThemes();
 		}
 	});
 

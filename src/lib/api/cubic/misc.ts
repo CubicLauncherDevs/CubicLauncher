@@ -11,22 +11,21 @@ export async function getInstanceScreenshotDir(
 	return await invoke<string>("get_instance_screenshot_dir", { instanceId });
 }
 
-export async function getDownloadQueue(): Promise<
-	{
-		version: string;
-		status: string;
-		current: number;
-		total: number;
-	}[]
-> {
+export type DownloadQueueStatus =
+	"pending" | "downloading" | "done" | { error: string };
+
+export interface DownloadQueueSnapshot {
+	version: string;
+	status: DownloadQueueStatus;
+	current: number;
+	total: number;
+}
+
+export async function getDownloadQueue(): Promise<DownloadQueueSnapshot[]> {
 	return (
-		(await invokeWithFallback<
-			{
-				version: string;
-				status: string;
-				current: number;
-				total: number;
-			}[]
-		>("get_download_queue", null)) ?? []
+		(await invokeWithFallback<DownloadQueueSnapshot[]>(
+			"get_download_queue",
+			null,
+		)) ?? []
 	);
 }

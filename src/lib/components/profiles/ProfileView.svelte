@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { tick } from "svelte";
+	import { onDestroy, tick } from "svelte";
 	import type { MinecraftUser } from "#lib/types/types.js";
 	import { launcherStore, showError } from "#lib/state/state.svelte.js";
 	import {
@@ -16,7 +16,7 @@
 	} from "#lib/api/launcherService.js";
 	import { t } from "#lib/i18n/index.js";
 	import { logout, switchUser, removeUser } from "#lib/api/cubicApi.js";
-	import AccountSetup from "#lib/components/layout/auth/AccountSetup.svelte";
+	import { lazyComponent } from "#lib/utils/lazyComponent.svelte.js";
 	import AddAccountCard from "#lib/components/layout/UserMenu/AddAccountCard.svelte";
 	import AccountListItem from "./AccountListItem.svelte";
 	import SkinCapeManager from "./SkinCapeManager.svelte";
@@ -39,10 +39,24 @@
 	let editingIdx = $state<number | null>(null);
 	let editingName = $state("");
 	let accountProvider = $state<AccountProvider | null>(null);
+	const accountSetupPanel = lazyComponent(
+		() => import("#lib/components/layout/auth/AccountSetup.svelte"),
+		() => accountProvider !== null,
+		(error) => {
+			accountProvider = null;
+			showError(t("errors.title"), String(error));
+		},
+	);
+	const AccountSetup = $derived(accountSetupPanel.component);
 	let accountTrigger: HTMLElement | null = null;
 	let removingUserUuid = $state<string | null>(null);
 	let selectedIdx = $state(launcherStore.settings.active_user_idx ?? 0);
 	let closing = $state(false);
+	let alive = true;
+
+	onDestroy(() => {
+		alive = false;
+	});
 
 	function handleClose() {
 		if (closing) return;
@@ -155,11 +169,11 @@
 
 		try {
 			const url = await fetchAvatarSrc(u.uuid, u.user_type);
-			if (avatars.get(key) !== url) {
+			if (alive && avatars.get(key) !== url) {
 				avatars.set(key, url);
 			}
 		} catch {
-			if (avatars.get(key) !== EMPTY_AVATAR) {
+			if (alive && avatars.get(key) !== EMPTY_AVATAR) {
 				avatars.set(key, EMPTY_AVATAR);
 			}
 		}
@@ -493,7 +507,7 @@
 	</div>
 </div>
 
-{#if accountProvider}
+{#if accountProvider && AccountSetup}
 	<AccountSetup
 		provider={accountProvider}
 		onsuccess={accountAdded}

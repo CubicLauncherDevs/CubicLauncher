@@ -67,10 +67,6 @@ import {
 import { applyTheme } from "./themeManager";
 import { createSaveQueue } from "#lib/utils/saveQueue.js";
 import {
-	initDownloadState,
-	destroyDownloadState,
-} from "#lib/state/downloadState.svelte.js";
-import {
 	initDownloadQueueState,
 	destroyDownloadQueueState,
 } from "#lib/state/downloadQueueState.svelte.js";
@@ -141,7 +137,6 @@ export function initEventListeners(mode: "main" | "logs" = "main"): void {
 	_listenerInitialized = true;
 
 	if (mode === "main") {
-		initDownloadState();
 		initDownloadQueueState();
 	}
 
@@ -258,7 +253,6 @@ export function destroyEventListeners(): void {
 		_unlistenAppEvent.then((u) => u()).catch(() => {});
 		_unlistenAppEvent = null;
 	}
-	destroyDownloadState();
 	destroyDownloadQueueState();
 	_refreshCallbacks.clear();
 	_listenerInitialized = false;

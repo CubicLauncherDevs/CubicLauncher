@@ -5,6 +5,7 @@
  */
 
 const TTL_MS = 5 * 60 * 1000;
+const MAX_ENTRIES = 32;
 
 /** Espera antes de la carga inicial: abrir y cerrar rápido no dispara requests. */
 export const SKIN_PROFILE_DEBOUNCE_MS = 250;
@@ -27,6 +28,12 @@ export function peekSkinProfile<T>(key: string): T | undefined {
 	return entry.value as T;
 }
 
+function pruneExpired(now: number): void {
+	for (const [key, entry] of entries) {
+		if (entry.expiresAt <= now) entries.delete(key);
+	}
+}
+
 export function loadSkinProfile<T>(
 	key: string,
 	load: () => Promise<T>,
@@ -46,7 +53,18 @@ export function loadSkinProfile<T>(
 		.then((value) => {
 			// Un error resuelto como null no debe quedar cacheado por cinco minutos.
 			if (value != null) {
-				entries.set(key, { value, expiresAt: Date.now() + TTL_MS });
+				const now = Date.now();
+				pruneExpired(now);
+				entries.delete(key);
+				entries.set(key, {
+					value,
+					expiresAt: now + TTL_MS,
+				});
+				while (entries.size > MAX_ENTRIES) {
+					const oldest = entries.keys().next().value;
+					if (oldest === undefined) break;
+					entries.delete(oldest);
+				}
 			}
 			return value;
 		})

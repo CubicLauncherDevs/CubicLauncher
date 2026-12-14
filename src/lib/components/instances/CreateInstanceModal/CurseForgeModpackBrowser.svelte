@@ -57,17 +57,17 @@
 		category: null,
 		gameVersion: null,
 	});
-	let gameVersions = $state<MinecraftVersion[]>([]);
+	let gameVersions = $state.raw<MinecraftVersion[]>([]);
 	let query = $state("");
-	let projects = $state<CurseForgeProject[]>([]);
-	let items = $state<ModpackItem[]>([]);
+	let projects = $state.raw<CurseForgeProject[]>([]);
+	let items = $state.raw<ModpackItem[]>([]);
 	let totalHits = $state(0);
 	let searching = $state(false);
 	let loadingMore = $state(false);
 	let offset = $state(0);
 	let selectedItem = $state<ModpackItem | null>(null);
 	let selectedPack = $state<CurseForgeProject | null>(null);
-	let versions = $state<CurseForgeFile[]>([]);
+	let versions = $state.raw<CurseForgeFile[]>([]);
 	let selectedVersion = $state<string>("");
 	let loadingVersions = $state(false);
 	let installing = $state(false);

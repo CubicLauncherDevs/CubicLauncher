@@ -170,6 +170,7 @@
 			selectedIcon,
 			newOverrides,
 		);
+		clearTimeout(savingTimer);
 		savingTimer = setTimeout(() => {
 			saving = false;
 		}, 1000);

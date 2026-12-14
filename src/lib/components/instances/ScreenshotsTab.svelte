@@ -9,7 +9,7 @@
 	import { observeThemeMetrics } from "#lib/utils/themeMetrics.js";
 
 	let { instance }: { instance: InstanceDto } = $props();
-	let screenshots = $state<string[]>([]);
+	let screenshots = $state.raw<string[]>([]);
 	let selectedImage = $state<string | null>(null);
 	let loading = $state(true);
 	let error = $state("");

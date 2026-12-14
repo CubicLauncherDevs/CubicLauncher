@@ -25,7 +25,7 @@
 		MinecraftVersion,
 		LoaderDisplayVersion,
 	} from "#lib/types/types.js";
-	import { isVersionDownloading } from "#lib/state/downloadState.svelte.js";
+	import { isVersionDownloading } from "#lib/state/downloadQueueState.svelte.js";
 	import { launcherStore } from "#lib/state/state.svelte.js";
 	import { t } from "#lib/i18n/index.js";
 	import Select from "../Select.svelte";
@@ -73,16 +73,16 @@
 	const showUnstable = $derived(launcherStore.settings.show_unstable_loaders);
 	const showSnapshots = $derived(launcherStore.settings.show_snapshots);
 	let loadingMojang = $state(false);
-	let vanillaCache = $state<MinecraftVersion[] | null>(null);
-	let allMcVersions = $state<string[]>([]);
-	let activeCatalog = $state<GroupedLoaderVersions | null>(null);
+	let vanillaCache = $state.raw<MinecraftVersion[] | null>(null);
+	let allMcVersions = $state.raw<string[]>([]);
+	let activeCatalog = $state.raw<GroupedLoaderVersions | null>(null);
 	const mcVersions = $derived(
 		loaderTab === "optifine" && !showUnstable
 			? (activeCatalog?.stableGameVersions ?? [])
 			: allMcVersions,
 	);
 	let selectedMcVersion = $state("");
-	let loaderItems = $state<LoaderDisplayVersion[]>([]);
+	let loaderItems = $state.raw<LoaderDisplayVersion[]>([]);
 	let loadingMinecraft = $state(false);
 	let loadingLoader = $state(false);
 	let mcLoadId = 0;

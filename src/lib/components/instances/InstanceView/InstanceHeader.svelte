@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { t } from "#lib/i18n/index.js";
 	import { invoke } from "@tauri-apps/api/core";
-	import { onMount } from "svelte";
-	import { SvelteSet } from "svelte/reactivity";
+	import { onDestroy, onMount } from "svelte";
+	import { SvelteMap, SvelteSet } from "svelte/reactivity";
 	import type { Snippet } from "svelte";
 	import { subscribeLogPreview } from "#lib/api/logStream.js";
 	import type { InstanceDto } from "#lib/types/types.js";
@@ -83,6 +83,11 @@
 	// re-rendered the whole header on each one, next to Minecraft's CPU use.
 	let lastLog: LiveTextState = { el: null, title: "title" };
 	const lockedActions = new SvelteSet<string>();
+	const actionTimers = new SvelteMap<string, ReturnType<typeof setTimeout>>();
+	onDestroy(() => {
+		for (const timer of actionTimers.values()) clearTimeout(timer);
+		actionTimers.clear();
+	});
 	onMount(() => {
 		const update = () => {
 			visible = !document.hidden;
@@ -129,9 +134,11 @@
 
 		lockedActions.add(key);
 		action();
-		window.setTimeout(() => {
+		const timer = setTimeout(() => {
+			actionTimers.delete(key);
 			lockedActions.delete(key);
 		}, 350);
+		actionTimers.set(key, timer);
 	}
 </script>
 

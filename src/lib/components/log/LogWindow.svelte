@@ -16,7 +16,7 @@
 	import LogHeader from "./LogHeader.svelte";
 	import LogControls from "./LogControls.svelte";
 	import LogViewport from "./LogViewport.svelte";
-	import CrashAnalysisView from "#lib/components/instances/InstanceView/CrashAnalysis.svelte";
+	import { lazyComponent } from "#lib/utils/lazyComponent.svelte.js";
 	import {
 		analyzeInstanceCrash,
 		type CrashAnalysis,
@@ -40,6 +40,14 @@
 	const log = new LogState();
 	const renderer = new LogRenderer(log);
 	log.setRenderer(renderer);
+
+	const crashAnalysisPanel = lazyComponent(
+		() =>
+			import("#lib/components/instances/InstanceView/CrashAnalysis.svelte"),
+		() => crashMode,
+		(error) => showError(t("errors.title"), String(error)),
+	);
+	const CrashAnalysisView = $derived(crashAnalysisPanel.component);
 
 	const activeUser = $derived(
 		launcherStore.settings.user[launcherStore.settings.active_user_idx],
@@ -177,6 +185,7 @@
 		document.addEventListener("keydown", handleGlobalKeydown);
 
 		return () => {
+			analysisRequest++;
 			stop();
 			document.removeEventListener("keydown", handleGlobalKeydown);
 			renderer.detach();
@@ -216,7 +225,7 @@
 		/>
 	</LogHeader>
 
-	{#if crashMode}
+	{#if crashMode && CrashAnalysisView}
 		<div class="crash-panel" bind:this={crashPanel}>
 			<CrashAnalysisView
 				{analysis}

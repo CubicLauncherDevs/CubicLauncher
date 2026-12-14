@@ -12,7 +12,8 @@
 	} from "#lib/api/launcherService.js";
 	import { t } from "#lib/i18n/index.js";
 	import Icon from "#lib/icons/Icon.svelte";
-	import ModpackUpdateModal from "./ModpackUpdateModal.svelte";
+	import { showError } from "#lib/state/state.svelte.js";
+	import { lazyComponent } from "#lib/utils/lazyComponent.svelte.js";
 
 	let { id, busy = false }: { id: string; busy?: boolean } = $props();
 	let pack = $state<PackSummary | null>(null);
@@ -23,6 +24,20 @@
 	let reloadPending = $state(false);
 	let generation = 0;
 	let disposed = false;
+
+	const updatePanel = lazyComponent(
+		() => import("./ModpackUpdateModal.svelte"),
+		() => updateOpen && pack !== null,
+		(error) => {
+			updateOpen = false;
+			showError(t("errors.title"), String(error));
+		},
+	);
+	const ModpackUpdateModal = $derived(updatePanel.component);
+
+	function preloadUpdateModal() {
+		void import("./ModpackUpdateModal.svelte").catch(() => {});
+	}
 	onDestroy(() => {
 		disposed = true;
 		generation++;
@@ -156,6 +171,8 @@
 				title={t("modpack.update")}
 				aria-label={t("modpack.update")}
 				disabled={busy || changing || loading}
+				onpointerenter={preloadUpdateModal}
+				onfocus={preloadUpdateModal}
 				onclick={() => (updateOpen = true)}
 			>
 				<Icon name="ui:refresh" size={14} />
@@ -175,7 +192,7 @@
 		{/if}
 	</div>
 {/if}
-{#if updateOpen && pack}
+{#if updateOpen && pack && ModpackUpdateModal}
 	<div use:portal>
 		<ModpackUpdateModal
 			bind:open={updateOpen}

@@ -26,8 +26,8 @@
 	} from "#lib/utils/skinModel.js";
 	import Icon from "#lib/icons/Icon.svelte";
 	import SkinPreview from "./SkinPreview.svelte";
+	import { lazyComponent } from "#lib/utils/lazyComponent.svelte.js";
 	import CapeList from "./CapeList.svelte";
-	import SkinCatalogModal from "./SkinCatalogModal.svelte";
 	import type { CatalogSkin } from "#lib/api/mosaicarySkins.js";
 	import { catalogViewUrl } from "#lib/api/mosaicarySkins.js";
 	import type {
@@ -72,6 +72,20 @@
 
 	let pendingSkin = $state<PendingSkin | null>(null);
 	let catalogOpen = $state(false);
+
+	const catalogPanel = lazyComponent(
+		() => import("./SkinCatalogModal.svelte"),
+		() => catalogOpen,
+		(error) => {
+			catalogOpen = false;
+			showError(t("errors.title"), String(error));
+		},
+	);
+	const SkinCatalogModal = $derived(catalogPanel.component);
+
+	function preloadCatalog() {
+		void import("./SkinCatalogModal.svelte").catch(() => {});
+	}
 
 	// Manda la skin pendiente; si no hay, la activa.
 	const detectedModel = $derived(
@@ -484,6 +498,8 @@
 				<button
 					type="button"
 					class="upload-cta catalog-cta"
+					onpointerenter={preloadCatalog}
+					onfocus={preloadCatalog}
 					onclick={() => (catalogOpen = true)}
 					disabled={processing}
 					title={t("userMenu.skinCape.catalog.title")}
@@ -524,7 +540,12 @@
 			onSelect={handleSelectCape}
 		/>
 
-		<SkinCatalogModal bind:open={catalogOpen} onPick={handleCatalogPick} />
+		{#if SkinCatalogModal}
+			<SkinCatalogModal
+				bind:open={catalogOpen}
+				onPick={handleCatalogPick}
+			/>
+		{/if}
 	{/if}
 </div>
 

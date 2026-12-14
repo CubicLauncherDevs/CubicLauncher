@@ -15,38 +15,48 @@ export interface McVersions {
 
 export type LoaderVersions = Map<string, Set<string>>;
 
-const state = $state<{
-	rawVersions: string[] | null;
-	mcVersions: McVersions | null;
-	loaderVersions: LoaderVersions | null;
-	loading: boolean;
-	loaded: boolean;
-	error: string | null;
-}>({
-	rawVersions: null,
-	mcVersions: null,
-	loaderVersions: null,
-	loading: false,
-	loaded: false,
-	error: null,
-});
+let rawVersions = $state.raw<string[] | null>(null);
+let mcVersions = $state.raw<McVersions | null>(null);
+let loaderVersions = $state.raw<LoaderVersions | null>(null);
+let loading = $state(false);
+let loaded = $state(false);
+let error = $state<string | null>(null);
 
-export const versionsState = state;
+export const versionsState = {
+	get rawVersions() {
+		return rawVersions;
+	},
+	get mcVersions() {
+		return mcVersions;
+	},
+	get loaderVersions() {
+		return loaderVersions;
+	},
+	get loading() {
+		return loading;
+	},
+	get loaded() {
+		return loaded;
+	},
+	get error() {
+		return error;
+	},
+};
 
 let loadPromise: Promise<void> | null = null;
 let revision = 0;
 
 export async function loadInstalledVersions(force = false): Promise<void> {
 	if (force) invalidateInstalledVersions();
-	if (state.loading) {
+	if (loading) {
 		return loadPromise ?? Promise.resolve();
 	}
-	if (state.loaded && !force) {
+	if (loaded && !force) {
 		return Promise.resolve();
 	}
 
-	state.loading = true;
-	state.error = null;
+	loading = true;
+	error = null;
 
 	loadPromise = (async () => {
 		try {
@@ -56,17 +66,17 @@ export async function loadInstalledVersions(force = false): Promise<void> {
 				const requestedRevision = revision;
 				const raw = await getInstalledVersions();
 				if (requestedRevision !== revision) continue;
-				state.rawVersions = raw;
-				state.mcVersions = getInstalledMcVersions(raw);
-				state.loaderVersions = getInstalledLoaderVersions(raw);
-				state.loaded = true;
+				rawVersions = raw;
+				mcVersions = getInstalledMcVersions(raw);
+				loaderVersions = getInstalledLoaderVersions(raw);
+				loaded = true;
 				break;
 			}
 		} catch (e) {
-			state.error = e instanceof Error ? e.message : String(e);
-			state.loaded = false;
+			error = e instanceof Error ? e.message : String(e);
+			loaded = false;
 		} finally {
-			state.loading = false;
+			loading = false;
 			loadPromise = null;
 		}
 	})();
@@ -76,9 +86,9 @@ export async function loadInstalledVersions(force = false): Promise<void> {
 
 export function invalidateInstalledVersions(): void {
 	revision++;
-	state.loaded = false;
+	loaded = false;
 }
 
 export function isVersionInstalled(versionId: string): boolean {
-	return state.rawVersions ? state.rawVersions.includes(versionId) : false;
+	return rawVersions ? rawVersions.includes(versionId) : false;
 }

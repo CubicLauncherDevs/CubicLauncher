@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { tick, type Component } from "svelte";
 	import { deleteInst, getActiveUser } from "#lib/api/launcherService.js";
 	import { pinInstance } from "#lib/api/cubicApi.js";
-	import { launcherStore } from "#lib/state/state.svelte.js";
+	import { launcherStore, showError } from "#lib/state/state.svelte.js";
 	import { fetchAvatarSrc } from "#lib/state/avatarCache.svelte.js";
 	import type { InstanceDto } from "#lib/types/types.js";
 	import { t } from "#lib/i18n/index.js";
@@ -12,7 +13,6 @@
 	import InstanceItem from "./InstanceItem.svelte";
 	import UserProfile from "./UserProfile.svelte";
 	import DeleteInstanceModal from "./DeleteInstanceModal.svelte";
-	import SidebarContextMenu from "./SidebarContextMenu.svelte";
 
 	interface Props {
 		selectedInstance: InstanceDto | null;
@@ -34,9 +34,49 @@
 		onselectinstance,
 	}: Props = $props();
 
+	type SidebarContextMenuProps = {
+		onedit: (instance: InstanceDto) => void;
+		ondelete: (instance: InstanceDto) => void;
+		onpin: (instance: InstanceDto, pinned: boolean) => Promise<void>;
+	};
+
+	type SidebarContextMenuExports = {
+		openContextMenu: (e: MouseEvent) => Promise<void>;
+	};
+
 	let showDeleteModal = $state(false);
 	let instanceToActOn = $state<InstanceDto | null>(null);
-	let ctxMenu = $state<ReturnType<typeof SidebarContextMenu> | undefined>();
+	let ctxMenu = $state<SidebarContextMenuExports | undefined>();
+	let ContextMenuComponent = $state.raw<Component<
+		SidebarContextMenuProps,
+		SidebarContextMenuExports
+	> | null>(null);
+	let contextMenuPromise: Promise<void> | null = null;
+
+	async function loadContextMenu(): Promise<boolean> {
+		if (ContextMenuComponent) return true;
+		contextMenuPromise ??= import("./SidebarContextMenu.svelte")
+			.then((module) => {
+				ContextMenuComponent = module.default;
+			})
+			.catch((error) => {
+				contextMenuPromise = null;
+				throw error;
+			});
+		try {
+			await contextMenuPromise;
+			await tick();
+			return true;
+		} catch (error) {
+			showError(t("errors.title"), String(error));
+			return false;
+		}
+	}
+
+	async function openContextMenu(e: MouseEvent) {
+		e.preventDefault();
+		if (await loadContextMenu()) await ctxMenu?.openContextMenu(e);
+	}
 
 	// `getActiveUser` only returns the settings entry as is; deriving over the
 	// function would produce a new snapshot on every render pass.
@@ -108,7 +148,7 @@
 			role="region"
 			aria-label={t("sidebar.yourInstances")}
 			aria-busy={launcherStore.instancesLoading}
-			oncontextmenu={(e) => ctxMenu?.openContextMenu(e)}
+			oncontextmenu={(e) => void openContextMenu(e)}
 		>
 			<span class="section-label">{t("sidebar.yourInstances")}</span>
 			<div class="instance-list" data-tutorial="instance-list">
@@ -221,12 +261,15 @@
 	onconfirm={handleDelete}
 />
 
-<SidebarContextMenu
-	bind:this={ctxMenu}
-	onedit={(instance) => onopeneditinstance?.(instance)}
-	ondelete={(instance) => openDeleteModal(instance)}
-	onpin={async (instance, pinned) => await pinInstance(instance.uuid, pinned)}
-/>
+{#if ContextMenuComponent}
+	<ContextMenuComponent
+		bind:this={ctxMenu}
+		onedit={(instance) => onopeneditinstance?.(instance)}
+		ondelete={(instance) => openDeleteModal(instance)}
+		onpin={async (instance, pinned) =>
+			await pinInstance(instance.uuid, pinned)}
+	/>
+{/if}
 
 <style>
 	.sidebar-title {

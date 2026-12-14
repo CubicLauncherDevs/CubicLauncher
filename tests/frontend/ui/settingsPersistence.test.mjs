@@ -19,8 +19,6 @@ export const initDiscordPresence=()=>{};
 export const shutdownDiscordPresence=()=>{};
 export const launchInstance=()=>{};
 export const applyTheme=()=>{};
-export const initDownloadState=()=>{};
-export const destroyDownloadState=()=>{};
 export const initDownloadQueueState=()=>{};
 export const destroyDownloadQueueState=()=>{};
 export const loadInstalledVersions=()=>{};

@@ -1,8 +1,19 @@
 import { getModrinthVersionsByHashes } from "#lib/api/cubicApi.js";
 import type { ModDto } from "#lib/types/types.js";
 
+const MAX_CACHE_ENTRIES = 1024;
 const curseforgeToModrinth = new Map<string, string>();
 const hashToModrinth = new Map<string, string | null>();
+
+function cacheSet<K, V>(cache: Map<K, V>, key: K, value: V): void {
+	cache.delete(key);
+	cache.set(key, value);
+	while (cache.size > MAX_CACHE_ENTRIES) {
+		const oldest = cache.keys().next().value;
+		if (oldest === undefined) break;
+		cache.delete(oldest);
+	}
+}
 
 function validSha1(value: string | null | undefined): string | null {
 	const hash = value?.toLowerCase();
@@ -23,7 +34,7 @@ async function lookupHashes(hashes: string[]): Promise<void> {
 	const result = await getModrinthVersionsByHashes(missing).catch(() => null);
 	if (!result) return;
 	for (const hash of missing) {
-		hashToModrinth.set(hash, result[hash]?.project_id ?? null);
+		cacheSet(hashToModrinth, hash, result[hash]?.project_id ?? null);
 	}
 }
 
@@ -42,7 +53,7 @@ async function curseforgeProjectForHashes(
 	for (const hash of hashes) {
 		const projectId = hashToModrinth.get(hash);
 		if (projectId) {
-			curseforgeToModrinth.set(curseforgeProjectId, projectId);
+			cacheSet(curseforgeToModrinth, curseforgeProjectId, projectId);
 			return projectId;
 		}
 	}

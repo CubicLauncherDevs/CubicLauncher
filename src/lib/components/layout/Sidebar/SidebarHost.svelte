@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from "svelte";
 	import { fade } from "svelte/transition";
 	import type { InstanceDto } from "#lib/types/types.js";
 	import { t } from "#lib/i18n/index.js";
@@ -84,6 +85,7 @@
 	let sidebarResizePassed = false;
 	let transitioning = $state(false);
 	let sidebarToggled = $state(false);
+	let transitioningTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const sidebarCurrentWidth = $derived(sidebarDragWidth ?? sidebarWidth);
 	const sidebarCompact = $derived(
@@ -121,19 +123,25 @@
 		);
 	});
 
+	function startTransition() {
+		clearTimeout(transitioningTimer);
+		transitioning = true;
+		transitioningTimer = setTimeout(() => {
+			transitioningTimer = undefined;
+			transitioning = false;
+		}, sidebarTransitionMs);
+	}
+
 	function toggleSidebar() {
 		if (transitioning || sidebarResizing) return;
 		sidebarToggled = true;
-		transitioning = true;
+		startTransition();
 		if (sidebarWidth <= SIDEBAR_MIN_WIDTH) {
 			sidebarWidth = sidebarLastExpandedWidth;
 		} else {
 			sidebarLastExpandedWidth = clampSidebarExpandedWidth(sidebarWidth);
 			sidebarWidth = SIDEBAR_MIN_WIDTH;
 		}
-		setTimeout(() => {
-			transitioning = false;
-		}, sidebarTransitionMs);
 	}
 
 	function sidebarResizeStart(startWidth: number) {
@@ -152,12 +160,11 @@
 			sidebarLastExpandedWidth = clampSidebarExpandedWidth(previous);
 		}
 		sidebarToggled = true;
-		transitioning = true;
+		startTransition();
 		sidebarWidth = SIDEBAR_MIN_WIDTH;
-		setTimeout(() => {
-			transitioning = false;
-		}, sidebarTransitionMs);
 	}
+
+	onDestroy(() => clearTimeout(transitioningTimer));
 
 	function sidebarResizeTo(width: number): boolean {
 		const origin = sidebarDragOrigin;

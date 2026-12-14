@@ -34,7 +34,7 @@
 	} from "#lib/utils/skinModel.js";
 	import Icon from "#lib/icons/Icon.svelte";
 	import Skin3dViewer from "./Skin3dViewer.svelte";
-	import SkinCatalogModal from "./SkinCatalogModal.svelte";
+	import { lazyComponent } from "#lib/utils/lazyComponent.svelte.js";
 
 	let { uuid }: { uuid: string } = $props();
 
@@ -61,6 +61,20 @@
 		previewUrl: string;
 	} | null>(null);
 	let catalogOpen = $state(false);
+
+	const catalogPanel = lazyComponent(
+		() => import("./SkinCatalogModal.svelte"),
+		() => catalogOpen,
+		(error) => {
+			catalogOpen = false;
+			showError(t("errors.title"), String(error));
+		},
+	);
+	const SkinCatalogModal = $derived(catalogPanel.component);
+
+	function preloadCatalog() {
+		void import("./SkinCatalogModal.svelte").catch(() => {});
+	}
 
 	const previewSkinUrl = $derived(
 		pendingSkin?.previewUrl ??
@@ -311,6 +325,8 @@
 			<button
 				type="button"
 				class="upload-cta catalog-cta"
+				onpointerenter={preloadCatalog}
+				onfocus={preloadCatalog}
 				onclick={() => (catalogOpen = true)}
 				disabled={processing}
 				title={t("userMenu.skinCape.catalog.title")}
@@ -337,7 +353,9 @@
 	</button>
 	<p class="help-text">{t("userMenu.cubicAuthSkin.refreshHint")}</p>
 
-	<SkinCatalogModal bind:open={catalogOpen} onPick={pickFromCatalog} />
+	{#if SkinCatalogModal}
+		<SkinCatalogModal bind:open={catalogOpen} onPick={pickFromCatalog} />
+	{/if}
 </section>
 
 <style>

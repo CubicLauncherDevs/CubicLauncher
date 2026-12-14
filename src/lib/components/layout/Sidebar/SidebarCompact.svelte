@@ -53,6 +53,8 @@
 
 	let showDeleteModal = $state(false);
 	let instanceToActOn = $state<InstanceDto | null>(null);
+	let destroyed = false;
+	let idleHandle: number | undefined;
 	let activeUser = $derived(getActiveUser());
 	let activeDownloads = $derived(getActiveDownloadCount());
 
@@ -103,6 +105,13 @@
 	});
 
 	onDestroy(() => {
+		destroyed = true;
+		if (idleHandle !== undefined) {
+			if (typeof cancelIdleCallback !== "undefined")
+				cancelIdleCallback(idleHandle);
+			else window.clearTimeout(idleHandle);
+			idleHandle = undefined;
+		}
 		for (const id of downloadNotifications.values()) removeNotification(id);
 	});
 
@@ -187,14 +196,15 @@
 	}
 
 	function prefetchCompactOverlays() {
+		const run = () => {
+			idleHandle = undefined;
+			if (destroyed) return;
+			loadContextMenu().then(() => loadTooltip());
+		};
 		if (typeof requestIdleCallback !== "undefined") {
-			requestIdleCallback(() => {
-				loadContextMenu().then(() => loadTooltip());
-			});
+			idleHandle = requestIdleCallback(run);
 		} else {
-			setTimeout(() => {
-				loadContextMenu().then(() => loadTooltip());
-			}, 200);
+			idleHandle = window.setTimeout(run, 200);
 		}
 	}
 

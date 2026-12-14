@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { onMount, onDestroy, tick } from "svelte";
 	import { t } from "#lib/i18n/index.js";
-	import { launcherStore } from "#lib/state/state.svelte.js";
+	import { launcherStore, showError } from "#lib/state/state.svelte.js";
+	import { lazyComponent } from "#lib/utils/lazyComponent.svelte.js";
 	import { saveSettings } from "#lib/api/launcherService.js";
 	import CloseIcon from "#lib/icons/CloseIcon.svelte";
 	import TutorialTipContent from "./TutorialTipContent.svelte";
 	import TutorialTipFooter from "./TutorialTipFooter.svelte";
 	import ModalBase from "../ModalBase.svelte";
-	import AccountSetup from "../auth/AccountSetup.svelte";
 	import {
 		ACCOUNT_PROVIDERS,
 		type AccountProvider,
@@ -79,6 +79,15 @@
 	let showSkipConfirmation = $state(false);
 	let skipping = $state(false);
 	let accountProvider = $state<AccountProvider | null>(null);
+	const accountSetupPanel = lazyComponent(
+		() => import("../auth/AccountSetup.svelte"),
+		() => accountProvider !== null,
+		(error) => {
+			accountProvider = null;
+			showError(t("errors.title"), String(error));
+		},
+	);
+	const AccountSetup = $derived(accountSetupPanel.component);
 	const isAccountStep = $derived(steps[currentStep]?.key === "slide2");
 	const activeUser = $derived(
 		launcherStore.settings.user[launcherStore.settings.active_user_idx],
@@ -360,7 +369,7 @@
 		{/if}
 	</div>
 
-	{#if accountProvider}
+	{#if accountProvider && AccountSetup}
 		<AccountSetup
 			provider={accountProvider}
 			onclose={() => (accountProvider = null)}
