@@ -1,6 +1,12 @@
 use tauri::WebviewUrl;
 use tauri::utils::config::{Config, WindowConfig};
 
+// En macOS cada generate_context! define _EMBED_INFO_PLIST; dos expansiones en
+// el mismo crate rompen el enlace.
+pub(crate) fn generate_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
 pub(crate) fn secondary_window_config(
     config: &Config,
     label: &str,

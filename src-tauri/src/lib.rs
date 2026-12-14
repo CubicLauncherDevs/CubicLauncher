@@ -39,7 +39,7 @@ fn spawn_shortcut_launch(app: tauri::AppHandle, uuid: String) {
 pub fn run() {
     crash::mark_phase(crash::StartupPhase::TauriBuild);
     let startup_launch = core::cli::launch_instance_id(std::env::args_os());
-    let mut context = tauri::generate_context!();
+    let mut context = core::webview::generate_context();
 
     {
         let plugins = &mut context.config_mut().plugins.0;

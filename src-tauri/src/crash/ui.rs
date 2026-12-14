@@ -219,7 +219,7 @@ pub(crate) fn run_crash_window(
     let app_handler = app.clone();
     let data_handler = data.clone();
 
-    let mut context = tauri::generate_context!();
+    let mut context = crate::core::webview::generate_context();
     context.config_mut().app.with_global_tauri = true;
     let app = tauri::Builder::default()
         .manage(state)
