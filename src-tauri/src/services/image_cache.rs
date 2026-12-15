@@ -7,18 +7,21 @@
 use crate::core::PathManager;
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fmt::Write as FmtWrite;
 use std::io::Write as IoWrite;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 const HASH_BYTES: usize = 8;
 const MAX_CACHE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_CACHE_ENTRIES: usize = 512;
+const PRUNE_INTERVAL: Duration = Duration::from_secs(60);
 
-// La poda recorre el mismo directorio donde otra escritura tiene su temporal.
-static CACHE_WRITE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+// Serializa escrituras y podas del mismo árbol de archivos temporales.
+static CACHE_STATE: LazyLock<Mutex<HashMap<PathBuf, Instant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub(crate) fn store(kind: &str, bytes: &[u8], extension: &str) -> Result<PathBuf, String> {
     let dir = PathManager::get().cache_subdir(kind);
@@ -26,7 +29,7 @@ pub(crate) fn store(kind: &str, bytes: &[u8], extension: &str) -> Result<PathBuf
 }
 
 pub(crate) fn store_in(dir: &Path, bytes: &[u8], extension: &str) -> Result<PathBuf, String> {
-    let _guard = CACHE_WRITE_LOCK.lock();
+    let mut last_prune = CACHE_STATE.lock();
     if bytes.is_empty() {
         return Err("La imagen está vacía".to_string());
     }
@@ -44,14 +47,17 @@ pub(crate) fn store_in(dir: &Path, bytes: &[u8], extension: &str) -> Result<Path
     temporary
         .write_all(bytes)
         .map_err(|e| format!("No se pudo escribir la imagen: {e}"))?;
-    temporary
-        .as_file()
-        .sync_all()
-        .map_err(|e| format!("No se pudo sincronizar la imagen: {e}"))?;
 
     match temporary.persist(&destination) {
         Ok(_) => {
-            prune(dir);
+            let now = Instant::now();
+            if last_prune
+                .get(dir)
+                .is_none_or(|last| now.duration_since(*last) >= PRUNE_INTERVAL)
+            {
+                last_prune.insert(dir.to_path_buf(), now);
+                prune(dir);
+            }
             Ok(destination)
         }
         // Otra escritura con el mismo contenido ganó la carrera.

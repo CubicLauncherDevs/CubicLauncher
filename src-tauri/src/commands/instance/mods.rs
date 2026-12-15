@@ -2,15 +2,156 @@ use crate::core::errors::InstanceError;
 use crate::core::event_bus;
 use crate::core::validate_filename;
 use crate::services::{
-    AddonManager, AddonMetaNoIcon, InstanceManager, ModSource, PackCacheEntry, PackFullCacheEntry,
-    compute_file_sha1, file_fingerprint, icon_protocol, read_all_full_pack_cache,
+    AddonManager, AddonMetaNoIcon, InstanceHandle, InstanceManager, ModSource, PackCacheEntry,
+    PackFullCacheEntry, compute_file_sha1, file_fingerprint, icon_protocol,
+    read_all_full_pack_cache,
 };
+use futures::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+use tokio::sync::Semaphore;
 use tracing::{error, info, warn};
 
 use super::launch::validate_uuid;
+
+pub(super) static DISK_WORKERS: Semaphore = Semaphore::const_new(4);
+static ENRICHING: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+pub(super) struct EnrichmentGuard(PathBuf);
+impl EnrichmentGuard {
+    pub(super) fn acquire(path: &Path) -> Option<Self> {
+        ENRICHING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(path.to_path_buf())
+            .then(|| Self(path.to_path_buf()))
+    }
+}
+impl Drop for EnrichmentGuard {
+    fn drop(&mut self) {
+        ENRICHING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PackKind {
+    Resourcepacks,
+    Shaderpacks,
+}
+
+impl PackKind {
+    fn parse_full(self, path: &Path) -> (Option<AddonMetaNoIcon>, Option<Arc<String>>) {
+        match self {
+            Self::Resourcepacks => AddonManager::get_resourcepack_info_full(path),
+            Self::Shaderpacks => AddonManager::get_shaderpack_info_full(path),
+        }
+    }
+
+    fn event(self, id: String) -> event_bus::AppEvent {
+        match self {
+            Self::Resourcepacks => event_bus::AppEvent::ResourcepacksEnriched { id: id.into() },
+            Self::Shaderpacks => event_bus::AppEvent::ShaderpacksEnriched { id: id.into() },
+        }
+    }
+}
+
+struct PackFileEntry {
+    path: PathBuf,
+    filename: String,
+    size: u64,
+    fingerprint: u64,
+}
+
+struct PackEnrichment {
+    kind: PackKind,
+    handle: InstanceHandle,
+    pack_subdir: &'static str,
+    expected_dir: PathBuf,
+    cache_path: PathBuf,
+    global_fp: u64,
+    entries: Vec<PackFileEntry>,
+    guard: EnrichmentGuard,
+}
+
+impl PackEnrichment {
+    async fn run(self, id: String) {
+        let PackEnrichment {
+            kind,
+            handle,
+            pack_subdir,
+            expected_dir,
+            cache_path,
+            global_fp,
+            entries,
+            guard,
+        } = self;
+        let parsed: Vec<_> = stream::iter(entries)
+            .map(|entry| async move {
+                let permit = DISK_WORKERS.acquire().await.ok()?;
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    let sha1 = compute_file_sha1(&entry.path).unwrap_or_default();
+                    let (meta, icon) = kind.parse_full(&entry.path);
+                    let value = PackFullCacheEntry {
+                        sha1,
+                        metadata: meta,
+                        icon: icon.map(|s| (*s).clone()),
+                        source: ModSource::Local,
+                    };
+                    (entry.filename, entry.fingerprint, value)
+                })
+                .await
+                .ok()
+            })
+            .buffer_unordered(4)
+            .filter_map(|value| async { value })
+            .collect()
+            .await;
+
+        let Ok(files_guard) = handle.try_lock_files() else {
+            return;
+        };
+        if handle.get_instance_dir().await.join(pack_subdir) != expected_dir {
+            return;
+        }
+        let _ = tokio::task::spawn_blocking(move || {
+            let _files_guard = files_guard;
+            let mut results = parsed;
+            let mut repo = ablage::Repo::open(&cache_path);
+            for (filename, fingerprint, entry) in &mut results {
+                preserve_pack_source(entry, &repo, filename);
+                if let Ok(data) = postcard::to_stdvec(entry) {
+                    repo.put(
+                        filename.clone(),
+                        ablage::Entry {
+                            version: 1,
+                            fingerprint: *fingerprint,
+                            data,
+                        },
+                    );
+                }
+            }
+            repo.put(
+                "__global",
+                ablage::Entry {
+                    version: 1,
+                    fingerprint: global_fp,
+                    data: global_fp.to_le_bytes().to_vec(),
+                },
+            );
+            let _ = repo.flush();
+        })
+        .await;
+
+        drop(guard);
+        event_bus::emit(kind.event(id));
+    }
+}
 
 #[derive(serde::Serialize)]
 pub struct ModDto {
@@ -248,16 +389,9 @@ pub async fn get_instance_resourcepacks(id: String) -> Result<Vec<ModDto>, Strin
     }
     let resourcepacks_dir = instance_dir.join(pack_dir);
 
-    struct FileEntry {
-        path: PathBuf,
-        filename: String,
-        size: u64,
-        fingerprint: u64,
-    }
-
     let entries = tokio::task::spawn_blocking({
         let d = resourcepacks_dir.clone();
-        move || -> Vec<FileEntry> {
+        move || -> Vec<PackFileEntry> {
             let dir = match std::fs::read_dir(&d) {
                 Ok(d) => d,
                 Err(_) => return Vec::new(),
@@ -276,7 +410,7 @@ pub async fn get_instance_resourcepacks(id: String) -> Result<Vec<ModDto>, Strin
                     let mtime = meta.modified().ok()?;
                     let size = meta.len();
                     let fingerprint = file_fingerprint(&filename, &mtime, size);
-                    Some(FileEntry {
+                    Some(PackFileEntry {
                         path,
                         filename,
                         size,
@@ -402,69 +536,23 @@ pub async fn get_instance_resourcepacks(id: String) -> Result<Vec<ModDto>, Strin
         id
     );
 
-    let id2 = id.clone();
-    let cache_path2 = cache_path.clone();
-    let pack_dir_task = pack_dir.to_string();
-    tokio::spawn(async move {
-        let handles: Vec<_> = entries
-            .into_iter()
-            .map(|e| {
-                let path = e.path.clone();
-                let filename = e.filename.clone();
-                let fingerprint = e.fingerprint;
-                tokio::task::spawn_blocking(move || -> (String, u64, PackFullCacheEntry) {
-                    let sha1 = compute_file_sha1(&path).unwrap_or_default();
-                    let (meta, icon) = AddonManager::get_resourcepack_info_full(&path);
-                    let icon_str = icon.map(|s| (*s).clone());
-                    let entry = PackFullCacheEntry {
-                        sha1: sha1.clone(),
-                        metadata: meta,
-                        icon: icon_str,
-                        source: ModSource::Local,
-                    };
-                    (filename, fingerprint, entry)
-                })
-            })
-            .collect();
-
-        let mut results: Vec<_> = futures::future::join_all(handles)
-            .await
-            .into_iter()
-            .filter_map(|r| r.ok())
-            .collect();
-
-        let Ok(_files_guard) = handle.try_lock_files() else {
-            return;
-        };
-        if handle.get_instance_dir().await.join(&pack_dir_task) != resourcepacks_dir {
-            return;
-        }
-        let mut repo = ablage::Repo::open(&cache_path2);
-        for (filename, fingerprint, entry) in &mut results {
-            preserve_pack_source(entry, &repo, filename);
-            if let Ok(data) = postcard::to_stdvec(entry) {
-                repo.put(
-                    filename.clone(),
-                    ablage::Entry {
-                        version: 1,
-                        fingerprint: *fingerprint,
-                        data,
-                    },
-                );
+    if let Some(guard) = EnrichmentGuard::acquire(&resourcepacks_dir) {
+        let id2 = id.clone();
+        tokio::spawn(async move {
+            PackEnrichment {
+                kind: PackKind::Resourcepacks,
+                handle,
+                pack_subdir: pack_dir,
+                expected_dir: resourcepacks_dir,
+                cache_path,
+                global_fp,
+                entries,
+                guard,
             }
-        }
-        repo.put(
-            "__global",
-            ablage::Entry {
-                version: 1,
-                fingerprint: global_fp,
-                data: global_fp.to_le_bytes().to_vec(),
-            },
-        );
-        let _ = repo.flush();
-
-        event_bus::emit(event_bus::AppEvent::ResourcepacksEnriched { id: id2.into() });
-    });
+            .run(id2)
+            .await;
+        });
+    }
 
     annotate_pack_inventory(&instance_dir, pack_dir, minimal).await
 }
@@ -484,16 +572,9 @@ pub async fn get_instance_shaderpacks(id: String) -> Result<Vec<ModDto>, String>
     let instance_dir = handle.get_instance_dir().await;
     let shaderpacks_dir = instance_dir.join("shaderpacks");
 
-    struct FileEntry {
-        path: PathBuf,
-        filename: String,
-        size: u64,
-        fingerprint: u64,
-    }
-
     let entries = tokio::task::spawn_blocking({
         let d = shaderpacks_dir.clone();
-        move || -> Vec<FileEntry> {
+        move || -> Vec<PackFileEntry> {
             let dir = match std::fs::read_dir(&d) {
                 Ok(d) => d,
                 Err(_) => return Vec::new(),
@@ -518,7 +599,7 @@ pub async fn get_instance_shaderpacks(id: String) -> Result<Vec<ModDto>, String>
                     let mtime = meta.modified().ok()?;
                     let size = meta.len();
                     let fingerprint = file_fingerprint(&filename, &mtime, size);
-                    Some(FileEntry {
+                    Some(PackFileEntry {
                         path,
                         filename,
                         size,
@@ -644,68 +725,23 @@ pub async fn get_instance_shaderpacks(id: String) -> Result<Vec<ModDto>, String>
         id
     );
 
-    let id2 = id.clone();
-    let cache_path2 = cache_path.clone();
-    tokio::spawn(async move {
-        let handles: Vec<_> = entries
-            .into_iter()
-            .map(|e| {
-                let path = e.path.clone();
-                let filename = e.filename.clone();
-                let fingerprint = e.fingerprint;
-                tokio::task::spawn_blocking(move || -> (String, u64, PackFullCacheEntry) {
-                    let sha1 = compute_file_sha1(&path).unwrap_or_default();
-                    let (meta, icon) = AddonManager::get_shaderpack_info_full(&path);
-                    let icon_str = icon.map(|s| (*s).clone());
-                    let entry = PackFullCacheEntry {
-                        sha1: sha1.clone(),
-                        metadata: meta,
-                        icon: icon_str,
-                        source: ModSource::Local,
-                    };
-                    (filename, fingerprint, entry)
-                })
-            })
-            .collect();
-
-        let mut results: Vec<_> = futures::future::join_all(handles)
-            .await
-            .into_iter()
-            .filter_map(|r| r.ok())
-            .collect();
-
-        let Ok(_files_guard) = handle.try_lock_files() else {
-            return;
-        };
-        if handle.get_instance_dir().await.join("shaderpacks") != shaderpacks_dir {
-            return;
-        }
-        let mut repo = ablage::Repo::open(&cache_path2);
-        for (filename, fingerprint, entry) in &mut results {
-            preserve_pack_source(entry, &repo, filename);
-            if let Ok(data) = postcard::to_stdvec(entry) {
-                repo.put(
-                    filename.clone(),
-                    ablage::Entry {
-                        version: 1,
-                        fingerprint: *fingerprint,
-                        data,
-                    },
-                );
+    if let Some(guard) = EnrichmentGuard::acquire(&shaderpacks_dir) {
+        let id2 = id.clone();
+        tokio::spawn(async move {
+            PackEnrichment {
+                kind: PackKind::Shaderpacks,
+                handle,
+                pack_subdir: "shaderpacks",
+                expected_dir: shaderpacks_dir,
+                cache_path,
+                global_fp,
+                entries,
+                guard,
             }
-        }
-        repo.put(
-            "__global",
-            ablage::Entry {
-                version: 1,
-                fingerprint: global_fp,
-                data: global_fp.to_le_bytes().to_vec(),
-            },
-        );
-        let _ = repo.flush();
-
-        event_bus::emit(event_bus::AppEvent::ShaderpacksEnriched { id: id2.into() });
-    });
+            .run(id2)
+            .await;
+        });
+    }
 
     annotate_pack_inventory(&instance_dir, "shaderpacks", minimal).await
 }
