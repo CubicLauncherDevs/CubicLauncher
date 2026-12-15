@@ -85,23 +85,32 @@ pub(crate) fn remove_version_dirs(shared: &Path, version: &str) -> io::Result<()
 /// cuando Mojang ya publicó el artefacto parcheado. Sin red no hace nada.
 pub(crate) async fn repair_vulnerable_freetype() {
     let shared = crate::core::PathManager::get().get_shared_dir();
-    let mut candidates = Vec::new();
-    for version in installed_versions(&shared) {
-        if !matches!(
-            GameVersion::from_version_id(&version).loader,
-            Loader::Vanilla
-        ) {
-            continue;
+    let scan_shared = shared.clone();
+    let Ok(candidates) = tokio::task::spawn_blocking(move || {
+        let mut candidates = Vec::new();
+        for version in installed_versions(&scan_shared) {
+            if !matches!(
+                GameVersion::from_version_id(&version).loader,
+                Loader::Vanilla
+            ) {
+                continue;
+            }
+            let Ok(local) = VersionManifest::from_file(
+                version_dir(&scan_shared, &version).join(format!("{version}.json")),
+            ) else {
+                continue;
+            };
+            if freetype_artifact(&local).is_some_and(|name| !name.contains(PATCHED_FREETYPE_MARKER))
+            {
+                candidates.push((version, local));
+            }
         }
-        let Ok(local) = VersionManifest::from_file(
-            version_dir(&shared, &version).join(format!("{version}.json")),
-        ) else {
-            continue;
-        };
-        if freetype_artifact(&local).is_some_and(|name| !name.contains(PATCHED_FREETYPE_MARKER)) {
-            candidates.push((version, local));
-        }
-    }
+        candidates
+    })
+    .await
+    else {
+        return;
+    };
     if candidates.is_empty() {
         return;
     }

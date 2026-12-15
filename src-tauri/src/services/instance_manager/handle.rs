@@ -103,18 +103,17 @@ impl InstanceHandle {
     }
 
     pub async fn load(name: &str) -> Option<Self> {
-        let root = crate::core::PathManager::get()
-            .get_instance_dir()
-            .join(name);
-        if let Err(error) =
-            tokio::task::spawn_blocking(move || crate::services::modpack_update::recover(&root))
-                .await
-                .ok()?
-        {
-            tracing::error!(%error, name, "Cannot restore interrupted modpack update");
-            return None;
-        }
-        let mut data = InstanceData::load(name).await?;
+        let name = name.to_string();
+        let root = crate::core::PathManager::get().get_instance_dir();
+        let mut data = tokio::task::spawn_blocking(move || {
+            if let Err(error) = crate::services::modpack_update::recover(&root.join(&name)) {
+                tracing::error!(%error, name = %name, "Cannot restore interrupted modpack update");
+                return None;
+            }
+            InstanceData::load_from(&root, &name)
+        })
+        .await
+        .ok()??;
 
         // Migrate legacy absolute custom icon paths to instance-relative paths.
         if let Some(icon) = data.icon.as_ref() {

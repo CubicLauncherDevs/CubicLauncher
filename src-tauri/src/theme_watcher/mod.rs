@@ -158,22 +158,38 @@ impl ThemeWatcher {
             state.rearm();
         }
         tokio::task::spawn_blocking(move || {
+            const DEBOUNCE: Duration = Duration::from_millis(200);
             loop {
-                let notification = rx.recv_timeout(Duration::from_millis(100));
+                let remaining = STATE
+                    .lock()
+                    .last_event
+                    .map(|last| DEBOUNCE.saturating_sub(last.elapsed()));
+                let notification = match remaining {
+                    Some(remaining) => match rx.recv_timeout(remaining) {
+                        Ok(notification) => Some(notification),
+                        Err(mpsc::RecvTimeoutError::Timeout) => None,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    },
+                    None => match rx.recv() {
+                        Ok(notification) => Some(notification),
+                        Err(_) => return,
+                    },
+                };
                 let mut state = STATE.lock();
-                match notification {
-                    Ok((generation, Ok(event))) if state.accepts(generation, &event) => {
-                        state.last_event = Some(Instant::now());
+                if let Some((generation, result)) = notification {
+                    match result {
+                        Ok(event) if state.accepts(generation, &event) => {
+                            state.last_event = Some(Instant::now());
+                        }
+                        Err(e) if generation == state.generation => {
+                            warn!("ThemeWatcher: error de notify: {}", e);
+                        }
+                        _ => {}
                     }
-                    Ok((generation, Err(e))) if generation == state.generation => {
-                        warn!("ThemeWatcher: error de notify: {}", e);
-                    }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                    _ => {}
                 }
                 if state
                     .last_event
-                    .is_some_and(|last| last.elapsed() >= Duration::from_millis(200))
+                    .is_some_and(|last| last.elapsed() >= DEBOUNCE)
                 {
                     state.last_event = None;
                     if let Some(path) = &state.target {
