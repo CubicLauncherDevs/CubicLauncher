@@ -9,7 +9,9 @@
 		if (element) element.textContent = value ?? "";
 	};
 	const invoke = (...args) => {
-		const api = window.__TAURI__?.core?.invoke ?? window.__TAURI_INTERNALS__?.invoke;
+		const api =
+			window.__TAURI__?.core?.invoke ??
+			window.__TAURI_INTERNALS__?.invoke;
 		return api(...args);
 	};
 
@@ -32,19 +34,20 @@
 	setText("technical", data.technical);
 	setText("report-label", strings.reportLocation);
 	setText("report-path", data.reportPath || strings.reportUnavailable);
-	setText("restart", strings.restart);
-	setText("copy", strings.copy);
-	setText("open-report", strings.openReport);
-	setText("open-folder", strings.openFolder);
-	setText("report-issue", strings.reportIssue);
-	setText("close", strings.close);
+	setText("restart-label", strings.restart);
+	setText("copy-label", strings.copy);
+	setText("open-report-label", strings.openReport);
+	setText("open-folder-label", strings.openFolder);
+	setText("report-issue-label", strings.reportIssue);
+	setText("close-label", strings.close);
 
 	if (data.loopWarning) {
-		const warning = byId("loop-warning");
-		warning.textContent = data.loopWarning;
-		warning.hidden = false;
+		setText("loop-warning-text", data.loopWarning);
+		byId("loop-warning").hidden = false;
 	}
 	if (!data.reportAvailable) {
+		const card = byId("report-card");
+		if (card) card.classList.add("unavailable");
 		const button = byId("open-report");
 		if (button) button.hidden = true;
 	}
@@ -58,9 +61,15 @@
 	};
 
 	byId("restart").addEventListener("click", () => run("crash_restart"));
-	byId("open-report").addEventListener("click", () => run("crash_open_report"));
-	byId("open-folder").addEventListener("click", () => run("crash_open_folder"));
-	byId("report-issue").addEventListener("click", () => run("crash_open_github"));
+	byId("open-report").addEventListener("click", () =>
+		run("crash_open_report"),
+	);
+	byId("open-folder").addEventListener("click", () =>
+		run("crash_open_folder"),
+	);
+	byId("report-issue").addEventListener("click", () =>
+		run("crash_open_github"),
+	);
 	byId("close").addEventListener("click", () => run("crash_close"));
 
 	byId("copy").addEventListener("click", async () => {
