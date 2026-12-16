@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Write as _;
 
 #[test]
 fn icon_cache_detects_size_changes_even_if_modification_time_is_preserved() {
@@ -128,4 +129,47 @@ fn corrupt_png_icons_fall_back_to_the_original_bytes() {
 fn pack_cache_fingerprint_changes_with_the_icon_pipeline_schema() {
     assert_ne!(pack_cache_fingerprint(0), 0);
     assert_ne!(pack_cache_fingerprint(42), 42);
+}
+
+#[test]
+fn png_dimensions_are_read_from_the_header() {
+    let source = image::RgbaImage::from_pixel(64, 48, image::Rgba([1, 2, 3, 255]));
+    let mut png = Vec::new();
+    source
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+
+    assert_eq!(png_dimensions(&png), Some((64, 48)));
+    assert_eq!(png_dimensions(b"not a png"), None);
+}
+
+#[test]
+fn zip_entry_reads_stop_at_the_configured_limit() {
+    let mut declared_too_large = std::io::Cursor::new(vec![0u8; 9]);
+    assert!(read_limited(&mut declared_too_large, 9, 8).is_err());
+
+    let mut actual_too_large = std::io::Cursor::new(vec![0u8; 9]);
+    assert!(read_limited(&mut actual_too_large, 0, 8).is_err());
+
+    let mut within_limit = std::io::Cursor::new(vec![0u8; 8]);
+    assert_eq!(read_limited(&mut within_limit, 8, 8).unwrap().len(), 8);
+}
+
+#[test]
+fn valid_mod_archives_still_extract_metadata_and_icon() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mod.jar");
+    let file = std::fs::File::create(&path).unwrap();
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("fabric.mod.json", options).unwrap();
+    zip.write_all(br#"{"name":"Example","version":"1.0","icon":"icon.png"}"#)
+        .unwrap();
+    zip.start_file("icon.png", options).unwrap();
+    zip.write_all(b"not-a-real-png").unwrap();
+    zip.finish().unwrap();
+
+    let meta = AddonManager::get_mod_metadata_only(&path).unwrap();
+    assert_eq!(meta.name, "Example");
+    assert!(AddonManager::get_mod_icon(&path).is_some());
 }

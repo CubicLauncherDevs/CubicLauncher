@@ -107,10 +107,15 @@ impl InstanceData {
     }
 
     pub async fn load(name: &str) -> Option<Self> {
-        Self::load_from(&PathManager::get().get_instance_dir(), name).await
+        let root = PathManager::get().get_instance_dir();
+        let name = name.to_string();
+        tokio::task::spawn_blocking(move || Self::load_from(&root, &name))
+            .await
+            .ok()
+            .flatten()
     }
 
-    async fn load_from(root: &Path, name: &str) -> Option<Self> {
+    pub(super) fn load_from(root: &Path, name: &str) -> Option<Self> {
         validate_instance_name(name).ok()?;
         let content = zellkern::path_security::ConfinedDir::open(root)
             .ok()?

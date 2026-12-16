@@ -6,6 +6,7 @@
 	import { open as openDialog } from "@tauri-apps/plugin-dialog";
 	import { InstState } from "#lib/types/types.js";
 	import Icon from "#lib/icons/Icon.svelte";
+	import { scopedImage } from "#lib/state/scopedMedia.js";
 
 	let {
 		selectedIcon = $bindable<string | null>(null),
@@ -16,6 +17,7 @@
 		instanceName: string;
 		instanceUuid?: string;
 	} = $props();
+	const scopedImg = scopedImage();
 
 	const instance = $derived(
 		launcherStore.loadedInstances.find((i) => i.uuid === instanceUuid),
@@ -75,7 +77,7 @@
 				(selectedIcon = selectedIcon === iconPath ? null : iconPath)}
 			title={iconName}
 		>
-			<img src={iconPath} alt={iconName} />
+			<img use:scopedImg={iconPath} alt={iconName} />
 		</button>
 	{/each}
 	<button

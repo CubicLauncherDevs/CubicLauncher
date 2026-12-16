@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::File;
 use std::hash::{Hash, Hasher};
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::SystemTime;
@@ -20,6 +20,37 @@ const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ICON_DIMENSION: u32 = 256;
 /// Guard against decompression bombs in untrusted mod archives.
 const MAX_ICON_DECODE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ICON_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_METADATA_ENTRY_BYTES: u64 = 2 * 1024 * 1024;
+
+fn read_limited<R: Read>(reader: &mut R, declared_size: u64, limit: u64) -> io::Result<Vec<u8>> {
+    if declared_size > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "ZIP entry exceeds size limit",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(declared_size as usize);
+    reader.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "ZIP entry exceeds size limit",
+        ));
+    }
+    Ok(bytes)
+}
+
+fn read_archive_entry(archive: &mut ZipArchive<File>, path: &str, limit: u64) -> Option<Vec<u8>> {
+    let mut file = archive.by_name(path).ok()?;
+    let declared_size = file.size();
+    read_limited(&mut file, declared_size, limit).ok()
+}
+
+fn read_archive_text(archive: &mut ZipArchive<File>, path: &str) -> Option<String> {
+    let bytes = read_archive_entry(archive, path, MAX_METADATA_ENTRY_BYTES)?;
+    String::from_utf8(bytes).ok()
+}
 /// Mixed into the pack-cache fingerprint so a change to the icon pipeline
 /// rebuilds the on-disk cache exactly once.
 const PACK_CACHE_SCHEMA: u64 = 0x9e37_79b9_7f4a_7c16;
@@ -244,28 +275,33 @@ const MOD_PARSERS: &[ParserFn] = &[
 ];
 pub struct AddonManager;
 
+fn png_dimensions(buf: &[u8]) -> Option<(u32, u32)> {
+    const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if buf.len() < 24 || &buf[..8] != SIGNATURE || &buf[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(buf[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(buf[20..24].try_into().ok()?);
+    Some((width, height))
+}
+
 impl AddonManager {
-    fn parse_meta_and_icon(
-        path: &Path,
-        parse_fn: impl FnOnce(&mut ZipArchive<File>) -> Option<AddonMetaNoIcon>,
-    ) -> (Option<AddonMetaNoIcon>, Option<Arc<String>>) {
+    fn parse_icon(path: &Path) -> Option<Arc<String>> {
         let file = match File::open(path) {
             Ok(f) => f,
             Err(e) => {
                 debug!("No se pudo abrir {:?}: {}", path, e);
-                return (None, None);
+                return None;
             }
         };
         let mut archive = match ZipArchive::new(file) {
             Ok(a) => a,
             Err(e) => {
                 debug!("No se pudo leer ZIP {:?}: {}", path, e);
-                return (None, None);
+                return None;
             }
         };
-        let meta = parse_fn(&mut archive);
-        let icon = Self::extract_icon_from_archive(&mut archive);
-        (meta, icon)
+        Self::extract_icon_from_archive(&mut archive)
     }
 
     /// Encodes icon bytes as a data URL, downscaling PNGs larger than
@@ -285,6 +321,11 @@ impl AddonManager {
     }
 
     fn downscale_png(buf: &[u8]) -> Option<Vec<u8>> {
+        let (width, height) = png_dimensions(buf)?;
+        if width <= MAX_ICON_DIMENSION && height <= MAX_ICON_DIMENSION {
+            return None;
+        }
+
         use image::ImageDecoder;
 
         let mut limits = image::Limits::default();
@@ -297,10 +338,6 @@ impl AddonManager {
         limits.reserve(decoder.total_bytes()).ok()?;
         decoder.set_limits(limits).ok()?;
         let img = image::DynamicImage::from_decoder(decoder).ok()?;
-        let (width, height) = (img.width(), img.height());
-        if width <= MAX_ICON_DIMENSION && height <= MAX_ICON_DIMENSION {
-            return None;
-        }
 
         let max = u64::from(MAX_ICON_DIMENSION);
         let (target_w, target_h) = if width >= height {
@@ -339,20 +376,19 @@ impl AddonManager {
             };
             if let Some(ref name) = icon_name {
                 let clean = name.trim_start_matches('/');
-                if let Ok(mut f) = archive.by_name(clean) {
-                    let mut buf = Vec::new();
-                    if f.read_to_end(&mut buf).is_ok() && !buf.is_empty() {
-                        let mime = if clean.ends_with(".png") {
-                            "image/png"
-                        } else if clean.ends_with(".jpg") || clean.ends_with(".jpeg") {
-                            "image/jpeg"
-                        } else if clean.ends_with(".svg") {
-                            "image/svg+xml"
-                        } else {
-                            "image/png"
-                        };
-                        return Some(Arc::new(Self::encode_icon(mime, buf)));
-                    }
+                if let Some(buf) = read_archive_entry(archive, clean, MAX_ICON_ENTRY_BYTES)
+                    && !buf.is_empty()
+                {
+                    let mime = if clean.ends_with(".png") {
+                        "image/png"
+                    } else if clean.ends_with(".jpg") || clean.ends_with(".jpeg") {
+                        "image/jpeg"
+                    } else if clean.ends_with(".svg") {
+                        "image/svg+xml"
+                    } else {
+                        "image/png"
+                    };
+                    return Some(Arc::new(Self::encode_icon(mime, buf)));
                 }
             }
         }
@@ -371,11 +407,9 @@ impl AddonManager {
                 return cached_icon.clone();
             }
         }
-        let (meta, result) = Self::parse_meta_and_icon(path, |archive| {
-            MOD_PARSERS.iter().find_map(|parser| parser(archive).ok())
-        });
+        let result = Self::parse_icon(path);
         let mut cache = ADDON_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        cache.insert(path.to_path_buf(), (mtime, meta, result.clone()));
+        cache.insert(path.to_path_buf(), (mtime, None, result.clone()));
         result
     }
 
@@ -384,9 +418,7 @@ impl AddonManager {
         json_path: &str,
         icon_key: &str,
     ) -> Option<String> {
-        let mut file = archive.by_name(json_path).ok()?;
-        let mut content = String::new();
-        file.read_to_string(&mut content).ok()?;
+        let content = read_archive_text(archive, json_path)?;
         let val: serde_json::Value = serde_json::from_str(&content).ok()?;
         val.get(icon_key)?.as_str().map(|s| s.to_string())
     }
@@ -396,9 +428,7 @@ impl AddonManager {
     }
 
     fn icon_from_quilt_json(archive: &mut ZipArchive<File>) -> Option<String> {
-        let mut file = archive.by_name("quilt.mod.json").ok()?;
-        let mut content = String::new();
-        file.read_to_string(&mut content).ok()?;
+        let content = read_archive_text(archive, "quilt.mod.json")?;
         let val: serde_json::Value = serde_json::from_str(&content).ok()?;
         val.get("quilt_loader")?
             .get("metadata")?
@@ -408,9 +438,7 @@ impl AddonManager {
     }
 
     fn icon_from_forge_toml(archive: &mut ZipArchive<File>) -> Option<String> {
-        let mut file = archive.by_name("META-INF/mods.toml").ok()?;
-        let mut content = String::new();
-        file.read_to_string(&mut content).ok()?;
+        let content = read_archive_text(archive, "META-INF/mods.toml")?;
         let toml_val: toml::Value = toml::from_str(&content).ok()?;
         toml_val
             .get("mods")?
@@ -422,9 +450,7 @@ impl AddonManager {
     }
 
     fn icon_from_mcmod_info(archive: &mut ZipArchive<File>) -> Option<String> {
-        let mut file = archive.by_name("mcmod.info").ok()?;
-        let mut content = String::new();
-        file.read_to_string(&mut content).ok()?;
+        let content = read_archive_text(archive, "mcmod.info")?;
         let val: serde_json::Value = serde_json::from_str(&content).ok()?;
         let first = val.as_array()?.first()?;
         first
@@ -528,12 +554,8 @@ impl AddonManager {
         archive: &mut ZipArchive<File>,
         path: &Path,
     ) -> Option<AddonMetaNoIcon> {
-        let json: serde_json::Value = {
-            let mut file = archive.by_name("pack.mcmeta").ok()?;
-            let mut content = String::new();
-            file.read_to_string(&mut content).ok()?;
-            serde_json::from_str(&content).ok()?
-        };
+        let content = read_archive_text(archive, "pack.mcmeta")?;
+        let json: serde_json::Value = serde_json::from_str(&content).ok()?;
 
         let description = json["pack"]["description"]
             .as_str()
@@ -551,16 +573,12 @@ impl AddonManager {
     }
 
     fn read_zip_json(archive: &mut ZipArchive<File>, path: &str) -> Result<serde_json::Value, ()> {
-        let mut file = archive.by_name(path).map_err(|_| ())?;
-        let mut content = String::new();
-        file.read_to_string(&mut content).map_err(|_| ())?;
+        let content = read_archive_text(archive, path).ok_or(())?;
         serde_json::from_str(&content).map_err(|_| ())
     }
 
     fn read_zip_toml(archive: &mut ZipArchive<File>, path: &str) -> Result<serde_json::Value, ()> {
-        let mut file = archive.by_name(path).map_err(|_| ())?;
-        let mut content = String::new();
-        file.read_to_string(&mut content).map_err(|_| ())?;
+        let content = read_archive_text(archive, path).ok_or(())?;
         let toml_val: toml::Value = toml::from_str(&content).map_err(|_| ())?;
         serde_json::to_value(toml_val).map_err(|_| ())
     }

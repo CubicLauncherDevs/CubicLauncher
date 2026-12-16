@@ -73,6 +73,7 @@ export class LogRenderer {
 	) {
 		div.className = `log-line ${line.displayClass}${animate ? " new" : ""}`;
 		div.dataset.idx = String(index);
+		div.dataset.lineId = String(line.id);
 		div.dataset.level = line.displayClass;
 		div.replaceChildren();
 
@@ -166,6 +167,20 @@ export class LogRenderer {
 				viewport.scrollTop = viewport.scrollHeight;
 			}
 		});
+	}
+
+	removeLines(removed: LogLine[]) {
+		if (removed.length === 0) return;
+		const container = this.getLinesContainer();
+		if (!container) return;
+		const ids = new Set(removed.map((line) => String(line.id)));
+		let node = container.firstElementChild as HTMLDivElement | null;
+		while (node && ids.has(node.dataset.lineId ?? "")) {
+			const next = node.nextElementSibling as HTMLDivElement | null;
+			container.removeChild(node);
+			this.poolNode(node);
+			node = next;
+		}
 	}
 
 	applyLevelVisibility() {

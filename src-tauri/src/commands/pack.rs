@@ -1,6 +1,6 @@
 use crate::core::PathManager;
 use crate::core::{AppEvent, InstanceError, emit};
-use crate::services::{DownloadQueue, InstanceManager};
+use crate::services::{DownloadQueue, InstanceFilesGuard, InstanceManager, image_pipeline};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -38,6 +38,46 @@ pub struct CurseForgeModpackInfo {
 pub enum LocalModpackInfo {
     Modrinth { info: MrpackInfo },
     Curseforge { info: CurseForgeModpackInfo },
+}
+
+const MAX_PACK_ICON_BYTES: usize = 8 * 1024 * 1024;
+
+async fn download_pack_icon(
+    url: Option<String>,
+    instance_dir: &std::path::Path,
+    handle: &crate::services::InstanceHandle,
+    files_guard: &InstanceFilesGuard,
+) -> Option<String> {
+    let url = url?;
+    let (_, Some(bytes)) =
+        crate::core::http_client::download_bytes(&crate::core::HTTP, &url, MAX_PACK_ICON_BYTES)
+            .await
+            .inspect_err(|error| tracing::warn!("Failed to download modpack icon: {error:?}"))
+            .ok()?
+    else {
+        return None;
+    };
+    let normalized =
+        tokio::task::spawn_blocking(move || image_pipeline::normalize_icon_bytes(&bytes))
+            .await
+            .ok()?
+            .ok()?;
+    let store_dir = instance_dir.join("icons");
+    let destination = tokio::task::spawn_blocking(move || {
+        image_pipeline::store_normalized_icon(&store_dir, &normalized)
+    })
+    .await
+    .ok()?
+    .ok()?;
+    let icon = destination.to_str()?.to_string();
+    let previous = handle.get_icon().await;
+    handle.set_icon(Some(icon.clone())).await;
+    if let Err(error) = files_guard.save_if_dirty().await {
+        handle.set_icon(previous.map(|icon| icon.to_string())).await;
+        tracing::warn!("Failed to save modpack icon: {error}");
+        return None;
+    }
+    Some(icon)
 }
 
 async fn mrpack_info(path: &str) -> Result<MrpackInfo, String> {
@@ -261,36 +301,7 @@ async fn install_mrpack_inner(
         return Err(format!("Failed to install mrpack: {}", e));
     }
 
-    // Download icon from Modrinth if available and set as instance icon
-    let icon = if let Some(url) = icon_url.clone() {
-        match reqwest::get(&url).await {
-            Ok(response) => match response.bytes().await {
-                Ok(bytes) => {
-                    let icon_path = instance_dir.join("icon.png");
-                    if let Err(e) = tokio::fs::write(&icon_path, &bytes).await {
-                        tracing::error!("Failed to write icon: {}", e);
-                        None
-                    } else if let Some(icon_str) = icon_path.to_str() {
-                        handle.set_icon(Some(icon_str.to_string())).await;
-                        let _ = files_guard.save_if_dirty().await;
-                        Some(icon_str.to_string())
-                    } else {
-                        None
-                    }
-                }
-                Err(e) => {
-                    tracing::error!("Failed to read icon bytes: {}", e);
-                    None
-                }
-            },
-            Err(e) => {
-                tracing::error!("Failed to download icon: {}", e);
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let icon = download_pack_icon(icon_url.clone(), &instance_dir, &handle, &files_guard).await;
 
     let source = if project_id.is_some() && modrinth_version_id.is_some() {
         "modrinth"
@@ -516,38 +527,7 @@ async fn install_curseforge_modpack_inner(
         return Err(format!("Failed to install CurseForge modpack: {}", e));
     }
 
-    // Download icon if available and set as instance icon
-    let icon = if let Some(url) = icon_url.clone() {
-        match reqwest::get(&url).await {
-            Ok(response) => match response.bytes().await {
-                Ok(bytes) => {
-                    let icon_path = instance_dir.join("icon.png");
-                    if let Err(e) = zellkern::path_security::ConfinedDir::open(&instance_dir)
-                        .and_then(|root| root.write(std::path::Path::new("icon.png"), &bytes))
-                    {
-                        tracing::error!("Failed to write icon: {}", e);
-                        None
-                    } else if let Some(icon_str) = icon_path.to_str() {
-                        handle.set_icon(Some(icon_str.to_string())).await;
-                        let _ = files_guard.save_if_dirty().await;
-                        Some(icon_str.to_string())
-                    } else {
-                        None
-                    }
-                }
-                Err(e) => {
-                    tracing::error!("Failed to read icon bytes: {}", e);
-                    None
-                }
-            },
-            Err(e) => {
-                tracing::error!("Failed to download icon: {}", e);
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let icon = download_pack_icon(icon_url.clone(), &instance_dir, &handle, &files_guard).await;
 
     let source = if project_id.is_some() && file_id.is_some() {
         "curseforge"

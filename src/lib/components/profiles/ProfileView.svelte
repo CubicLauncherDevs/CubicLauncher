@@ -29,12 +29,15 @@
 	} from "#lib/utils/accountProviders.js";
 	import CloseIcon from "#lib/icons/CloseIcon.svelte";
 	import Lupa from "#lib/icons/Lupa.svelte";
+	import { provideScopedMedia, scopedImage } from "#lib/state/scopedMedia.js";
 
 	interface Props {
 		onclose: () => void;
 	}
 
 	let { onclose }: Props = $props();
+	provideScopedMedia();
+	const scopedImg = scopedImage();
 
 	let editingIdx = $state<number | null>(null);
 	let editingName = $state("");
@@ -278,7 +281,7 @@
 							<div class="hero-avatar">
 								{#if selectedAvatar}
 									<img
-										src={selectedAvatar}
+										use:scopedImg={selectedAvatar}
 										alt={selectedUser.username}
 									/>
 								{:else}

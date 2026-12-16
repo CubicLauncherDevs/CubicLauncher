@@ -2,6 +2,7 @@
 	import { t } from "#lib/i18n/index.js";
 	import type { MinecraftProfileCape } from "#lib/types/types.js";
 	import { fly } from "svelte/transition";
+	import { scopedImage } from "#lib/state/scopedMedia.js";
 
 	interface Props {
 		capes: MinecraftProfileCape[];
@@ -13,6 +14,7 @@
 
 	let { capes, selectedCapeId, activeCapeId, processing, onSelect }: Props =
 		$props();
+	const scopedImg = scopedImage();
 
 	function handleClick(capeId: string | null) {
 		if (processing) return;
@@ -43,7 +45,7 @@
 				>
 					{#if cape.url}
 						<div class="cape-thumb">
-							<img src={cape.url} alt="" />
+							<img use:scopedImg={cape.url} alt="" />
 						</div>
 					{:else}
 						<div class="cape-thumb cape-thumb-fallback"></div>

@@ -26,6 +26,7 @@
 	import TagPicker from "./TagPicker.svelte";
 	import Tooltip from "#lib/components/ui/Tooltip.svelte";
 	import { shouldReduceAnimations } from "#lib/utils/animations.js";
+	import { scopedImage } from "#lib/state/scopedMedia.js";
 
 	interface Props {
 		open?: boolean;
@@ -34,6 +35,7 @@
 	}
 
 	let { open = $bindable(false), onPick }: Props = $props();
+	const scopedImg = scopedImage();
 
 	let filters = $state<CatalogFilters>({ ...NO_CATALOG_FILTERS });
 	// Sin proxy profundo: la lista solo se reemplaza entera, nunca se cambia por dentro, y
@@ -344,14 +346,6 @@
 		if (livePick === id) livePick = null;
 	}
 
-	function releaseImage(img: HTMLImageElement) {
-		return {
-			destroy() {
-				img.removeAttribute("src");
-			},
-		};
-	}
-
 	function farHeight(at: number): string | null {
 		const height = blockHeights.get(at);
 		return height ? `${height}px` : null;
@@ -627,7 +621,7 @@
 							     vivos, un APNG, solo en la tarjeta bajo el cursor: el navegador
 							     guarda todos los fotogramas de cada APNG en la vista. -->
 										<img
-											src={skin.live &&
+											use:scopedImg={skin.live &&
 											livePick === skin.id &&
 											!shouldReduceAnimations()
 												? skin.live
@@ -638,7 +632,6 @@
 											decoding="async"
 											fetchpriority="low"
 											draggable="false"
-											use:releaseImage
 										/>
 										<span
 											class="catalog-name"

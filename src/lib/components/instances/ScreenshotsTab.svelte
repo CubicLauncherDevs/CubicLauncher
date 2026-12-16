@@ -7,8 +7,11 @@
 	import Icon from "#lib/icons/Icon.svelte";
 	import { createScreenshotThumbnails } from "#lib/state/screenshotThumbnails.js";
 	import { observeThemeMetrics } from "#lib/utils/themeMetrics.js";
+	import { provideScopedMedia, scopedImage } from "#lib/state/scopedMedia.js";
 
 	let { instance }: { instance: InstanceDto } = $props();
+	provideScopedMedia();
+	const scopedImg = scopedImage();
 	let screenshots = $state.raw<string[]>([]);
 	let selectedImage = $state<string | null>(null);
 	let loading = $state(true);
@@ -253,7 +256,7 @@
 								aria-label={path.split(/[\\/]/).pop()}
 							>
 								{#if preview}<img
-										src={preview}
+										use:scopedImg={preview}
 										alt=""
 										decoding="async"
 									/>{:else}<Icon
@@ -309,7 +312,7 @@
 			}}
 		>
 			<img
-				src={convertFileSrc(selectedImage)}
+				use:scopedImg={convertFileSrc(selectedImage)}
 				alt={t("instanceView.screenshots.fullSize")}
 				loading="lazy"
 			/>

@@ -11,6 +11,7 @@
 	import InstallationSection from "./InstallationSection.svelte";
 	import MinecraftJarSection from "./MinecraftJarSection.svelte";
 	import OptionsSection from "./OptionsSection.svelte";
+	import { provideScopedMedia } from "#lib/state/scopedMedia.js";
 
 	interface Props {
 		onclose?: () => void;
@@ -18,6 +19,7 @@
 	}
 
 	let { onclose, instance }: Props = $props();
+	provideScopedMedia();
 
 	let minMem = $state(1);
 	let maxMem = $state(2);

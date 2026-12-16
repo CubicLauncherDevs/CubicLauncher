@@ -68,8 +68,19 @@ function normalizeStage(stage: string): SegKey {
 	return map[stage.toLowerCase()] ?? "Generic";
 }
 
+interface ProgressEvent {
+	version: string;
+	stage: string;
+	item_current: number;
+	item_total: number;
+	bytes_current: number;
+	bytes_total: number;
+}
+
 const downloads = new SvelteMap<string, DownloadQueueItem>();
 const removalTimers = new SvelteSet<ReturnType<typeof setTimeout>>();
+const pendingProgress = new SvelteMap<string, ProgressEvent>();
+let progressCancel: (() => void) | null = null;
 
 let initialized = false;
 let destroyed = false;
@@ -117,6 +128,67 @@ function removeDownload(version: string, delay: number): void {
 	removalTimers.add(t);
 }
 
+function applyProgress(data: ProgressEvent): void {
+	const existing = downloads.get(data.version) ?? {
+		version: data.version,
+		activeType: null,
+		segs: emptySegs(),
+		done: false,
+		error: null,
+	};
+	const key = normalizeStage(data.stage);
+	const useBytes = data.bytes_total > 0;
+	const current = useBytes ? data.bytes_current : data.item_current;
+	const total = useBytes ? data.bytes_total : data.item_total;
+	downloads.set(data.version, {
+		...existing,
+		segs: { ...existing.segs, [key]: { current, total } },
+		activeType: key,
+		done: false,
+		error: null,
+	});
+}
+
+function flushProgressFor(version: string): void {
+	const data = pendingProgress.get(version);
+	if (!data) return;
+	pendingProgress.delete(version);
+	applyProgress(data);
+	if (pendingProgress.size === 0) {
+		progressCancel?.();
+		progressCancel = null;
+	}
+}
+
+function flushAllProgress(): void {
+	const pending = [...pendingProgress.values()];
+	pendingProgress.clear();
+	for (const data of pending) applyProgress(data);
+}
+
+function scheduleProgressFlush(): void {
+	if (progressCancel) return;
+	if (typeof requestAnimationFrame === "function") {
+		const frame = requestAnimationFrame(() => {
+			progressCancel = null;
+			flushAllProgress();
+		});
+		progressCancel = () => cancelAnimationFrame(frame);
+	} else {
+		const timer = setTimeout(() => {
+			progressCancel = null;
+			flushAllProgress();
+		}, 16);
+		progressCancel = () => clearTimeout(timer);
+	}
+}
+
+function cancelPendingProgress(): void {
+	progressCancel?.();
+	progressCancel = null;
+	pendingProgress.clear();
+}
+
 export function initDownloadQueueState(): void {
 	if (initialized) return;
 	initialized = true;
@@ -159,39 +231,9 @@ export function initDownloadQueueState(): void {
 
 	unsubs.push(
 		onAppEvent("DProgress", (payload) => {
-			const {
-				version,
-				stage,
-				item_current,
-				item_total,
-				bytes_current,
-				bytes_total,
-			} = payload.data as {
-				version: string;
-				stage: string;
-				item_current: number;
-				item_total: number;
-				bytes_current: number;
-				bytes_total: number;
-			};
-			const existing = downloads.get(version) ?? {
-				version,
-				activeType: null,
-				segs: emptySegs(),
-				done: false,
-				error: null,
-			};
-			const key = normalizeStage(stage);
-			const useBytes = bytes_total > 0;
-			const current = useBytes ? bytes_current : item_current;
-			const total = useBytes ? bytes_total : item_total;
-			downloads.set(version, {
-				...existing,
-				segs: { ...existing.segs, [key]: { current, total } },
-				activeType: key,
-				done: false,
-				error: null,
-			});
+			const data = payload.data as ProgressEvent;
+			pendingProgress.set(data.version, data);
+			scheduleProgressFlush();
 		}),
 	);
 
@@ -201,6 +243,7 @@ export function initDownloadQueueState(): void {
 				version: string;
 				stage: string;
 			};
+			flushProgressFor(version);
 			const existing = downloads.get(version);
 			if (existing) {
 				downloads.set(version, {
@@ -214,6 +257,7 @@ export function initDownloadQueueState(): void {
 	unsubs.push(
 		onAppEvent("DFinish", (payload) => {
 			const { version } = payload.data as { version: string };
+			flushProgressFor(version);
 			const item = downloads.get(version);
 			if (item) {
 				downloads.set(version, {
@@ -232,6 +276,7 @@ export function initDownloadQueueState(): void {
 				version: string;
 				message?: string;
 			};
+			flushProgressFor(version);
 			const item = downloads.get(version);
 			if (item) {
 				downloads.set(version, {
@@ -256,6 +301,7 @@ export function initDownloadQueueState(): void {
 
 export function destroyDownloadQueueState(): void {
 	destroyed = true;
+	cancelPendingProgress();
 	for (const unsub of unsubs) unsub();
 	unsubs = [];
 	for (const t of removalTimers) clearTimeout(t);

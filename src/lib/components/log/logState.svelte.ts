@@ -82,13 +82,19 @@ export class LogState {
 
 	ingestBatch(raw: RawLogEvent[]) {
 		const parsed = raw.map(createLogLine);
+		const previousLength = this.lines.length;
 		this.lines.push(...parsed);
-		if (this.lines.length > this.maxLines) {
-			this.lines.splice(0, this.lines.length - this.maxLines);
-			this.renderer?.rebuild();
+		const overflow = this.lines.length - this.maxLines;
+		if (overflow <= 0) {
+			this.renderer?.appendLines(parsed);
 			return;
 		}
-		this.renderer?.appendLines(parsed);
+		const removed = this.lines.splice(0, overflow);
+		this.renderer?.removeLines(removed);
+		const droppedFromBatch = Math.max(0, overflow - previousLength);
+		this.renderer?.appendLines(
+			droppedFromBatch > 0 ? parsed.slice(droppedFromBatch) : parsed,
+		);
 	}
 
 	searchInput(value: string) {

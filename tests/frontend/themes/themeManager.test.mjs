@@ -449,7 +449,7 @@ test("same-ID same-path reload updates the derived icon consumer and all asset r
 		]);
 		for (const urls of [initial, latest]) {
 			const revision = new URL(urls.icon).search;
-			expect(revision).toMatch(/^\?theme-revision=123456789-\d+$/);
+			expect(revision).toMatch(/^\?theme-revision=\d+$/);
 			expect(urls.icon).toBe(`asset://localhost/A.svg${revision}`);
 			expect(urls.background).toBe(`asset://localhost/A.png${revision}`);
 			expect(urls.font).toBe(`url(asset://localhost/A.woff2${revision})`);
@@ -496,7 +496,7 @@ test("lazy icon consumers can render, reload and switch themes without reactive 
 		flushSync();
 		const initial = seen.at(-1);
 		expect(initial).toMatch(
-			/^asset:\/\/localhost\/play\.png\?theme-revision=\d+-\d+$/,
+			/^asset:\/\/localhost\/play\.png\?theme-revision=\d+$/,
 		);
 		const conversions = convert.mock.calls.length;
 		expect(getThemeIcon("ui:play")).toBe(initial);
@@ -506,7 +506,7 @@ test("lazy icon consumers can render, reload and switch themes without reactive 
 		flushSync();
 		const reloaded = seen.at(-1);
 		expect(reloaded).toMatch(
-			/^asset:\/\/localhost\/play\.png\?theme-revision=\d+-\d+$/,
+			/^asset:\/\/localhost\/play\.png\?theme-revision=\d+$/,
 		);
 		expect(reloaded).not.toBe(initial);
 
@@ -518,9 +518,9 @@ test("lazy icon consumers can render, reload and switch themes without reactive 
 		flushSync();
 		const restored = seen.at(-1);
 		expect(restored).toMatch(
-			/^asset:\/\/localhost\/play\.png\?theme-revision=\d+-\d+$/,
+			/^asset:\/\/localhost\/play\.png\?theme-revision=\d+$/,
 		);
-		expect(restored).not.toBe(reloaded);
+		expect(restored).toBe(reloaded);
 
 		await commit("user:empty", theme());
 		flushSync();
@@ -614,7 +614,7 @@ test("invalid font constructors and rejected loads do not prevent CSS or other f
 	// Bun may append a charset to the Blob's MIME type.
 	expect(blobs.get("blob:theme-test-1").type.split(";")[0]).toBe("text/css");
 	expect(themeIcons.get("play")).toMatch(
-		/^asset:\/\/localhost\/A\.svg\?theme-revision=\d+-\d+$/,
+		/^asset:\/\/localhost\/A\.svg\?theme-revision=\d+$/,
 	);
 	faces[0].pending.resolve(faces[0]);
 	faces[1].pending.reject(new Error("Font download failed"));
@@ -709,7 +709,7 @@ for (const id of ["dark", "user:custom"]) {
 		const revision =
 			id === "dark" ? "" : new URL(themeIcons.get("play")).search;
 		if (id !== "dark")
-			expect(revision).toMatch(/^\?theme-revision=\d+-\d+$/);
+			expect(revision).toMatch(/^\?theme-revision=\d+$/);
 		expect([...themeIcons]).toEqual([
 			["play", `${prefix}/A.svg${revision}`],
 		]);

@@ -55,7 +55,6 @@ pub(crate) fn normalize_icon_file(path: &Path) -> Result<NormalizedIcon, String>
 /// Detecta el formato real por contenido (no por extensión), decodifica con
 /// límites, corrige la orientación EXIF y reduce con Lanczos conservando la
 /// relación de aspecto. Nunca amplía una imagen chica ni recorta.
-#[cfg(test)]
 pub(crate) fn normalize_icon_bytes(bytes: &[u8]) -> Result<NormalizedIcon, String> {
     if bytes.is_empty() {
         return Err("El archivo está vacío".into());

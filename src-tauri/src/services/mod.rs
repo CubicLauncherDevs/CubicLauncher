@@ -1,3 +1,14 @@
+/// Origen de la app que puede leer respuestas de protocolos locales mediante `fetch`.
+/// Solo se refleja un origen conocido para no abrir CORS a contenido ajeno.
+pub(crate) fn protocol_cors_origin(request: &tauri::http::Request<Vec<u8>>) -> Option<String> {
+    let origin = request.headers().get("origin")?.to_str().ok()?;
+    let allowed = matches!(
+        origin,
+        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
+    ) || (cfg!(debug_assertions) && origin.starts_with("http://localhost:"));
+    allowed.then(|| origin.to_owned())
+}
+
 mod addon_manager;
 pub(crate) mod curseforge_api;
 pub(crate) mod curseforge_modpack;
@@ -45,7 +56,8 @@ pub use instance_import::{
     InstanceImportPlan, cancel_preview, detect_instance_zip, import_instance_zip,
 };
 pub use instance_manager::{
-    InstOverrides, InstanceDto, InstanceHandle, InstanceManager, InstanceStatus, signal_kill,
+    InstOverrides, InstanceDto, InstanceFilesGuard, InstanceHandle, InstanceManager,
+    InstanceStatus, signal_kill,
 };
 pub use launcher::Launcher;
 pub use settings_manager::{SettingsManager, SettingsSnapshot};

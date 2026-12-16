@@ -5,6 +5,7 @@ import type { MarketProject } from "#lib/types/market.js";
 const MAX_ENTRIES = 160;
 const MAX_BYTES = 8 * 1024 * 1024;
 const BATCH_SIZE = 24;
+const MAX_OFFSCREEN_BATCHES = 2;
 
 /** One debounced IPC request at a time, for the current viewport only. */
 export function createLocalModIcons(
@@ -38,6 +39,18 @@ export function createLocalModIcons(
 		bytes += size(value);
 		entries.set(file.filename, value);
 	}
+	function pruneOffscreen() {
+		const wantedKeys = new Set(wanted.map(key));
+		const offscreen = [...entries].flatMap(([filename, file]) =>
+			wantedKeys.has(key(file)) ? [] : [filename],
+		);
+		let excess = offscreen.length - BATCH_SIZE * MAX_OFFSCREEN_BATCHES;
+		for (const filename of offscreen) {
+			if (excess <= 0) break;
+			remove(filename);
+			excess--;
+		}
+	}
 	function schedule() {
 		clearTimeout(timer);
 		if (!disposed && !loading && wanted.length)
@@ -59,10 +72,11 @@ export function createLocalModIcons(
 		try {
 			const result = await load(batch);
 			if (disposed) return;
+			const wantedKeys = new Set(wanted.map(key));
 			for (const file of result) {
 				if (
 					known.get(file.filename) === file.revision &&
-					batch.some((requested) => key(requested) === key(file))
+					wantedKeys.has(key(file))
 				)
 					store(file);
 			}
@@ -101,6 +115,7 @@ export function createLocalModIcons(
 				const revision = known.get(file.filename);
 				return revision ? [{ filename: file.filename, revision }] : [];
 			});
+			pruneOffscreen();
 			schedule();
 		},
 		request(projects: MarketProject[]) {
@@ -122,6 +137,7 @@ export function createLocalModIcons(
 				return;
 			wanted = next;
 			attempted.clear();
+			pruneOffscreen();
 			schedule();
 		},
 		get count() {

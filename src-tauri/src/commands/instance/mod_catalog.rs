@@ -1,7 +1,9 @@
 //! Lightweight mod catalogs. ZIP parsing and hashing happen off the async
 //! runtime, once per instance, with a global bound on disk workers.
 use super::launch::validate_uuid;
-use super::mods::{ModDto, PerFileCacheEntry, repo_path, resolve_modrinth_hashes};
+use super::mods::{
+    DISK_WORKERS, EnrichmentGuard, ModDto, PerFileCacheEntry, repo_path, resolve_modrinth_hashes,
+};
 use crate::core::errors::InstanceError;
 use crate::core::{event_bus, json_error, validate_filename};
 use crate::services::{
@@ -12,33 +14,11 @@ use futures::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 use tokio::sync::Semaphore;
 use tracing::warn;
 
-static DISK_WORKERS: Semaphore = Semaphore::const_new(4);
 static ICON_WORKERS: Semaphore = Semaphore::const_new(2);
-static ENRICHING: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
-
-struct EnrichmentGuard(PathBuf);
-impl EnrichmentGuard {
-    fn acquire(path: &Path) -> Option<Self> {
-        ENRICHING
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(path.to_path_buf())
-            .then(|| Self(path.to_path_buf()))
-    }
-}
-impl Drop for EnrichmentGuard {
-    fn drop(&mut self) {
-        ENRICHING
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.0);
-    }
-}
 
 #[derive(Clone)]
 struct ModFile {
