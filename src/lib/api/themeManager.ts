@@ -24,6 +24,14 @@ const builtinThemes: ThemeEntry[] = [
 		preview: { bg: "#0a0f0a", accent: "#97C459", text: "#e0ecd4" },
 	},
 	{
+		id: "navidad",
+		name: "Navidad",
+		author: "CubicLauncher",
+		version: "1.0",
+		type: "builtin",
+		preview: { bg: "#1c2422", accent: "#698fc8", text: "#e6e8e5" },
+	},
+	{
 		id: "light",
 		name: "Claro",
 		author: "CubicLauncher",
