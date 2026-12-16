@@ -19,6 +19,7 @@
 		MarketSource,
 	} from "#lib/types/market.js";
 	import type { ModrinthProjectFull } from "#lib/types/types.js";
+	import { scopedImage } from "#lib/state/scopedMedia.js";
 
 	interface Props {
 		project: MarketProject;
@@ -56,6 +57,7 @@
 		localActionError,
 	}: Props = $props();
 
+	const scopedImg = scopedImage();
 	let installing = $state(false);
 	let actionError = $state<string | null>(null);
 	let iconError = $state(false);
@@ -231,7 +233,7 @@
 				<div class="market-detail-icon">
 					{#if iconSrc && !iconError}
 						<img
-							src={iconSrc}
+							use:scopedImg={iconSrc}
 							alt={project.title}
 							loading="lazy"
 							decoding="async"

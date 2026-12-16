@@ -20,8 +20,11 @@
 	import ModalBase from "#lib/components/layout/ModalBase.svelte";
 	import Select from "#lib/components/layout/Select.svelte";
 	import ListSkeleton from "#lib/components/ui/ListSkeleton.svelte";
+	import { provideScopedMedia, scopedImage } from "#lib/state/scopedMedia.js";
 
 	let { instance }: { instance: InstanceDto } = $props();
+	provideScopedMedia();
+	const scopedImg = scopedImage();
 	let list = $state.raw<{ revision: string; servers: ServerRow[] }>({
 		revision: "",
 		servers: [],
@@ -346,7 +349,7 @@
 					>
 						<div class="server-icon">
 							{#if icon}<img
-									src={icon}
+									use:scopedImg={icon}
 									alt=""
 									loading="lazy"
 								/>{:else}<Icon

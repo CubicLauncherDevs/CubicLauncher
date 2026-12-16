@@ -23,8 +23,10 @@
 	import ListSkeleton from "#lib/components/ui/ListSkeleton.svelte";
 	import PanelSkeleton from "#lib/components/ui/PanelSkeleton.svelte";
 	import MarketCatalogSkeleton from "#lib/components/market/MarketCatalogSkeleton.svelte";
+	import { provideScopedMedia } from "#lib/state/scopedMedia.js";
 
 	let { selectedInstance }: { selectedInstance: InstanceDto } = $props();
+	provideScopedMedia();
 	// The store entry is the live copy; the prop can be a snapshot taken before
 	// a launch (stale status, playtime and icon).
 	const instance = $derived(

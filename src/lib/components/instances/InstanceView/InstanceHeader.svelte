@@ -12,6 +12,7 @@
 	import { animDuration } from "#lib/utils/animations.js";
 	import { formatPlaytime, hasPlaytime } from "#lib/utils/playtime.js";
 	import { writeLiveText, type LiveTextState } from "#lib/utils/liveText.js";
+	import { scopedImage } from "#lib/state/scopedMedia.js";
 
 	let {
 		instance,
@@ -30,6 +31,7 @@
 		onPlay: () => void;
 		modpack?: Snippet;
 	} = $props();
+	const scopedImg = scopedImage();
 
 	const loaderIcon = $derived(getLoaderLogo(instance.loader));
 	const isDefaultIcon = $derived(!instance.icon);
@@ -200,7 +202,7 @@
 					{:else}
 						<img
 							class="instance-icon"
-							src={getDisplayIconSrc(instance.icon)}
+							use:scopedImg={getDisplayIconSrc(instance.icon)}
 							alt={instance.name}
 							width="36"
 							height="36"
@@ -279,7 +281,7 @@
 				<div class="extension-left">
 					<span class="meta-chip">
 						<img
-							src={loaderIcon}
+							use:scopedImg={loaderIcon}
 							alt={instance.loader}
 							class="loader-icon"
 						/>
@@ -361,7 +363,7 @@
 			{:else}
 				<img
 					class="compact-icon"
-					src={getDisplayIconSrc(instance.icon)}
+					use:scopedImg={getDisplayIconSrc(instance.icon)}
 					alt={instance.name}
 					width="28"
 					height="28"

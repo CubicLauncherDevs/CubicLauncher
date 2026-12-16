@@ -3,6 +3,7 @@
 	import Icon from "#lib/icons/Icon.svelte";
 	import { t } from "#lib/i18n/index.js";
 	import { open as openDialog } from "@tauri-apps/plugin-dialog";
+	import { scopedImage } from "#lib/state/scopedMedia.js";
 
 	let {
 		selectedIcon = $bindable<string | null>(null),
@@ -15,6 +16,7 @@
 		onupload?: (path: string) => void;
 		onselect?: () => void;
 	} = $props();
+	const scopedImg = scopedImage();
 
 	const uid = $props.id();
 	let open = $state(false);
@@ -129,7 +131,7 @@
 	onclick={() => (open = !open)}
 >
 	{#if selectedIcon}
-		<img src={getPreviewIconSrc(selectedIcon)} alt="" />
+		<img use:scopedImg={getPreviewIconSrc(selectedIcon)} alt="" />
 	{:else}
 		<Icon
 			name="brand:cubic"
@@ -161,7 +163,10 @@
 					title={iconName.replace(/\.\w+$/, "")}
 					onclick={() => select(iconPath)}
 				>
-					<img src={iconPath} alt={iconName.replace(/\.\w+$/, "")} />
+					<img
+						use:scopedImg={iconPath}
+						alt={iconName.replace(/\.\w+$/, "")}
+					/>
 				</button>
 			{/each}
 		</div>

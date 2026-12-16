@@ -1,6 +1,7 @@
 <script lang="ts">
 	import ModalBase from "#lib/components/layout/ModalBase.svelte";
 	import CubicLogo from "./CubicLogo.svelte";
+	import { scopedImage } from "#lib/state/scopedMedia.js";
 	import Icon from "#lib/icons/Icon.svelte";
 	import Loading from "#lib/icons/Loading.svelte";
 	import { SvelteSet } from "svelte/reactivity";
@@ -29,6 +30,7 @@
 		onToggleOptional: (key: string) => void;
 		onEnableDependency: (filename: string) => void;
 	} = $props();
+	const scopedImg = scopedImage();
 
 	let open = $derived(prompt !== null);
 	const brokenIcons = new SvelteSet<string>();
@@ -153,7 +155,7 @@
 				<span class="dependency-icon">
 					{#if iconSrc && !brokenIcons.has(dependency.key)}
 						<img
-							src={iconSrc}
+							use:scopedImg={iconSrc}
 							alt=""
 							loading="lazy"
 							decoding="async"

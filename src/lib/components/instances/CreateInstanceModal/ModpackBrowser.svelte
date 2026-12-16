@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onDestroy } from "svelte";
+	import { SvelteSet } from "svelte/reactivity";
 	import { fade } from "svelte/transition";
 	import { t } from "#lib/i18n/index.js";
 	import Icon from "#lib/icons/Icon.svelte";
@@ -9,6 +11,8 @@
 	import Select from "#lib/components/layout/Select.svelte";
 	import { MAX_INSTANCE_NAME_LEN } from "#lib/utils/instanceName.js";
 	import type { Snippet } from "svelte";
+	import { scopedImage } from "#lib/state/scopedMedia.js";
+	import { marketIconSrc } from "#lib/utils/marketIcons.js";
 
 	export type ModpackItem = {
 		id: string | number;
@@ -97,6 +101,63 @@
 
 	let sentinelEl: HTMLDivElement | undefined = $state();
 	const nameInputId = $props.id();
+	const scopedImg = scopedImage();
+	const nearItems = new SvelteSet<string | number>();
+	let itemObserver: IntersectionObserver | null = null;
+	let watchedItems = 0;
+	const itemKeys = new WeakMap<Element, string | number>();
+
+	function observerFor(node: Element): IntersectionObserver {
+		if (!itemObserver) {
+			itemObserver = new IntersectionObserver(
+				(entries) => {
+					for (const entry of entries) {
+						const key = itemKeys.get(entry.target);
+						if (key === undefined) continue;
+						if (entry.isIntersecting) nearItems.add(key);
+						else nearItems.delete(key);
+					}
+				},
+				{
+					root: node.closest(".results-panel"),
+					rootMargin: "600px 0px",
+				},
+			);
+		}
+		return itemObserver;
+	}
+
+	function watchItem(node: HTMLElement, key: string | number) {
+		const observer = observerFor(node);
+		let current = key;
+		itemKeys.set(node, key);
+		watchedItems++;
+		observer.observe(node);
+		return {
+			update(next: string | number) {
+				current = next;
+				itemKeys.set(node, next);
+			},
+			destroy() {
+				observer.unobserve(node);
+				itemKeys.delete(node);
+				nearItems.delete(current);
+				watchedItems--;
+				if (watchedItems <= 0) {
+					observer.disconnect();
+					if (itemObserver === observer) itemObserver = null;
+					watchedItems = 0;
+				}
+			},
+		};
+	}
+
+	onDestroy(() => {
+		itemObserver?.disconnect();
+		itemObserver = null;
+		watchedItems = 0;
+		nearItems.clear();
+	});
 	const resizeDuration = $derived(animDuration(300));
 	const detailDuration = $derived(animDuration(200));
 
@@ -235,6 +296,7 @@
 	{/if}
 
 	{#if selectedItem}
+		{@const detailIcon = marketIconSrc(selectedItem.iconUrl)}
 		<div class="detail-view">
 			<button
 				type="button"
@@ -249,9 +311,9 @@
 			<div class="detail-header">
 				<div class="detail-icon-wrap" aria-hidden="true">
 					<Icon name="instance:box" size={40} />
-					{#if selectedItem.iconUrl}
+					{#if detailIcon}
 						<img
-							src={selectedItem.iconUrl}
+							use:scopedImg={detailIcon}
 							alt=""
 							class="detail-icon"
 							loading="lazy"
@@ -453,18 +515,19 @@
 			{:else}
 				<div class="results-grid">
 					{#each items as item (item.id)}
+						{@const iconSrc = marketIconSrc(item.iconUrl)}
 						<button
 							type="button"
 							class="pack-card"
 							onclick={() => onSelect?.(item)}
+							use:watchItem={item.id}
 						>
 							<div class="pack-icon-wrap">
-								{#if item.iconUrl}
+								{#if iconSrc && nearItems.has(item.id)}
 									<img
-										src={item.iconUrl}
+										use:scopedImg={iconSrc}
 										alt=""
 										class="pack-icon"
-										loading="lazy"
 										decoding="async"
 										onerror={(e) => {
 											(

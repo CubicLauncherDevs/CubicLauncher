@@ -16,6 +16,7 @@
 	import InstalledToolbar from "#lib/components/market/InstalledToolbar.svelte";
 	import InstalledItem from "#lib/components/market/InstalledItem.svelte";
 	import { animDuration } from "#lib/utils/animations.js";
+	import { provideScopedMedia } from "#lib/state/scopedMedia.js";
 
 	interface Props {
 		instance: InstanceDto;
@@ -23,6 +24,7 @@
 	}
 
 	let { instance, contentType = "mods" }: Props = $props();
+	provideScopedMedia();
 	const entryDuration = $derived(animDuration(150));
 
 	function init() {

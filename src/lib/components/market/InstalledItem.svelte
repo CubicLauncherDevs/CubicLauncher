@@ -6,6 +6,7 @@
 	import Loading from "#lib/icons/Loading.svelte";
 	import { isPackProtected } from "#lib/utils/modpackMods.js";
 	import { marketIconSrc } from "#lib/utils/marketIcons.js";
+	import { scopedImage } from "#lib/state/scopedMedia.js";
 
 	let {
 		project,
@@ -34,6 +35,8 @@
 		onUpdate?: () => void | Promise<void>;
 		updating?: boolean;
 	} = $props();
+
+	const scopedImg = scopedImage();
 	let iconError = $state(false);
 	const iconSrc = $derived(marketIconSrc(icon));
 	$effect(() => {
@@ -66,7 +69,7 @@
 		<span class="item-icon">
 			{#if iconSrc && !iconError}
 				<img
-					src={iconSrc}
+					use:scopedImg={iconSrc}
 					alt=""
 					loading="lazy"
 					decoding="async"

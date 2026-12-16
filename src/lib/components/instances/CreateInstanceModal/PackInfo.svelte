@@ -4,6 +4,8 @@
 		MrpackInfo,
 	} from "#lib/types/types.js";
 	import { t } from "#lib/i18n/index.js";
+	import { scopedImage } from "#lib/state/scopedMedia.js";
+	import { marketIconSrc } from "#lib/utils/marketIcons.js";
 
 	type PackInfoData = MrpackInfo | CurseForgeModpackInfo;
 
@@ -16,6 +18,8 @@
 		format?: "modrinth" | "curseforge";
 		onChangeFile: () => void;
 	} = $props();
+	const scopedImg = scopedImage();
+	const packIcon = $derived(marketIconSrc(packInfo.icon));
 
 	function getPackName(info: PackInfoData): string {
 		return info.name;
@@ -45,8 +49,8 @@
 
 <div class="pack-info">
 	<div class="pack-header">
-		{#if packInfo.icon}
-			<img src={packInfo.icon} alt="" class="pack-icon" />
+		{#if packIcon}
+			<img use:scopedImg={packIcon} alt="" class="pack-icon" />
 		{/if}
 		<div class="pack-header-info">
 			<div class="info-row">

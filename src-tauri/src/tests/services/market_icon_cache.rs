@@ -75,15 +75,42 @@ fn detects_supported_image_formats_and_rejects_pages() {
 
 #[test]
 fn serves_images_and_hides_non_image_payloads() {
-    let response = serve(b"\x89PNG\r\n\x1a\nbody".to_vec());
+    let response = serve(b"\x89PNG\r\n\x1a\nbody".to_vec(), None);
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.headers().get(header::CONTENT_TYPE).unwrap(),
         "image/png"
     );
 
-    let response = serve(b"<html>error</html>".to_vec());
+    let response = serve(b"<html>error</html>".to_vec(), None);
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn reflects_cors_only_for_the_app_origin() {
+    let response = serve(b"\x89PNG\r\n\x1a\nbody".to_vec(), Some("tauri://localhost"));
+    assert_eq!(
+        response
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .unwrap(),
+        "tauri://localhost"
+    );
+
+    let request = Request::builder()
+        .header(header::ORIGIN, "https://evil.example")
+        .body(Vec::new())
+        .unwrap();
+    assert!(crate::services::protocol_cors_origin(&request).is_none());
+
+    let request = Request::builder()
+        .header(header::ORIGIN, "tauri://localhost")
+        .body(Vec::new())
+        .unwrap();
+    assert_eq!(
+        crate::services::protocol_cors_origin(&request).as_deref(),
+        Some("tauri://localhost")
+    );
 }
 
 #[tokio::test]

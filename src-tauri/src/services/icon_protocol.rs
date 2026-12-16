@@ -40,11 +40,12 @@ pub(crate) fn url(instance_id: &str, kind: &str, filename: &str, revision: Optio
 /// Resolves one protocol request. Icons are read with the same parsers used by
 /// the listings, so the on-disk cache is shared instead of duplicated.
 pub(crate) async fn respond(request: Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let origin = super::protocol_cors_origin(&request);
     let Some((instance_id, kind, filename)) = parse(request.uri()) else {
-        return not_found();
+        return not_found(origin.as_deref());
     };
     let Some(handle) = InstanceManager::get().get_handle(&instance_id).await else {
-        return not_found();
+        return not_found(origin.as_deref());
     };
     let path = handle.get_instance_dir().await.join(kind).join(&filename);
     let icon = tokio::task::spawn_blocking(move || match kind {
@@ -56,12 +57,12 @@ pub(crate) async fn respond(request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     .ok()
     .flatten();
     let Some(icon) = icon else {
-        return not_found();
+        return not_found(origin.as_deref());
     };
     let Some((mime, bytes)) = decode_data_url(&icon) else {
-        return not_found();
+        return not_found(origin.as_deref());
     };
-    ok(mime, bytes)
+    ok(mime, bytes, origin.as_deref())
 }
 
 fn parse(uri: &Uri) -> Option<(String, &'static str, String)> {
@@ -91,20 +92,26 @@ fn decode_data_url(data_url: &str) -> Option<(&str, Vec<u8>)> {
     Some((mime, STANDARD.decode(encoded).ok()?))
 }
 
-fn ok(mime: &str, bytes: Vec<u8>) -> Response<Vec<u8>> {
-    Response::builder()
+fn ok(mime: &str, bytes: Vec<u8>, origin: Option<&str>) -> Response<Vec<u8>> {
+    let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
         .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
-        .header(header::CONTENT_LENGTH, bytes.len().to_string())
-        .body(bytes)
-        .unwrap_or_else(|_| not_found())
+        .header(header::CONTENT_LENGTH, bytes.len().to_string());
+    if let Some(origin) = origin {
+        builder = builder.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    }
+    builder.body(bytes).unwrap_or_else(|_| not_found(origin))
 }
 
-fn not_found() -> Response<Vec<u8>> {
-    Response::builder()
+fn not_found(origin: Option<&str>) -> Response<Vec<u8>> {
+    let mut builder = Response::builder()
         .status(StatusCode::NOT_FOUND)
-        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::CACHE_CONTROL, "no-store");
+    if let Some(origin) = origin {
+        builder = builder.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    }
+    builder
         .body(Vec::new())
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }

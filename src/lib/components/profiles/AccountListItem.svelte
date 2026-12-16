@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { t } from "#lib/i18n/index.js";
+	import { scopedImage } from "#lib/state/scopedMedia.js";
 	interface Account {
 		username: string;
 		user_type: string;
@@ -16,6 +17,7 @@
 
 	let { user, typeLabel, isActive, isSelected, avatarUrl, onselect }: Props =
 		$props();
+	const scopedImg = scopedImage();
 
 	function handleClick() {
 		onselect?.();
@@ -40,7 +42,7 @@
 >
 	<div class="account-avatar">
 		{#if avatarUrl}
-			<img src={avatarUrl} alt={user.username} />
+			<img use:scopedImg={avatarUrl} alt={user.username} />
 		{:else}
 			<img src="/icons/brand/cubic.svg" alt={user.username} />
 		{/if}

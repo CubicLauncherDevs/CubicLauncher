@@ -20,6 +20,7 @@
 	import ModalBase from "#lib/components/layout/ModalBase.svelte";
 	import { t } from "#lib/i18n/index.js";
 	import Icon from "#lib/icons/Icon.svelte";
+	import { provideScopedMedia } from "#lib/state/scopedMedia.js";
 	import Loading from "#lib/icons/Loading.svelte";
 	import { getIconPath } from "#lib/icons/registry.js";
 	import IconPicker from "./IconPicker.svelte";
@@ -49,6 +50,7 @@
 		oninstallstarted?: (name: string) => void;
 		oninstallfailed?: (name: string) => void;
 	} = $props();
+	provideScopedMedia();
 
 	type Tab = "manual" | "modrinth" | "curseforge" | "local";
 	let tab = $state<Tab>("manual");

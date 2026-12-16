@@ -12,6 +12,7 @@
 	import Icon from "#lib/icons/Icon.svelte";
 	import { themeDiagnostics } from "#lib/state/themeDiagnostics.svelte.js";
 	import { showSuccess, showError } from "#lib/state/state.svelte.js";
+	import { provideScopedMedia, scopedImage } from "#lib/state/scopedMedia.js";
 
 	let {
 		themes = $bindable(),
@@ -24,6 +25,8 @@
 		onchange?: (id: string) => void;
 		onrefresh?: () => void;
 	} = $props();
+	provideScopedMedia();
+	const scopedImg = scopedImage();
 
 	let importing = $state(false);
 
@@ -184,7 +187,7 @@
 					{#if theme.icon}
 						<img
 							class="theme-icon"
-							src={convertFileSrc(theme.icon)}
+							use:scopedImg={convertFileSrc(theme.icon)}
 							alt={theme.name}
 						/>
 					{:else if theme.preview}
