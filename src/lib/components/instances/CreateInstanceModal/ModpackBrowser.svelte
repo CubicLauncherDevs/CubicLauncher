@@ -687,6 +687,16 @@
 		min-height: 0;
 		max-height: 440px;
 		animation: contentIn var(--detail-duration) ease-out;
+		-webkit-mask-image: linear-gradient(
+			to bottom,
+			black calc(100% - 28px),
+			transparent 100%
+		);
+		mask-image: linear-gradient(
+			to bottom,
+			black calc(100% - 28px),
+			transparent 100%
+		);
 	}
 
 	@keyframes contentIn {

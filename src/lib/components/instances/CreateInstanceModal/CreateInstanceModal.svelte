@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { fade } from "svelte/transition";
+	import { fly } from "svelte/transition";
 	import { MediaQuery } from "svelte/reactivity";
 	import { animDuration } from "#lib/utils/animations.js";
 	import {
@@ -59,7 +59,7 @@
 	let versionLoading = $state(false);
 	const reducedMotion = new MediaQuery("(prefers-reduced-motion: reduce)");
 	const contentDuration = $derived(
-		reducedMotion.current ? 0 : animDuration(180),
+		reducedMotion.current ? 0 : animDuration(220),
 	);
 
 	const TABS = $derived<{ id: Tab; label: string; iconName: string }[]>([
@@ -451,7 +451,7 @@
 			<div
 				class="step-content"
 				class:manual-content={mode === "manual"}
-				in:fade={{ duration: contentDuration }}
+				in:fly={{ y: 8, duration: contentDuration }}
 			>
 				{#if mode === "instance"}
 					<InstanceImportStep

@@ -403,7 +403,6 @@
 		flex: 1;
 		padding: 24px;
 		overflow-y: auto;
-		scrollbar-gutter: stable;
 		position: relative;
 	}
 

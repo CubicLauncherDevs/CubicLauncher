@@ -147,7 +147,6 @@
 							fallback: 6,
 						}}
 						padding={8}
-						hideScrollbar={false}
 						keyFn={(item) => item.id}
 					>
 						{#snippet children(project)}

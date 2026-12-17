@@ -459,7 +459,6 @@
 	.file-tree {
 		max-height: 320px;
 		overflow: auto;
-		scrollbar-gutter: stable;
 		border: 1px solid var(--border);
 		border-radius: var(--border-radius-lg, 8px);
 		background: var(--bg-input);

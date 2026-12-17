@@ -71,19 +71,6 @@
 	overflow-y: auto;
 }
 
-.qm-scroll::-webkit-scrollbar {
-	width: var(--scrollbar-size);
-}
-
-.qm-scroll::-webkit-scrollbar-track {
-	background: transparent;
-}
-
-.qm-scroll::-webkit-scrollbar-thumb {
-	background: var(--scrollbar-thumb);
-	border-radius: var(--scrollbar-radius);
-}
-
 .qm-empty-state {
 	color: var(--text-muted);
 	font-size: var(--font-size-control);

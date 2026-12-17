@@ -195,7 +195,6 @@
 	title={t("modpack.update")}
 	width="700px"
 	animateResize={!!preview}
-	hideScrollbar
 	closeDisabled={working}
 >
 	{#if applied}

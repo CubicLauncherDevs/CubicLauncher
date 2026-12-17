@@ -77,7 +77,6 @@
 		gap: 4px;
 		overflow-x: auto;
 		border-bottom: 1px solid var(--border);
-		scrollbar-width: thin;
 	}
 	.catalog-tab {
 		position: relative;

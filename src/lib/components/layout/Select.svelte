@@ -386,10 +386,6 @@
 	.select-dropdown {
 		box-sizing: border-box;
 		overscroll-behavior: contain;
-		scrollbar-width: none;
-	}
-	.select-dropdown::-webkit-scrollbar {
-		display: none;
 	}
 	.select-option.highlighted {
 		background: var(--surface-hover);

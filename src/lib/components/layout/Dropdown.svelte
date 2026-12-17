@@ -240,17 +240,4 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-
-	:global(.dd-dropdown::-webkit-scrollbar) {
-		width: var(--scrollbar-size);
-	}
-
-	:global(.dd-dropdown::-webkit-scrollbar-track) {
-		background: transparent;
-	}
-
-	:global(.dd-dropdown::-webkit-scrollbar-thumb) {
-		background: var(--scrollbar-thumb);
-		border-radius: var(--scrollbar-radius);
-	}
 </style>

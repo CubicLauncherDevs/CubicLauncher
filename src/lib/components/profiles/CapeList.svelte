@@ -93,7 +93,6 @@
 		gap: 10px;
 		overflow-x: auto;
 		overflow-y: hidden;
-		scrollbar-width: thin;
 		padding-bottom: 4px;
 	}
 

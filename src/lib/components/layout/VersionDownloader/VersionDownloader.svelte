@@ -497,7 +497,6 @@
 							keyFn={(item) => item.id}
 							class="catalog-list"
 							padding={0}
-							hideScrollbar={false}
 						>
 							{#snippet children(item)}
 								{@const installed = installedVersions.has(

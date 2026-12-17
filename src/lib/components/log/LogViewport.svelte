@@ -43,17 +43,4 @@
 		background: var(--bg-input);
 		padding: var(--space-xs) 0;
 	}
-
-	.log-viewport::-webkit-scrollbar {
-		width: var(--scrollbar-size);
-	}
-
-	.log-viewport::-webkit-scrollbar-track {
-		background: var(--scrollbar-track, transparent);
-	}
-
-	.log-viewport::-webkit-scrollbar-thumb {
-		background: var(--scrollbar-thumb);
-		border-radius: var(--scrollbar-radius);
-	}
 </style>

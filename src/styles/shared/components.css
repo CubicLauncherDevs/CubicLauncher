@@ -245,19 +245,6 @@
 	background: var(--surface-active);
 }
 
-.select-dropdown::-webkit-scrollbar {
-	width: var(--scrollbar-size);
-}
-
-.select-dropdown::-webkit-scrollbar-track {
-	background: transparent;
-}
-
-.select-dropdown::-webkit-scrollbar-thumb {
-	background: var(--scrollbar-thumb);
-	border-radius: var(--scrollbar-radius);
-}
-
 .icon-selector {
 	display: flex;
 	gap: var(--space-md);

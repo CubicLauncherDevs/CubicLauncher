@@ -199,11 +199,6 @@
 	--backdrop-blur-panel: 2px;
 	--backdrop-blur-float: 4px;
 	--backdrop-blur-viewer: 2px;
-	--scrollbar-thumb-hover: var(--text-secondary);
-	--scrollbar-track: var(--bg-main);
-	--scrollbar-thumb: rgba(var(--surface-rgb), 0.12);
-	--scrollbar-size: 6px;
-	--scrollbar-radius: 10px;
 }
 
 html {
@@ -215,6 +210,7 @@ html {
 	box-sizing: border-box;
 	margin: 0;
 	padding: 0;
+	scrollbar-width: none;
 }
 
 body {
@@ -269,20 +265,8 @@ textarea::placeholder {
 	opacity: 1;
 }
 
-::-webkit-scrollbar {
-	width: var(--scrollbar-size);
-	height: var(--scrollbar-size);
-}
-
-::-webkit-scrollbar-track {
-	background: var(--scrollbar-track, transparent);
-}
-
-::-webkit-scrollbar-thumb {
-	background: var(--scrollbar-thumb, var(--border));
-	border-radius: var(--scrollbar-radius);
-}
-
-::-webkit-scrollbar-thumb:hover {
-	background: var(--scrollbar-thumb-hover, var(--text-secondary));
+*::-webkit-scrollbar,
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-thumb {
+	display: none;
 }

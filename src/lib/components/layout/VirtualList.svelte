@@ -17,7 +17,6 @@
 		padding?: number;
 		onNearEnd?: () => void;
 		keyFn?: (item: T) => string | number;
-		hideScrollbar?: boolean;
 		overscan?: number;
 		onRangeNeeded?: (first: number, last: number) => void;
 		active?: boolean;
@@ -34,7 +33,6 @@
 		padding = 20,
 		onNearEnd,
 		keyFn,
-		hideScrollbar = true,
 		overscan = 5,
 		onRangeNeeded,
 		active = true,
@@ -166,7 +164,7 @@
 <div
 	bind:this={container}
 	class="virtual-list-container {className}"
-	class:hide-scrollbar={hideScrollbar}
+	class:fade-bottom={totalHeight > containerHeight}
 	onscroll={handleScroll}
 	style="position: relative; overflow-y: auto; height: 100%;"
 >
@@ -195,11 +193,16 @@
 </div>
 
 <style>
-	.virtual-list-container.hide-scrollbar {
-		scrollbar-width: none;
-	}
-
-	.virtual-list-container.hide-scrollbar::-webkit-scrollbar {
-		display: none;
+	.virtual-list-container.fade-bottom {
+		-webkit-mask-image: linear-gradient(
+			to bottom,
+			black calc(100% - 28px),
+			transparent 100%
+		);
+		mask-image: linear-gradient(
+			to bottom,
+			black calc(100% - 28px),
+			transparent 100%
+		);
 	}
 </style>
