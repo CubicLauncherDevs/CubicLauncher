@@ -34,6 +34,24 @@ pub(crate) fn extend_ld_library_path(
             None => log::warn!("El JRE necesita {library}, pero no está instalado en el sistema"),
         }
     }
+    // LWJGL y SDL cargan los loaders gráficos con dlopen por soname, no como
+    // DT_NEEDED del JRE: sin estos directorios el juego muere al crear la
+    // ventana ("no OpenGL context management API available").
+    for library in ["libGL.so.1", "libEGL.so.1", "libvulkan.so.1"] {
+        let covered = env.get("LD_LIBRARY_PATH").is_some_and(|value| {
+            linux::paths(value).any(|dir| std::path::Path::new(dir).join(library).is_file())
+        }) || dirs
+            .iter()
+            .any(|dir| std::path::Path::new(dir).join(library).is_file());
+        if covered {
+            continue;
+        }
+        match linux::locate(library, expected) {
+            Some(dir) if !dirs.contains(&dir) => dirs.push(dir),
+            Some(_) => {}
+            None => log::warn!("No se encontró {library} en el sistema"),
+        }
+    }
     if dirs.is_empty() {
         return;
     }
@@ -525,6 +543,9 @@ mod tests {
             "libXi.so.6",
             "libXext.so.6",
             "libXrender.so.1",
+            "libGL.so.1",
+            "libEGL.so.1",
+            "libvulkan.so.1",
         ] {
             let dir = path
                 .split(':')
