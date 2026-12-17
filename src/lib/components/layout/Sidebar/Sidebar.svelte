@@ -46,6 +46,7 @@
 
 	let showDeleteModal = $state(false);
 	let instanceToActOn = $state<InstanceDto | null>(null);
+	let deleteActionId = $state("");
 	let ctxMenu = $state<SidebarContextMenuExports | undefined>();
 	let ContextMenuComponent = $state.raw<Component<
 		SidebarContextMenuProps,
@@ -114,12 +115,14 @@
 
 	function openDeleteModal(instance: InstanceDto) {
 		instanceToActOn = instance;
+		// Estable mientras el modal está abierto: el backend deduplica por este ID.
+		deleteActionId = crypto.randomUUID();
 		showDeleteModal = true;
 	}
 
 	async function handleDelete() {
 		if (!instanceToActOn) return;
-		const ok = await deleteInst(instanceToActOn.uuid);
+		const ok = await deleteInst(instanceToActOn.uuid, deleteActionId);
 		if (ok && selectedInstance?.uuid === instanceToActOn.uuid) {
 			selectedInstance = null;
 		}
@@ -184,7 +187,6 @@
 						itemHeight={52}
 						itemHeightVar="--sidebar-row-height"
 						keyFn={(i) => i.uuid}
-						hideScrollbar={true}
 					>
 						{#snippet children(instance)}
 							<InstanceItem

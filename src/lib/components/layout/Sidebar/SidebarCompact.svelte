@@ -53,6 +53,7 @@
 
 	let showDeleteModal = $state(false);
 	let instanceToActOn = $state<InstanceDto | null>(null);
+	let deleteActionId = $state("");
 	let destroyed = false;
 	let idleHandle: number | undefined;
 	let activeUser = $derived(getActiveUser());
@@ -259,12 +260,14 @@
 
 	function openDeleteModal(instance: InstanceDto) {
 		instanceToActOn = instance;
+		// Estable mientras el modal está abierto: el backend deduplica por este ID.
+		deleteActionId = crypto.randomUUID();
 		showDeleteModal = true;
 	}
 
 	async function handleDelete() {
 		if (!instanceToActOn) return;
-		const ok = await deleteInst(instanceToActOn.uuid);
+		const ok = await deleteInst(instanceToActOn.uuid, deleteActionId);
 		if (ok && selectedInstance?.uuid === instanceToActOn.uuid) {
 			selectedInstance = null;
 		}
@@ -312,7 +315,6 @@
 					itemHeight={50}
 					itemHeightVar="--sidebar-compact-row-height"
 					keyFn={(i) => i.uuid}
-					hideScrollbar={true}
 				>
 					{#snippet children(instance)}
 						<div class="sc-instance-item-wrapper">

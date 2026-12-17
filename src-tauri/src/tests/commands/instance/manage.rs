@@ -56,3 +56,44 @@ async fn missing_source_does_not_leave_an_empty_destination() {
     );
     assert!(!dest.exists());
 }
+
+#[test]
+fn completed_action_is_not_executed_again() {
+    let key = uuid::Uuid::new_v4().to_string();
+    let ActionBegin::Leader(tx) = begin_action(&key) else {
+        panic!("la primera vez debe liderar");
+    };
+    finish_action(&key, tx, true);
+    assert!(matches!(begin_action(&key), ActionBegin::AlreadyDone));
+}
+
+#[test]
+fn failed_action_can_be_retried() {
+    let key = uuid::Uuid::new_v4().to_string();
+    let ActionBegin::Leader(tx) = begin_action(&key) else {
+        panic!("la primera vez debe liderar");
+    };
+    finish_action(&key, tx, false);
+    let ActionBegin::Leader(tx) = begin_action(&key) else {
+        panic!("tras un fallo debe poder liderar de nuevo");
+    };
+    finish_action(&key, tx, true);
+}
+
+#[tokio::test]
+async fn concurrent_duplicate_waits_for_the_leader() {
+    let key = uuid::Uuid::new_v4().to_string();
+    let ActionBegin::Leader(tx) = begin_action(&key) else {
+        panic!("la primera vez debe liderar");
+    };
+    let ActionBegin::Duplicate(mut rx) = begin_action(&key) else {
+        panic!("mientras lidera debe salir duplicado en espera");
+    };
+    let waiter = tokio::spawn(async move { rx.wait_for(|done| *done).await.map(|v| *v) });
+    finish_action(&key, tx, true);
+    assert_eq!(
+        waiter.await.expect("el duplicado debe despertarse").ok(),
+        Some(true)
+    );
+    assert!(matches!(begin_action(&key), ActionBegin::AlreadyDone));
+}

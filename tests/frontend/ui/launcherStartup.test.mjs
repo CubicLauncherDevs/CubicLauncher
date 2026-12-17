@@ -239,6 +239,28 @@ test("failed deletion preserves the instance and remains retryable", async () =>
 	expect(f.launcherStore.loadedInstances).toEqual([]);
 });
 
+test("double delete while pending shares one backend call with the action id", async () => {
+	const f = await fixture();
+	const old = { uuid: "old", name: "Pack", pinned: false };
+	f.launcherStore.loadedInstances.push(old);
+	const calls = [];
+	let release;
+	f.hooks.invoke = (cmd, args) => {
+		calls.push([cmd, args]);
+		return new Promise((resolve) => {
+			release = resolve;
+		});
+	};
+	const actionId = "11111111-1111-4111-8111-111111111111";
+	const first = f.deleteInst(old.uuid, actionId);
+	const second = f.deleteInst(old.uuid, actionId);
+	expect(calls).toEqual([["delete_instance", { id: "old", actionId }]]);
+	release();
+	expect(await first).toBe(true);
+	expect(await second).toBe(true);
+	expect(f.launcherStore.loadedInstances).toEqual([]);
+});
+
 test("destroying listeners invalidates outstanding instance snapshots", async () => {
 	const f = await fixture();
 	let release;

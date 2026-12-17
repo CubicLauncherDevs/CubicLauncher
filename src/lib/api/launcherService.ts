@@ -329,16 +329,32 @@ export async function killInst(uuid: string): Promise<void> {
 	}
 }
 
-export async function deleteInst(uuid: string): Promise<boolean> {
-	try {
-		await invoke("delete_instance", { id: uuid });
+// Borrados en curso por instancia: un segundo click mientras el primero sigue
+// en vuelo comparte la misma promesa en vez de reenviar la orden al backend.
+const pendingDeletions = new Map<string, Promise<boolean>>();
 
-		removeDeletedInstance(uuid);
-		return true;
-	} catch (err) {
-		showErrorParsed(err);
-		return false;
-	}
+export function deleteInst(uuid: string, actionId?: string): Promise<boolean> {
+	const pending = pendingDeletions.get(uuid);
+	if (pending) return pending;
+
+	const run = (async () => {
+		try {
+			await invoke("delete_instance", {
+				id: uuid,
+				actionId: actionId ?? crypto.randomUUID(),
+			});
+
+			removeDeletedInstance(uuid);
+			return true;
+		} catch (err) {
+			showErrorParsed(err);
+			return false;
+		} finally {
+			pendingDeletions.delete(uuid);
+		}
+	})();
+	pendingDeletions.set(uuid, run);
+	return run;
 }
 
 function removeDeletedInstance(uuid: string): void {

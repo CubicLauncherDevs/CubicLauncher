@@ -6,7 +6,10 @@ use crate::services::InstOverrides;
 use crate::services::InstanceManager;
 use crate::services::image_pipeline;
 use serde::Serialize;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use tokio::sync::watch;
 use tracing::{error, info, warn};
 
 #[tauri::command]
@@ -39,19 +42,117 @@ pub async fn create_instance(
     }
 }
 
+/// Registro de acciones del frontend ya ejecutadas o en curso, por ID.
+///
+/// Un doble click reenvía la misma acción: sin esto, la segunda ejecución
+/// falla contra el estado que dejó la primera (p. ej. "no encontrada" al
+/// borrar dos veces). El duplicado concurrente espera al líder; el posterior
+/// recibe éxito directamente. Acotado: al superarlo se olvidan los más viejos.
+struct CompletedActions {
+    done: HashSet<String>,
+    order: VecDeque<String>,
+    in_flight: HashMap<String, watch::Receiver<bool>>,
+}
+
+const MAX_COMPLETED_ACTIONS: usize = 512;
+
+static COMPLETED_ACTIONS: OnceLock<Mutex<CompletedActions>> = OnceLock::new();
+
+fn completed_actions() -> &'static Mutex<CompletedActions> {
+    COMPLETED_ACTIONS.get_or_init(|| {
+        Mutex::new(CompletedActions {
+            done: HashSet::new(),
+            order: VecDeque::new(),
+            in_flight: HashMap::new(),
+        })
+    })
+}
+
+fn lock_completed() -> std::sync::MutexGuard<'static, CompletedActions> {
+    completed_actions()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+enum ActionBegin {
+    Leader(watch::Sender<bool>),
+    Duplicate(watch::Receiver<bool>),
+    AlreadyDone,
+}
+
+fn begin_action(key: &str) -> ActionBegin {
+    let mut registry = lock_completed();
+    if registry.done.contains(key) {
+        return ActionBegin::AlreadyDone;
+    }
+    if let Some(rx) = registry.in_flight.get(key) {
+        return ActionBegin::Duplicate(rx.clone());
+    }
+    let (tx, rx) = watch::channel(false);
+    registry.in_flight.insert(key.to_owned(), rx);
+    ActionBegin::Leader(tx)
+}
+
+fn finish_action(key: &str, tx: watch::Sender<bool>, success: bool) {
+    {
+        let mut registry = lock_completed();
+        registry.in_flight.remove(key);
+        if success && registry.done.insert(key.to_owned()) {
+            registry.order.push_back(key.to_owned());
+            while registry.order.len() > MAX_COMPLETED_ACTIONS {
+                match registry.order.pop_front() {
+                    Some(oldest) => {
+                        registry.done.remove(&oldest);
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+    let _ = tx.send(true);
+}
+
 #[tauri::command]
-pub async fn delete_instance(id: String) -> Result<(), String> {
+pub async fn delete_instance(id: String, action_id: Option<String>) -> Result<(), String> {
     validate_uuid(&id)?;
+    // Sin ID válido no hay deduplicación: se ejecuta siempre (compatibilidad).
+    let action_key = action_id
+        .as_deref()
+        .and_then(|raw| uuid::Uuid::parse_str(raw).ok())
+        .map(|uuid| uuid.to_string());
+
+    loop {
+        let Some(key) = action_key.clone() else {
+            return execute_delete(&id).await;
+        };
+        match begin_action(&key) {
+            ActionBegin::AlreadyDone => {
+                info!("Acción {key} ya ejecutada; se ignora el duplicado");
+                return Ok(());
+            }
+            ActionBegin::Duplicate(mut rx) => {
+                let _ = rx.wait_for(|done| *done).await;
+            }
+            ActionBegin::Leader(tx) => {
+                let result = execute_delete(&id).await;
+                finish_action(&key, tx, result.is_ok());
+                return result;
+            }
+        }
+    }
+}
+
+async fn execute_delete(id: &str) -> Result<(), String> {
     info!("Eliminando instancia {}", id);
     let manager = InstanceManager::get();
-    let Some(handle) = manager.get_handle(&id).await else {
+    let Some(handle) = manager.get_handle(id).await else {
         return Err(InstanceError::NotFound.to_string());
     };
     if handle.is_busy() {
         error!("Intento de eliminar instancia ocupada {}", id);
         return Err(InstanceError::Busy.to_string());
     }
-    let result = manager.delete_instance(&id).await;
+    let result = manager.delete_instance(id).await;
     if let Err(ref e) = result {
         error!("Error eliminando instancia {}: {}", id, e);
     } else {
