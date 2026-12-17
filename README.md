@@ -329,14 +329,6 @@ El proceso de versionado y publicación está explicado en [VERSIONING.md](VERSI
 Las reglas de código, commits y PR están en [CONTRIBUTING.md](CONTRIBUTING.md),
 y la AI Slop Reduction Policy para agentes de IA en [AGENTS.md](AGENTS.md).
 
-# Patrocinadores
-
-<p align="center">
-  <a href="https://vgtopup.com">
-    <img src=".github/logo.webp" width="220" alt="VG Topup" />
-  </a>
-</p>
-
 # Licencia
 
 Todo el código del launcher, incluidos todos los crates del workspace, se distribuye bajo la licencia [GPL-3.0-only](LICENSE). Es software libre y de código abierto, sin cláusula de versiones posteriores.
