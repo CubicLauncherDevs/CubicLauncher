@@ -22,7 +22,6 @@ pub fn render(
     on_hover: HoverHandler,
     on_delete: Rc<dyn Fn(String, &mut gpui::Window, &mut gpui::App)>,
     on_edit: Rc<dyn Fn(String, &mut gpui::Window, &mut gpui::App)>,
-    on_pin: Rc<dyn Fn(String, bool, &mut gpui::Window, &mut gpui::App)>,
     on_context: super::ContextHandler,
 ) -> AnyElement {
     let uuid_for_select = instance.uuid.clone();
@@ -30,8 +29,6 @@ pub fn render(
     let uuid_for_hover = instance.uuid.clone();
     let uuid_for_delete = instance.uuid.clone();
     let uuid_for_edit = instance.uuid.clone();
-    let uuid_for_pin = instance.uuid.clone();
-    let pinned = instance.pinned;
     let show_actions = selected || hovered;
 
     let item_bg = if selected {
@@ -75,34 +72,6 @@ pub fn render(
         .gap(px(4.0))
         .flex_shrink_0()
         .opacity(if show_actions { 1.0 } else { 0.0 })
-        .child(
-            div()
-                .id(SharedString::from(format!(
-                    "instance-pin-{}",
-                    instance.uuid
-                )))
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(22.0))
-                .rounded(tokens.radius_sm)
-                .cursor_pointer()
-                .hover(|style| style.bg(tokens.surface_hover))
-                .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
-                    cx.stop_propagation();
-                    on_pin(uuid_for_pin.clone(), !pinned, window, cx);
-                })
-                .child(
-                    svg()
-                        .path("icons/ui/pin.svg")
-                        .size(px(14.0))
-                        .text_color(if pinned {
-                            tokens.warning
-                        } else {
-                            tokens.text_tertiary
-                        }),
-                ),
-        )
         .child(
             div()
                 .id(SharedString::from(format!(

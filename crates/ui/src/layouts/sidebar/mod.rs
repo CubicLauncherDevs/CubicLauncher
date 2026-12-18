@@ -39,7 +39,6 @@ pub struct SidebarHandlers {
     pub on_settings: ClickHandler,
     pub on_delete: Rc<dyn Fn(String, &mut Window, &mut App)>,
     pub on_edit: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_pin: Rc<dyn Fn(String, bool, &mut Window, &mut App)>,
     pub on_profile: ToggleHandler,
     pub on_toggle_tools: ToggleHandler,
     pub on_toggle_downloads: ToggleHandler,
@@ -468,7 +467,6 @@ fn render_normal(
     let on_settings = handlers.on_settings.clone();
     let on_delete = handlers.on_delete.clone();
     let on_edit = handlers.on_edit.clone();
-    let on_pin = handlers.on_pin.clone();
     let toggle_tools = handlers.on_toggle_tools.clone();
     let toggle_downloads = handlers.on_toggle_downloads.clone();
 
@@ -555,7 +553,6 @@ fn render_normal(
                 handlers.on_hover.clone(),
                 on_delete.clone(),
                 on_edit.clone(),
-                on_pin.clone(),
                 handlers.on_context.clone(),
             )
         }));

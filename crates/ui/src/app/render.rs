@@ -113,12 +113,6 @@ impl Render for CubicApp {
                 entity.update(cx, |app, cx| app.open_instance_editor(uuid, window, cx));
             })
         };
-        let on_pin_instance: Rc<dyn Fn(String, bool, &mut Window, &mut App)> = {
-            let entity = entity.clone();
-            Rc::new(move |uuid, pinned, _window, cx| {
-                entity.update(cx, |app, cx| app.toggle_instance_pin(uuid, pinned, cx));
-            })
-        };
         let on_context: sidebar::ContextHandler = {
             let entity = entity.clone();
             Rc::new(move |uuid, x, y, _window, cx| {
@@ -138,7 +132,6 @@ impl Render for CubicApp {
             on_settings,
             on_delete: on_delete_instance,
             on_edit: on_edit_instance,
-            on_pin: on_pin_instance,
             on_profile,
             on_toggle_tools,
             on_toggle_downloads,
