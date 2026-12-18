@@ -6,6 +6,7 @@ use gpui::{
     ParentElement, Pixels, Styled, Window, div, px,
 };
 
+use crate::components::cubic_bezier;
 use crate::theme::Tokens;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,6 +226,7 @@ impl DrawerState {
         }
         let pct = self.current_pct();
         self.normalize_animation(pct);
+        self.dragging = false;
         self.resizing = true;
         self.resize_start_x = px(x);
         self.resize_start_width = self.width;
@@ -275,31 +277,6 @@ pub fn clamp_drawer_width(width: f32, viewport_width: f32) -> f32 {
     width.clamp(min, max)
 }
 
-fn cubic_bezier(t: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
-    if t <= 0.0 {
-        return 0.0;
-    }
-    if t >= 1.0 {
-        return 1.0;
-    }
-    let bezier = |a: f32, b: f32, u: f32| {
-        let inv = 1.0 - u;
-        3.0 * inv * inv * u * a + 3.0 * inv * u * u * b + u * u * u
-    };
-    let mut u = t;
-    for _ in 0..8 {
-        let x = bezier(x1, x2, u) - t;
-        let derivative = {
-            let inv = 1.0 - u;
-            3.0 * inv * inv * x1 + 6.0 * inv * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2)
-        };
-        if derivative.abs() < 1e-6 {
-            break;
-        }
-        u = (u - x / derivative).clamp(0.0, 1.0);
-    }
-    bezier(y1, y2, u)
-}
 
 pub struct DrawerHandlers {
     pub on_close: std::rc::Rc<dyn Fn(&mut Window, &mut App)>,
@@ -337,6 +314,7 @@ pub fn render(
 
     let overlay = div()
         .id("drawer-overlay")
+        .occlude()
         .absolute()
         .top(px(0.0))
         .left(px(0.0))
@@ -368,6 +346,7 @@ pub fn render(
     let panel = match direction {
         DrawerDirection::Right => div()
             .id("drawer-panel")
+            .occlude()
             .absolute()
             .top(px(0.0))
             .right(px(-width * offset))
@@ -383,6 +362,7 @@ pub fn render(
             .overflow_hidden(),
         DrawerDirection::Left => div()
             .id("drawer-panel")
+            .occlude()
             .absolute()
             .top(px(0.0))
             .left(px(width * offset))
@@ -398,6 +378,7 @@ pub fn render(
             .overflow_hidden(),
         DrawerDirection::Bottom => div()
             .id("drawer-panel")
+            .occlude()
             .absolute()
             .left(px(0.0))
             .bottom(px(-viewport_height * 0.85 * offset))
@@ -413,6 +394,7 @@ pub fn render(
             .overflow_hidden(),
         DrawerDirection::Top => div()
             .id("drawer-panel")
+            .occlude()
             .absolute()
             .left(px(0.0))
             .top(px(viewport_height * 0.85 * offset))
@@ -452,6 +434,7 @@ pub fn render(
             .items_center()
             .justify_center()
             .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+                cx.stop_propagation();
                 resize_start(event, window, cx)
             })
             .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {

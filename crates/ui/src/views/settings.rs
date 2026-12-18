@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use crate::components::input::{Checkbox, TextInput};
+use crate::components::textarea::TextArea;
 use crate::components::select::{Select, SelectOption};
 use crate::theme::Tokens;
 
@@ -36,7 +37,7 @@ pub struct SettingsState {
     pub memory_min: Entity<TextInput>,
     pub memory_max: Entity<TextInput>,
     pub console_limit: Entity<TextInput>,
-    pub jvm_args: Entity<TextInput>,
+    pub jvm_args: Entity<TextArea>,
     pub env_vars: EnvVarMap,
     pub env_rows: Vec<(u64, Entity<TextInput>, Entity<TextInput>)>,
     pub env_next_id: u64,
@@ -52,7 +53,7 @@ impl SettingsState {
         memory_min: Entity<TextInput>,
         memory_max: Entity<TextInput>,
         console_limit: Entity<TextInput>,
-        jvm_args: Entity<TextInput>,
+        jvm_args: Entity<TextArea>,
         env_vars: EnvVarMap,
         env_rows: Vec<(u64, Entity<TextInput>, Entity<TextInput>)>,
         env_next_id: u64,
@@ -1134,21 +1135,9 @@ fn advanced_content(
         .child(
             div()
                 .w_full()
-                .min_h(px(60.0))
-                .px(px(10.0))
-                .py(px(8.0))
                 .mb(px(12.0))
-                .rounded(tokens.radius_sm)
-                .border_1()
-                .border_color(tokens.border)
-                .bg(tokens.bg_input)
-                .shadow(vec![tokens.shadow_inset.to_box_shadow()])
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    div()
-                        .w_full()
-                        .child(state.jvm_args.clone()),
-                ),
+                .child(state.jvm_args.clone()),
         )
         .child(env_section)
         .into_any_element()
@@ -1410,15 +1399,13 @@ impl SettingsView {
         });
         let jvm_args_value = get_str("jvm_args", "");
         let jvm_args = cx.new(|cx| {
-            TextInput::new(
+            TextArea::new(
                 cx,
                 tokens.clone(),
                 "settings-jvm-args",
                 "-Xmx2G -Xms1G ...",
                 jvm_args_value,
             )
-            .small()
-            .mono()
             .on_change(|value, _window, _cx| {
                 save_setting_value("jvm_args", serde_json::Value::String(value.to_string()));
             })

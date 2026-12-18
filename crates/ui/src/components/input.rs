@@ -71,6 +71,7 @@ pub struct TextInput {
     tokens: Tokens,
     disabled: bool,
     error: bool,
+    scroll_x: Pixels,
     bare: bool,
     align: InputAlign,
     small: bool,
@@ -100,6 +101,7 @@ impl TextInput {
             tokens,
             disabled: false,
             error: false,
+            scroll_x: px(0.0),
             bare: false,
             align: InputAlign::Left,
             small: false,
@@ -525,7 +527,7 @@ impl EntityInputHandler for TextInput {
         if last_layout.text != self.content {
             return None;
         }
-        let utf8_index = last_layout.closest_index_for_x(line_point.x);
+        let utf8_index = last_layout.closest_index_for_x(line_point.x + self.scroll_x);
         Some(self.offset_to_utf16(utf8_index))
     }
 }
@@ -586,14 +588,22 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let input = self.input.read(cx);
-        let content = input.content.clone();
-        let selected_range = input.selected_range.clone();
-        let cursor = input.cursor_offset();
+                let (content, placeholder, selected_range, cursor, marked_range, current_scroll) = {
+            let input = self.input.read(cx);
+            (
+                input.content.clone(),
+                input.placeholder.clone(),
+                input.selected_range.clone(),
+                input.cursor_offset(),
+                input.marked_range.clone(),
+                input.scroll_x,
+            )
+        };
+
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), self.placeholder_color)
+            (placeholder, self.placeholder_color)
         } else {
             (content, style.color)
         };
@@ -606,7 +616,7 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if let Some(marked_range) = input.marked_range.as_ref() {
+        let runs = if let Some(marked_range) = marked_range.as_ref() {
             vec![
                 TextRun {
                     len: marked_range.start,
@@ -638,13 +648,37 @@ impl Element for TextElement {
             .text_system()
             .shape_line(display_text, font_size, &runs, None);
 
-        let align_offset = match self.align {
-            InputAlign::Left => px(0.0),
-            InputAlign::Center => ((bounds.size.width - line.width()) / 2.0).max(px(0.0)),
-            InputAlign::Right => (bounds.size.width - line.width()).max(px(0.0)),
-        };
-        let text_origin_x = bounds.left() + align_offset;
+        let line_width = line.width();
+        let max_scroll = (line_width - bounds.size.width).max(px(0.0));
+        let mut scroll = current_scroll.clamp(px(0.0), max_scroll);
         let cursor_pos = line.x_for_index(cursor);
+        if max_scroll > px(0.0) {
+            let visible = bounds.size.width - px(4.0);
+            if cursor_pos < scroll {
+                scroll = cursor_pos;
+            } else if cursor_pos > scroll + visible {
+                scroll = cursor_pos - visible;
+            }
+            scroll = scroll.clamp(px(0.0), max_scroll);
+        }
+        let changed = self.input.update(cx, |input, _cx| {
+            let changed = input.scroll_x != scroll;
+            input.scroll_x = scroll;
+            changed
+        });
+        if changed {
+            cx.notify(window.current_view());
+        }
+        let align_offset = if max_scroll > px(0.0) {
+            px(0.0)
+        } else {
+            match self.align {
+                InputAlign::Left => px(0.0),
+                InputAlign::Center => ((bounds.size.width - line_width) / 2.0).max(px(0.0)),
+                InputAlign::Right => (bounds.size.width - line_width).max(px(0.0)),
+            }
+        };
+        let text_origin_x = bounds.left() + align_offset - scroll;
         let (selection, cursor) = if selected_range.is_empty() {
             (
                 None,
@@ -698,25 +732,27 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
-        if let Some(selection) = prepaint.selection.take() {
-            window.paint_quad(selection)
-        }
         let line = prepaint.line.take().unwrap();
-        line.paint(
-            point(prepaint.text_origin_x, bounds.top()),
-            window.line_height(),
-            gpui::TextAlign::Left,
-            None,
-            window,
-            cx,
-        )
-        .unwrap();
+        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+            if let Some(selection) = prepaint.selection.take() {
+                window.paint_quad(selection)
+            }
+            line.paint(
+                point(prepaint.text_origin_x, bounds.top()),
+                window.line_height(),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            )
+            .unwrap();
 
-        if focus_handle.is_focused(window)
-            && let Some(cursor) = prepaint.cursor.take()
-        {
-            window.paint_quad(cursor);
-        }
+            if focus_handle.is_focused(window)
+                && let Some(cursor) = prepaint.cursor.take()
+            {
+                window.paint_quad(cursor);
+            }
+        });
 
         self.input.update(cx, |input, _cx| {
             input.last_layout = Some(line);

@@ -466,6 +466,11 @@ impl Render for CubicApp {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    if this.drawer.resizing {
+                        this.drawer.handle_resize_end();
+                        cx.notify();
+                        return;
+                    }
                     if this.drawer.dragging {
                         let height = f32::from(window.viewport_size().height);
                         let should_close = this.drawer.handle_drag_end(
@@ -477,11 +482,6 @@ impl Render for CubicApp {
                             this.drawer.close_drawer();
                         }
                         this.animate_drawer(cx);
-                        cx.notify();
-                        return;
-                    }
-                    if this.drawer.resizing {
-                        this.drawer.handle_resize_end();
                         cx.notify();
                         return;
                     }
@@ -538,6 +538,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
         .with_assets(Assets::new(static_dir))
         .run(move |cx: &mut App| {
             crate::components::input::register_key_bindings(cx);
+            crate::components::textarea::register_key_bindings(cx);
             if !load_fonts(cx) {
                 tracing::warn!("Continuando sin las fuentes empaquetadas");
             }

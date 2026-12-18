@@ -1623,6 +1623,7 @@ dependencies = [
 name = "cubic-ui"
 version = "0.1.0"
 dependencies = [
+ "aqua",
  "gpui",
  "gpui_platform",
  "image",

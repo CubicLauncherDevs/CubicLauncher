@@ -7,7 +7,11 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, anchored, deferred, div, px, svg,
 };
 
+use crate::components::cubic_bezier;
 use crate::theme::Tokens;
+
+const MENU_OPEN_MS: u64 = 200;
+const MENU_CLOSE_MS: u64 = 260;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectStatus {
@@ -73,6 +77,8 @@ pub struct Select {
     menu_mounted: bool,
     menu_closing: bool,
     menu_animation_id: u64,
+    close_started: Option<Instant>,
+    close_progress: f32,
     toggle_lock: Option<Instant>,
     active_index: usize,
     focus_handle: FocusHandle,
@@ -102,6 +108,8 @@ impl Select {
             menu_mounted: false,
             menu_closing: false,
             menu_animation_id: 0,
+            close_started: None,
+            close_progress: 0.0,
             toggle_lock: None,
             active_index: 0,
             focus_handle: cx.focus_handle(),
@@ -178,6 +186,7 @@ impl Select {
         self.open = true;
         self.menu_mounted = true;
         self.menu_closing = false;
+        self.close_started = None;
         self.menu_animation_id = self.menu_animation_id.wrapping_add(1);
         cx.notify();
     }
@@ -186,22 +195,46 @@ impl Select {
         if !self.open && !self.menu_mounted {
             return;
         }
+        if self.menu_closing && !self.open {
+            return;
+        }
         self.open = false;
         self.menu_closing = true;
+        self.close_started = Some(Instant::now());
+        self.close_progress = 0.0;
         self.menu_animation_id = self.menu_animation_id.wrapping_add(1);
+        let animation_id = self.menu_animation_id;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(160))
-                .await;
-            this.update(cx, |select, cx| {
-                if select.menu_closing && !select.open {
-                    select.menu_closing = false;
-                    select.menu_mounted = false;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(8))
+                    .await;
+                let finished = this.update(cx, |select, cx| {
+                    if select.menu_animation_id != animation_id
+                        || !select.menu_closing
+                        || select.open
+                    {
+                        return true;
+                    }
+                    let elapsed = select
+                        .close_started
+                        .map(|started| started.elapsed().as_secs_f32())
+                        .unwrap_or(0.0);
+                    let progress = (elapsed / (MENU_CLOSE_MS as f32 / 1000.0)).clamp(0.0, 1.0);
+                    select.close_progress = progress;
+                    if progress >= 1.0 {
+                        select.menu_closing = false;
+                        select.menu_mounted = false;
+                        select.close_started = None;
+                    }
                     cx.notify();
+                    progress >= 1.0
+                });
+                if !matches!(finished, Ok(false)) {
+                    break;
                 }
-            })
-            .ok();
+            }
         })
         .detach();
     }
@@ -226,8 +259,7 @@ impl Select {
         match event.keystroke.key.as_str() {
             "escape" => {
                 if self.open {
-                    self.open = false;
-                    cx.notify();
+                    self.close(cx);
                 }
             }
             "arrowdown" => {
@@ -364,7 +396,7 @@ impl Select {
                     .border_1()
                     .border_color(tokens.accent)
             })
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _event: &gpui::MouseDownEvent, window, cx| {
+            .on_click(cx.listener(move |this, _event: &gpui::ClickEvent, window, cx| {
                 this.choose(index, window, cx);
             }));
 
@@ -660,19 +692,24 @@ impl Render for Select {
                         .map(|(index, option)| self.render_option(index, option, cx))
                         .collect::<Vec<_>>(),
                 );
-            let animated_menu = menu.with_animation(
-                ("select-menu-anim", self.menu_animation_id as usize),
-                Animation::new(Duration::from_millis(160))
-                    .with_easing(|t| 1.0 - (1.0 - t).powi(3)),
-                move |this, progress| {
-                    let (offset, opacity) = if closing {
-                        (8.0 * progress, 1.0 - progress)
-                    } else {
-                        (8.0 * (1.0 - progress), progress)
-                    };
-                    this.mt(px(8.0 + offset)).opacity(opacity)
-                },
-            );
+            // TODO: el cierre del menú todavía se percibe instantáneo en la UI nativa; revisar por qué no se ven los frames.
+            let animated_menu = if closing {
+                let progress = cubic_bezier(self.close_progress, 0.4, 0.0, 0.2, 1.0);
+                menu.mt(px(8.0 + 10.0 * progress))
+                    .opacity(1.0 - progress)
+                    .into_any_element()
+            } else {
+                menu.with_animation(
+                    ("select-menu-anim", self.menu_animation_id as usize),
+                    Animation::new(Duration::from_millis(MENU_OPEN_MS))
+                        .with_easing(|t| 1.0 - (1.0 - t).powi(3)),
+                    move |this, progress| {
+                        let offset = 8.0 * (1.0 - progress);
+                        this.mt(px(8.0 + offset)).opacity(progress)
+                    },
+                )
+                .into_any_element()
+            };
 
             container.child(
                 deferred(
