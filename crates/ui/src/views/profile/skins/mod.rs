@@ -1,8 +1,8 @@
 pub mod cape_list;
 pub mod catalog;
 pub mod cubic_auth;
+pub mod cubview;
 pub mod ely;
-pub mod skin3d;
 pub mod skin_cape;
 pub mod skin_preview;
 pub mod tag_picker;

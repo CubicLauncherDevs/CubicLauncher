@@ -5,13 +5,13 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use super::skin3d::Skin3dViewer;
+use super::cubview::CubView;
 use super::svg_icon;
 use crate::theme::Tokens;
 
 pub struct SkinPreviewProps<'a> {
     pub tokens: &'a Tokens,
-    pub viewer: Entity<Skin3dViewer>,
+    pub viewer: Entity<CubView>,
     pub has_skin: bool,
     pub dragging_png: bool,
     pub drop_target_active: bool,

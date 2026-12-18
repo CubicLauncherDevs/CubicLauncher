@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use super::catalog::SkinCatalogModal;
-use super::skin3d::{Skin3dViewer, Skin3dViewerProps};
+use super::cubview::{CubView, CubViewProps};
 use super::texture::{self, SkinModel, Texture, TextureSource};
 use super::{
     Notice, NoticeKind, PendingSkin, model_locked_notice, model_selector, preview_cta,
@@ -32,7 +32,7 @@ pub struct CubicAuthSkinManager {
     original_variant: SkinModel,
     detected_model: Option<SkinModel>,
     pending_skin: Option<PendingSkin>,
-    viewer: Entity<Skin3dViewer>,
+    viewer: Entity<CubView>,
     catalog: Entity<SkinCatalogModal>,
     generation: u64,
     profile_generation: u64,
@@ -41,7 +41,7 @@ pub struct CubicAuthSkinManager {
 
 impl CubicAuthSkinManager {
     pub fn new(cx: &mut Context<Self>, tokens: Tokens, uuid: String) -> Self {
-        let viewer = cx.new(|cx| Skin3dViewer::new(cx, tokens.clone()));
+        let viewer = cx.new(|cx| CubView::new(cx, tokens.clone()));
         let catalog = cx.new(|cx| SkinCatalogModal::new(cx, tokens.clone()));
         {
             let weak = cx.weak_entity();
@@ -186,8 +186,8 @@ impl CubicAuthSkinManager {
         } else {
             None
         };
-        let (animated, quality) = super::skin3d::viewer_prefs();
-        let props = Skin3dViewerProps {
+        let (animated, quality) = super::cubview::viewer_prefs();
+        let props = CubViewProps {
             skin: source,
             cape: None,
             model: self.skin_model,

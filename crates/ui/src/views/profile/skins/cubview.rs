@@ -14,13 +14,20 @@ use super::texture::{self, SkinModel, Texture, TextureSource};
 use crate::services::tasks;
 use crate::theme::Tokens;
 
-const DEFAULT_DISTANCE: f32 = 68.0;
-const MIN_DISTANCE: f32 = 28.0;
-const MAX_DISTANCE: f32 = 130.0;
-const TURN_SPEED: f32 = 0.75;
+const DEFAULT_DISTANCE: f32 = 55.0;
+const MIN_DISTANCE: f32 = 26.0;
+const MAX_DISTANCE: f32 = 120.0;
+const TURN_SPEED: f32 = 0.85;
+const SWAY_SPEED: f32 = 2.2;
 const IDLE_DURATION: Duration = Duration::from_millis(3000);
+const HIGH_OUTPUT: u32 = 256;
+const LOW_OUTPUT: u32 = 192;
+const HIGH_SUPERSAMPLE: u32 = 2;
+const LOW_SUPERSAMPLE: u32 = 1;
+const ANIMATION_MS: u64 = 55;
+const LIGHT_DIRECTION: [f32; 3] = [0.2815, 0.5228, 0.8048];
 
-static NEXT_VIEWER_ID: AtomicU64 = AtomicU64::new(0);
+static NEXT_VIEW_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ViewerQuality {
@@ -43,7 +50,7 @@ pub(super) fn viewer_prefs() -> (bool, ViewerQuality) {
 }
 
 #[derive(Clone)]
-pub struct Skin3dViewerProps {
+pub struct CubViewProps {
     pub skin: Option<TextureSource>,
     pub cape: Option<TextureSource>,
     pub model: SkinModel,
@@ -53,16 +60,19 @@ pub struct Skin3dViewerProps {
     pub rotate: bool,
 }
 
-pub struct Skin3dViewer {
+pub struct CubView {
     id: SharedString,
     tokens: Tokens,
-    props: Skin3dViewerProps,
+    props: CubViewProps,
     skin_tex: Option<Arc<Texture>>,
     cape_tex: Option<Arc<Texture>>,
     frame: Option<Arc<RenderImage>>,
     loading: bool,
     error: Option<String>,
     source_generation: u64,
+    render_generation: u64,
+    render_in_flight: bool,
+    pending_render: bool,
     anim_generation: u64,
     yaw: f32,
     pitch: f32,
@@ -76,13 +86,13 @@ pub struct Skin3dViewer {
     idle: bool,
 }
 
-impl Skin3dViewer {
+impl CubView {
     pub fn new(_cx: &mut Context<Self>, tokens: Tokens) -> Self {
-        let id = NEXT_VIEWER_ID.fetch_add(1, Ordering::Relaxed);
+        let id = NEXT_VIEW_ID.fetch_add(1, Ordering::Relaxed);
         Self {
-            id: SharedString::from(format!("skin3d-viewer-{id}")),
+            id: SharedString::from(format!("cubview-{id}")),
             tokens,
-            props: Skin3dViewerProps {
+            props: CubViewProps {
                 skin: None,
                 cape: None,
                 model: SkinModel::Classic,
@@ -97,6 +107,9 @@ impl Skin3dViewer {
             loading: false,
             error: None,
             source_generation: 0,
+            render_generation: 0,
+            render_in_flight: false,
+            pending_render: false,
             anim_generation: 0,
             yaw: 0.0,
             pitch: 0.0,
@@ -111,37 +124,40 @@ impl Skin3dViewer {
         }
     }
 
-    pub fn set_props(&mut self, props: Skin3dViewerProps, reload: bool, cx: &mut Context<Self>) {
+    pub fn set_props(&mut self, props: CubViewProps, reload: bool, cx: &mut Context<Self>) {
         let source_changed =
             reload || props.skin != self.props.skin || props.cape != self.props.cape;
-        let model_or_quality_changed =
-            props.model != self.props.model || props.quality != self.props.quality;
+        let model_changed = props.model != self.props.model;
+        let quality_changed = props.quality != self.props.quality;
+        let animation_changed =
+            props.animated != self.props.animated || props.rotate != self.props.rotate;
         self.props = props;
         if source_changed {
             self.start_load(cx);
-        } else {
-            if model_or_quality_changed && self.skin_tex.is_some() {
-                self.render_frame();
+        } else if model_changed || quality_changed {
+            self.request_render(cx);
+            if animation_changed {
+                self.restart_animation(cx);
             }
+        } else if animation_changed {
             self.restart_animation(cx);
         }
         cx.notify();
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.source_generation = self.source_generation.wrapping_add(1);
+        self.render_generation = self.render_generation.wrapping_add(1);
+        self.anim_generation = self.anim_generation.wrapping_add(1);
         self.props.skin = None;
         self.props.cape = None;
-        self.source_generation = self.source_generation.wrapping_add(1);
-        self.anim_generation = self.anim_generation.wrapping_add(1);
         self.skin_tex = None;
         self.cape_tex = None;
         self.frame = None;
         self.loading = false;
         self.error = None;
-        self.dragging = false;
-        self.yaw = 0.0;
-        self.pitch = 0.0;
-        self.distance = DEFAULT_DISTANCE;
+        self.render_in_flight = false;
+        self.pending_render = false;
         self.idle = false;
         cx.notify();
     }
@@ -150,32 +166,26 @@ impl Skin3dViewer {
         self.source_generation = self.source_generation.wrapping_add(1);
         let token = self.source_generation;
         self.anim_generation = self.anim_generation.wrapping_add(1);
+        self.error = None;
         self.skin_tex = None;
         self.cape_tex = None;
-        self.frame = None;
-        self.error = None;
-        self.idle = false;
         let Some(skin_source) = self.props.skin.clone() else {
+            self.frame = None;
             self.loading = false;
             cx.notify();
             return;
         };
-        let cape_source = self.props.cape.clone();
         self.loading = true;
+        self.frame = None;
         cx.notify();
+        let cape_source = self.props.cape.clone();
         let handle = tasks::spawn(async move {
-            let skin = load_source(&skin_source)
-                .await
-                .map_err(|_| texture_error(&skin_source))?;
+            let skin = load_source(&skin_source).await?;
             let cape = match cape_source {
-                Some(source) => Some(
-                    load_source(&source)
-                        .await
-                        .map_err(|_| texture_error(&source))?,
-                ),
+                Some(source) => load_source(&source).await.ok(),
                 None => None,
             };
-            Ok::<(Arc<Texture>, Option<Arc<Texture>>), String>((skin, cape))
+            Ok::<_, String>((skin, cape))
         });
         cx.spawn(async move |this, cx| {
             let result = match handle.await {
@@ -192,7 +202,7 @@ impl Skin3dViewer {
                         view.skin_tex = Some(skin);
                         view.cape_tex = cape;
                         view.error = None;
-                        view.render_frame();
+                        view.request_render(cx);
                         view.restart_animation(cx);
                     }
                     Err(error) => {
@@ -209,20 +219,90 @@ impl Skin3dViewer {
         .detach();
     }
 
+    fn request_render(&mut self, cx: &mut Context<Self>) {
+        let Some(skin) = self.skin_tex.clone() else {
+            return;
+        };
+        if self.render_in_flight {
+            self.pending_render = true;
+            return;
+        }
+        self.render_in_flight = true;
+        self.pending_render = false;
+        self.render_generation = self.render_generation.wrapping_add(1);
+        let token = self.render_generation;
+        let source_token = self.source_generation;
+        let cape = self.cape_tex.clone();
+        let model = self.props.model;
+        let quality = self.props.quality;
+        let yaw = self.yaw + self.sway_offset();
+        let pitch = self.pitch;
+        let distance = self.distance;
+        let handle = tasks::spawn_blocking(move || {
+            let (output_size, supersample) = match quality {
+                ViewerQuality::High => (HIGH_OUTPUT, HIGH_SUPERSAMPLE),
+                ViewerQuality::Low => (LOW_OUTPUT, LOW_SUPERSAMPLE),
+            };
+            render_frame(&FrameRequest {
+                skin: &skin,
+                cape: cape.as_deref(),
+                model,
+                yaw,
+                pitch,
+                distance,
+                output_size,
+                supersample,
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |view, cx| {
+                if view.source_generation != source_token || view.render_generation != token {
+                    view.render_in_flight = false;
+                    return;
+                }
+                view.render_in_flight = false;
+                match result {
+                    Ok((rgba, size)) => {
+                        view.frame = Some(texture::render_image_from_rgba(rgba, size, size));
+                    }
+                    Err(error) => {
+                        view.error = Some(error.to_string());
+                    }
+                }
+                let again = view.pending_render;
+                view.pending_render = false;
+                if again && view.skin_tex.is_some() {
+                    view.request_render(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn sway_offset(&self) -> f32 {
+        if !self.props.rotate && self.props.animated {
+            0.10 * self.sway_phase.sin()
+        } else {
+            0.0
+        }
+    }
+
     fn restart_animation(&mut self, cx: &mut Context<Self>) {
         self.anim_generation = self.anim_generation.wrapping_add(1);
         let token = self.anim_generation;
+        self.idle = false;
+        self.last_tick = Instant::now();
+        self.last_activity = Instant::now();
         if !self.props.animated || self.skin_tex.is_none() {
             return;
         }
-        self.last_tick = Instant::now();
-        self.last_activity = Instant::now();
-        self.idle = false;
-        let interval = if self.props.rotate { 41 } else { 83 };
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(interval))
+                    .timer(Duration::from_millis(ANIMATION_MS))
                     .await;
                 let keep = this
                     .update(cx, |view, cx| {
@@ -240,17 +320,16 @@ impl Skin3dViewer {
                         let dt = now
                             .duration_since(view.last_tick)
                             .as_secs_f32()
-                            .clamp(0.0, 0.12);
+                            .clamp(0.0, 0.15);
                         view.last_tick = now;
                         if view.props.rotate {
                             if !view.dragging {
                                 view.yaw += dt * TURN_SPEED;
                             }
                         } else {
-                            view.sway_phase += dt * 2.2;
+                            view.sway_phase += dt * SWAY_SPEED;
                         }
-                        view.render_frame();
-                        cx.notify();
+                        view.request_render(cx);
                         true
                     })
                     .unwrap_or(false);
@@ -269,34 +348,6 @@ impl Skin3dViewer {
             self.restart_animation(cx);
         }
     }
-
-    fn render_frame(&mut self) {
-        let Some(skin) = self.skin_tex.clone() else {
-            self.frame = None;
-            return;
-        };
-        let cape = self.cape_tex.clone();
-        let size = match self.props.quality {
-            ViewerQuality::High => 360,
-            ViewerQuality::Low => 240,
-        };
-        let sway = if !self.props.rotate && self.props.animated {
-            0.10 * self.sway_phase.sin()
-        } else {
-            0.0
-        };
-        let high = self.props.quality == ViewerQuality::High;
-        let camera = make_camera(self.yaw + sway, self.pitch, self.distance, size);
-        let rgba = render_character(
-            &skin,
-            cape.as_deref(),
-            self.props.model,
-            &camera,
-            size,
-            high,
-        );
-        self.frame = Some(texture::render_image_from_rgba(rgba, size, size));
-    }
 }
 
 async fn load_source(source: &TextureSource) -> Result<Arc<Texture>, String> {
@@ -314,15 +365,7 @@ async fn load_source(source: &TextureSource) -> Result<Arc<Texture>, String> {
     }
 }
 
-fn texture_error(source: &TextureSource) -> String {
-    if source.is_embedded() {
-        "No se pudo cargar la textura embebida".to_string()
-    } else {
-        format!("No se pudo cargar la textura: {}", source.label())
-    }
-}
-
-impl Render for Skin3dViewer {
+impl Render for CubView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens.clone();
         let interactive = self.props.interactive;
@@ -332,6 +375,9 @@ impl Render for Skin3dViewer {
         let mut root = div()
             .id(self.id.clone())
             .relative()
+            .flex()
+            .items_center()
+            .justify_center()
             .size_full()
             .min_w(px(180.0))
             .min_h(px(260.0))
@@ -368,7 +414,7 @@ impl Render for Skin3dViewer {
                     this.yaw -= dx * 0.012;
                     this.pitch = (this.pitch + dy * 0.008).clamp(-0.85, 0.85);
                     this.wake(cx);
-                    this.render_frame();
+                    this.request_render(cx);
                     cx.notify();
                 }))
                 .on_mouse_up(
@@ -398,9 +444,9 @@ impl Render for Skin3dViewer {
                         ScrollDelta::Lines(delta) => delta.y * 10.0,
                     };
                     this.distance =
-                        (this.distance + delta * 0.06).clamp(MIN_DISTANCE, MAX_DISTANCE);
+                        (this.distance - delta * 0.05).clamp(MIN_DISTANCE, MAX_DISTANCE);
                     this.wake(cx);
-                    this.render_frame();
+                    this.request_render(cx);
                     cx.notify();
                 }))
                 .on_hover(cx.listener(|this, hovered, _window, cx| {
@@ -515,13 +561,38 @@ impl Vec3 {
 struct Face {
     verts: [Vec3; 4],
     uvs: [(f32, f32); 4],
-    shade: f32,
+    uv_rect: (f32, f32, f32, f32),
+    normal: Vec3,
+    cull: bool,
+    overlay: bool,
 }
 
-fn push_face(faces: &mut Vec<Face>, normal: Vec3, verts: [Vec3; 4], uvs: [(f32, f32); 4]) {
-    let light = Vec3::new(0.35, 0.55, 0.75).normalize();
-    let shade = 0.68 + 0.32 * normal.dot(light).max(0.0);
-    faces.push(Face { verts, uvs, shade });
+fn push_face(
+    faces: &mut Vec<Face>,
+    normal: Vec3,
+    verts: [Vec3; 4],
+    uvs: [(f32, f32); 4],
+    cull: bool,
+    overlay: bool,
+) {
+    let min_u = uvs.iter().map(|(u, _)| *u).fold(f32::INFINITY, f32::min);
+    let max_u = uvs
+        .iter()
+        .map(|(u, _)| *u)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let min_v = uvs.iter().map(|(_, v)| *v).fold(f32::INFINITY, f32::min);
+    let max_v = uvs
+        .iter()
+        .map(|(_, v)| *v)
+        .fold(f32::NEG_INFINITY, f32::max);
+    faces.push(Face {
+        verts,
+        uvs,
+        uv_rect: (min_u, min_v, max_u, max_v),
+        normal: normal.normalize(),
+        cull,
+        overlay,
+    });
 }
 
 fn add_box(
@@ -531,6 +602,7 @@ fn add_box(
     origin: (f32, f32),
     dims: (f32, f32, f32),
     inflate: f32,
+    overlay: bool,
 ) {
     let center = Vec3::new(
         (min.x + max.x) * 0.5,
@@ -550,7 +622,6 @@ fn add_box(
     let z1 = center.z + half.z;
     let (u0, v0) = origin;
     let (w, h, d) = dims;
-
     let top = (u0 + d, u0 + d + w);
     let bottom = (u0 + d + w, u0 + d + w + w);
     let right = (u0, u0 + d);
@@ -559,7 +630,7 @@ fn add_box(
     let back = (u0 + d + w + d, u0 + d + w + d + w);
     let row_top = (v0, v0 + d);
     let row_side = (v0 + d, v0 + d + h);
-
+    let cull = !overlay;
     push_face(
         faces,
         Vec3::new(0.0, 1.0, 0.0),
@@ -575,6 +646,8 @@ fn add_box(
             (top.1, row_top.1),
             (top.0, row_top.1),
         ],
+        cull,
+        overlay,
     );
     push_face(
         faces,
@@ -591,6 +664,8 @@ fn add_box(
             (bottom.1, row_top.1),
             (bottom.0, row_top.1),
         ],
+        cull,
+        overlay,
     );
     push_face(
         faces,
@@ -607,6 +682,8 @@ fn add_box(
             (right.1, row_side.1),
             (right.0, row_side.1),
         ],
+        cull,
+        overlay,
     );
     push_face(
         faces,
@@ -623,6 +700,8 @@ fn add_box(
             (front.1, row_side.1),
             (front.0, row_side.1),
         ],
+        cull,
+        overlay,
     );
     push_face(
         faces,
@@ -639,6 +718,8 @@ fn add_box(
             (left.1, row_side.1),
             (left.0, row_side.1),
         ],
+        cull,
+        overlay,
     );
     push_face(
         faces,
@@ -655,11 +736,40 @@ fn add_box(
             (back.1, row_side.1),
             (back.0, row_side.1),
         ],
+        cull,
+        overlay,
     );
 }
 
+fn add_cape(faces: &mut Vec<Face>) {
+    let tilt = 10.8_f32.to_radians();
+    let pivot_y = 8.0;
+    let rotate = |x: f32, y: f32, z: f32| -> Vec3 {
+        let dy = y - pivot_y;
+        Vec3::new(x, pivot_y + dy * tilt.cos(), z + dy * tilt.sin())
+    };
+    let uvs = [(0.0, 0.0), (10.0, 0.0), (10.0, 16.0), (0.0, 16.0)];
+    let back_z = -2.9;
+    let back = [
+        rotate(5.0, 8.0, back_z),
+        rotate(-5.0, 8.0, back_z),
+        rotate(-5.0, -8.0, back_z),
+        rotate(5.0, -8.0, back_z),
+    ];
+    push_face(faces, Vec3::new(0.0, 0.0, -1.0), back, uvs, true, true);
+    let front_z = -2.72;
+    let front = [
+        rotate(-5.0, 8.0, front_z),
+        rotate(5.0, 8.0, front_z),
+        rotate(5.0, -8.0, front_z),
+        rotate(-5.0, -8.0, front_z),
+    ];
+    push_face(faces, Vec3::new(0.0, 0.0, 1.0), front, uvs, true, true);
+}
+
 fn build_faces(model: SkinModel) -> Vec<Face> {
-    let mut faces = Vec::with_capacity(64);
+    let mut faces = Vec::with_capacity(72);
+    let arm_width = if model == SkinModel::Slim { 3.0 } else { 4.0 };
     add_box(
         &mut faces,
         Vec3::new(-4.0, 8.0, -4.0),
@@ -667,6 +777,7 @@ fn build_faces(model: SkinModel) -> Vec<Face> {
         (0.0, 0.0),
         (8.0, 8.0, 8.0),
         0.0,
+        false,
     );
     add_box(
         &mut faces,
@@ -674,7 +785,8 @@ fn build_faces(model: SkinModel) -> Vec<Face> {
         Vec3::new(4.0, 16.0, 4.0),
         (32.0, 0.0),
         (8.0, 8.0, 8.0),
-        0.35,
+        0.5,
+        true,
     );
     add_box(
         &mut faces,
@@ -683,6 +795,7 @@ fn build_faces(model: SkinModel) -> Vec<Face> {
         (16.0, 16.0),
         (8.0, 12.0, 4.0),
         0.0,
+        false,
     );
     add_box(
         &mut faces,
@@ -690,9 +803,9 @@ fn build_faces(model: SkinModel) -> Vec<Face> {
         Vec3::new(4.0, 8.0, 2.0),
         (16.0, 32.0),
         (8.0, 12.0, 4.0),
-        0.3,
+        0.25,
+        true,
     );
-    let arm_width = if model == SkinModel::Slim { 3.0 } else { 4.0 };
     add_box(
         &mut faces,
         Vec3::new(-4.0 - arm_width, -4.0, -2.0),
@@ -700,6 +813,7 @@ fn build_faces(model: SkinModel) -> Vec<Face> {
         (40.0, 16.0),
         (arm_width, 12.0, 4.0),
         0.0,
+        false,
     );
     add_box(
         &mut faces,
@@ -707,7 +821,8 @@ fn build_faces(model: SkinModel) -> Vec<Face> {
         Vec3::new(-4.0, 8.0, 2.0),
         (40.0, 32.0),
         (arm_width, 12.0, 4.0),
-        0.3,
+        0.25,
+        true,
     );
     add_box(
         &mut faces,
@@ -716,6 +831,7 @@ fn build_faces(model: SkinModel) -> Vec<Face> {
         (32.0, 48.0),
         (arm_width, 12.0, 4.0),
         0.0,
+        false,
     );
     add_box(
         &mut faces,
@@ -723,7 +839,8 @@ fn build_faces(model: SkinModel) -> Vec<Face> {
         Vec3::new(4.0 + arm_width, 8.0, 2.0),
         (48.0, 48.0),
         (arm_width, 12.0, 4.0),
-        0.3,
+        0.25,
+        true,
     );
     add_box(
         &mut faces,
@@ -732,6 +849,7 @@ fn build_faces(model: SkinModel) -> Vec<Face> {
         (0.0, 16.0),
         (4.0, 12.0, 4.0),
         0.0,
+        false,
     );
     add_box(
         &mut faces,
@@ -740,6 +858,7 @@ fn build_faces(model: SkinModel) -> Vec<Face> {
         (0.0, 32.0),
         (4.0, 12.0, 4.0),
         0.25,
+        true,
     );
     add_box(
         &mut faces,
@@ -748,6 +867,7 @@ fn build_faces(model: SkinModel) -> Vec<Face> {
         (16.0, 48.0),
         (4.0, 12.0, 4.0),
         0.0,
+        false,
     );
     add_box(
         &mut faces,
@@ -756,19 +876,9 @@ fn build_faces(model: SkinModel) -> Vec<Face> {
         (0.0, 48.0),
         (4.0, 12.0, 4.0),
         0.25,
+        true,
     );
     faces
-}
-
-fn add_cape(faces: &mut Vec<Face>) {
-    add_box(
-        faces,
-        Vec3::new(-5.0, -8.0, -3.5),
-        Vec3::new(5.0, 8.0, -2.5),
-        (0.0, 0.0),
-        (10.0, 16.0, 1.0),
-        0.0,
-    );
 }
 
 struct Camera {
@@ -789,22 +899,34 @@ fn make_camera(yaw: f32, pitch: f32, distance: f32, size: u32) -> Camera {
     );
     let position = target.add(dir.mul(distance));
     let forward = target.sub(position).normalize();
-    let world_up = Vec3::new(0.0, 1.0, 0.0);
-    let right = forward.cross(world_up).normalize();
+    let right = forward.cross(Vec3::new(0.0, 1.0, 0.0)).normalize();
     let up = right.cross(forward);
+    let fov = 50.0_f32.to_radians();
     Camera {
         position,
         right,
         up,
         forward,
-        focal: size as f32 * 1.6,
+        focal: (size as f32 * 0.5) / (fov * 0.5).tan(),
         center: size as f32 * 0.5,
     }
 }
 
-fn sample_nearest(tex: &Texture, u: f32, v: f32) -> [f32; 4] {
-    let x = u.floor() as i32;
-    let y = v.floor() as i32;
+fn sample_nearest(
+    tex: &Texture,
+    uv_rect: (f32, f32, f32, f32),
+    scale: f32,
+    u: f32,
+    v: f32,
+) -> [f32; 4] {
+    let x = (u * scale).floor() as i32;
+    let y = (v * scale).floor() as i32;
+    let min_x = (uv_rect.0 * scale).floor() as i32;
+    let min_y = (uv_rect.1 * scale).floor() as i32;
+    let max_x = ((uv_rect.2 * scale).ceil() as i32 - 1).max(min_x);
+    let max_y = ((uv_rect.3 * scale).ceil() as i32 - 1).max(min_y);
+    let x = x.clamp(min_x, max_x);
+    let y = y.clamp(min_y, max_y);
     if x < 0 || y < 0 || x >= tex.width as i32 || y >= tex.height as i32 {
         return [0.0, 0.0, 0.0, 0.0];
     }
@@ -817,63 +939,70 @@ fn sample_nearest(tex: &Texture, u: f32, v: f32) -> [f32; 4] {
     ]
 }
 
-fn sample_bilinear(tex: &Texture, u: f32, v: f32) -> [f32; 4] {
-    let x = u - 0.5;
-    let y = v - 0.5;
-    let x0 = x.floor() as i32;
-    let y0 = y.floor() as i32;
-    let fx = x - x0 as f32;
-    let fy = y - y0 as f32;
-    let mut sum = [0.0f32; 4];
-    for (dx, dy, weight) in [
-        (0, 0, (1.0 - fx) * (1.0 - fy)),
-        (1, 0, fx * (1.0 - fy)),
-        (0, 1, (1.0 - fx) * fy),
-        (1, 1, fx * fy),
-    ] {
-        let px = x0 + dx;
-        let py = y0 + dy;
-        let sample = if px < 0 || py < 0 || px >= tex.width as i32 || py >= tex.height as i32 {
-            [0.0, 0.0, 0.0, 0.0]
-        } else {
-            let index = ((py as u32 * tex.width + px as u32) * 4) as usize;
-            [
-                tex.rgba[index] as f32,
-                tex.rgba[index + 1] as f32,
-                tex.rgba[index + 2] as f32,
-                tex.rgba[index + 3] as f32,
-            ]
-        };
-        let alpha = sample[3] / 255.0;
-        sum[0] += sample[0] * alpha * weight;
-        sum[1] += sample[1] * alpha * weight;
-        sum[2] += sample[2] * alpha * weight;
-        sum[3] += sample[3] * weight;
-    }
-    let alpha = sum[3];
+fn blend_pixel(framebuffer: &mut [u8], offset: usize, sample: [f32; 4], shade: f32) {
+    let alpha = (sample[3] / 255.0).clamp(0.0, 1.0);
     if alpha <= 0.0 {
-        return [0.0, 0.0, 0.0, 0.0];
+        return;
     }
-    let inv_alpha = alpha / 255.0;
-    [
-        (sum[0] / inv_alpha).clamp(0.0, 255.0),
-        (sum[1] / inv_alpha).clamp(0.0, 255.0),
-        (sum[2] / inv_alpha).clamp(0.0, 255.0),
-        alpha.clamp(0.0, 255.0),
-    ]
+    let sc = [
+        (sample[0] * shade).clamp(0.0, 255.0),
+        (sample[1] * shade).clamp(0.0, 255.0),
+        (sample[2] * shade).clamp(0.0, 255.0),
+    ];
+    let da = framebuffer[offset + 3] as f32 / 255.0;
+    let out_a = alpha + da * (1.0 - alpha);
+    if out_a <= 0.0 {
+        return;
+    }
+    for channel in 0..3 {
+        let dst = framebuffer[offset + channel] as f32;
+        let blended = (sc[channel] * alpha + dst * da * (1.0 - alpha)) / out_a;
+        framebuffer[offset + channel] = blended.round().clamp(0.0, 255.0) as u8;
+    }
+    framebuffer[offset + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
 }
 
 fn raster_faces(
     faces: &[Face],
     texture: &Texture,
-    bilinear: bool,
     camera: &Camera,
     size: u32,
     framebuffer: &mut [u8],
     zbuffer: &mut [f32],
+    only_overlay: Option<bool>,
 ) {
     let scale = texture.width as f32 / 64.0;
+    let light = Vec3::new(
+        camera.right.x * LIGHT_DIRECTION[0] + camera.up.x * LIGHT_DIRECTION[1]
+            - camera.forward.x * LIGHT_DIRECTION[2],
+        camera.right.y * LIGHT_DIRECTION[0] + camera.up.y * LIGHT_DIRECTION[1]
+            - camera.forward.y * LIGHT_DIRECTION[2],
+        camera.right.z * LIGHT_DIRECTION[0] + camera.up.z * LIGHT_DIRECTION[1]
+            - camera.forward.z * LIGHT_DIRECTION[2],
+    )
+    .normalize();
     for face in faces {
+        if let Some(overlay) = only_overlay
+            && face.overlay != overlay
+        {
+            continue;
+        }
+        let center = face
+            .verts
+            .iter()
+            .fold(Vec3::new(0.0, 0.0, 0.0), |acc, vertex| acc.add(*vertex))
+            .mul(0.25);
+        let to_camera = camera.position.sub(center);
+        let facing = face.normal.dot(to_camera);
+        if face.cull && facing <= 0.0 {
+            continue;
+        }
+        let normal = if facing >= 0.0 {
+            face.normal
+        } else {
+            face.normal.mul(-1.0)
+        };
+        let shade = (0.80 + 0.20 * normal.dot(light).max(0.0)).clamp(0.0, 1.05);
         let mut projected = [(0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32); 4];
         let mut visible = true;
         for (index, vertex) in face.verts.iter().enumerate() {
@@ -887,7 +1016,7 @@ fn raster_faces(
             let y = camera.center - camera.focal * relative.dot(camera.up) / depth;
             let inv_depth = 1.0 / depth;
             let (u, v) = face.uvs[index];
-            projected[index] = (x, y, inv_depth, u * scale, v * scale);
+            projected[index] = (x, y, inv_depth, u, v);
         }
         if !visible {
             continue;
@@ -935,33 +1064,13 @@ fn raster_faces(
                         / inv_depth;
                     let v = (w0 * p[0].4 * p[0].2 + w1 * p[1].4 * p[1].2 + w2 * p[2].4 * p[2].2)
                         / inv_depth;
-                    let sample = if bilinear {
-                        sample_bilinear(texture, u, v)
-                    } else {
-                        sample_nearest(texture, u, v)
-                    };
-                    let alpha = (sample[3] / 255.0).clamp(0.0, 1.0);
-                    if alpha <= 0.0 {
+                    let sample = sample_nearest(texture, face.uv_rect, scale, u, v);
+                    if sample[3] <= 0.0 {
                         continue;
                     }
-                    let shade = face.shade;
-                    let sc = [
-                        (sample[0] * shade).clamp(0.0, 255.0),
-                        (sample[1] * shade).clamp(0.0, 255.0),
-                        (sample[2] * shade).clamp(0.0, 255.0),
-                    ];
                     let offset = pixel_index * 4;
-                    let da = framebuffer[offset + 3] as f32 / 255.0;
-                    let out_a = alpha + da * (1.0 - alpha);
-                    if out_a > 0.0 {
-                        for channel in 0..3 {
-                            let dst = framebuffer[offset + channel] as f32;
-                            let blended = (sc[channel] * alpha + dst * da * (1.0 - alpha)) / out_a;
-                            framebuffer[offset + channel] = blended.round().clamp(0.0, 255.0) as u8;
-                        }
-                        framebuffer[offset + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
-                    }
-                    if alpha >= 0.5 {
+                    blend_pixel(framebuffer, offset, sample, shade);
+                    if sample[3] >= 127.0 || !face.overlay {
                         zbuffer[pixel_index] = depth;
                     }
                 }
@@ -970,38 +1079,103 @@ fn raster_faces(
     }
 }
 
-fn render_character(
-    skin: &Texture,
-    cape: Option<&Texture>,
+fn downsample(source: &[u8], source_size: u32, output_size: u32, factor: u32) -> Vec<u8> {
+    if factor <= 1 {
+        return source.to_vec();
+    }
+    let mut output = vec![0u8; (output_size * output_size * 4) as usize];
+    let samples = (factor * factor) as f32;
+    for y in 0..output_size {
+        for x in 0..output_size {
+            let mut sum = [0.0f32; 4];
+            let mut alpha_sum = 0.0f32;
+            for sy in 0..factor {
+                for sx in 0..factor {
+                    let src_x = x * factor + sx;
+                    let src_y = y * factor + sy;
+                    let index = ((src_y * source_size + src_x) * 4) as usize;
+                    let alpha = source[index + 3] as f32 / 255.0;
+                    alpha_sum += alpha;
+                    sum[0] += source[index] as f32 * alpha;
+                    sum[1] += source[index + 1] as f32 * alpha;
+                    sum[2] += source[index + 2] as f32 * alpha;
+                    sum[3] += alpha;
+                }
+            }
+            let dst = ((y * output_size + x) * 4) as usize;
+            if alpha_sum > 0.0 {
+                for channel in 0..3 {
+                    output[dst + channel] =
+                        (sum[channel] / alpha_sum).round().clamp(0.0, 255.0) as u8;
+                }
+                output[dst + 3] = (alpha_sum / samples * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    output
+}
+
+struct FrameRequest<'a> {
+    skin: &'a Texture,
+    cape: Option<&'a Texture>,
     model: SkinModel,
-    camera: &Camera,
-    size: u32,
-    high: bool,
-) -> Vec<u8> {
-    let mut framebuffer = vec![0u8; (size * size * 4) as usize];
-    let mut zbuffer = vec![f32::MAX; (size * size) as usize];
-    let skin_faces = build_faces(model);
-    raster_faces(
-        &skin_faces,
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+    output_size: u32,
+    supersample: u32,
+}
+
+fn render_frame(request: &FrameRequest<'_>) -> (Vec<u8>, u32) {
+    let FrameRequest {
         skin,
-        high,
-        camera,
-        size,
+        cape,
+        model,
+        yaw,
+        pitch,
+        distance,
+        output_size,
+        supersample,
+    } = *request;
+    if skin.width == 0 || skin.height == 0 || output_size == 0 || supersample == 0 {
+        return (Vec::new(), output_size);
+    }
+    let internal_size = output_size * supersample;
+    let mut framebuffer = vec![0u8; (internal_size * internal_size * 4) as usize];
+    let mut zbuffer = vec![f32::MAX; (internal_size * internal_size) as usize];
+    let camera = make_camera(yaw, pitch, distance, internal_size);
+    let faces = build_faces(model);
+    raster_faces(
+        &faces,
+        skin,
+        &camera,
+        internal_size,
         &mut framebuffer,
         &mut zbuffer,
+        Some(false),
     );
     if let Some(cape_texture) = cape {
-        let mut cape_faces = Vec::new();
+        let mut cape_faces = Vec::with_capacity(2);
         add_cape(&mut cape_faces);
         raster_faces(
             &cape_faces,
             cape_texture,
-            false,
-            camera,
-            size,
+            &camera,
+            internal_size,
             &mut framebuffer,
             &mut zbuffer,
+            None,
         );
     }
-    framebuffer
+    raster_faces(
+        &faces,
+        skin,
+        &camera,
+        internal_size,
+        &mut framebuffer,
+        &mut zbuffer,
+        Some(true),
+    );
+    let rgba = downsample(&framebuffer, internal_size, output_size, supersample);
+    (rgba, output_size)
 }

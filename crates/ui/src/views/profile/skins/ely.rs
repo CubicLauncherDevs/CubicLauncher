@@ -4,7 +4,7 @@ use gpui::{
     ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use super::skin3d::{Skin3dViewer, Skin3dViewerProps};
+use super::cubview::{CubView, CubViewProps};
 use super::svg_icon;
 use super::texture::{SkinModel, TextureSource};
 use crate::services::profile::{self, ElySkinProfile};
@@ -19,14 +19,14 @@ pub struct ElySkinManager {
     profile: Option<ElySkinProfile>,
     loading: bool,
     error: bool,
-    viewer: Entity<Skin3dViewer>,
+    viewer: Entity<CubView>,
     generation: u64,
     profile_generation: u64,
 }
 
 impl ElySkinManager {
     pub fn new(cx: &mut Context<Self>, tokens: Tokens, uuid: String) -> Self {
-        let viewer = cx.new(|cx| Skin3dViewer::new(cx, tokens.clone()));
+        let viewer = cx.new(|cx| CubView::new(cx, tokens.clone()));
         let mut view = Self {
             tokens,
             uuid: String::new(),
@@ -121,8 +121,8 @@ impl ElySkinManager {
             }
             None => (None, SkinModel::Classic),
         };
-        let (animated, quality) = super::skin3d::viewer_prefs();
-        let props = Skin3dViewerProps {
+        let (animated, quality) = super::cubview::viewer_prefs();
+        let props = CubViewProps {
             skin,
             cape: None,
             model,
