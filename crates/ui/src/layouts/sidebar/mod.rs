@@ -813,8 +813,7 @@ fn render_normal(
                         .font(tokens.font(tokens.font_weight_bold))
                         .text_color(tokens.text_secondary)
                         .child("CUBICLAUNCHER"),
-                )
-                .child(div().size(px(7.0)).rounded_full().bg(tokens.success)),
+                ),
         )
         .child(
             div()
