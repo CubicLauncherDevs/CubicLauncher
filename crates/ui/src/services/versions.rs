@@ -137,8 +137,67 @@ pub fn installed_versions() -> Vec<String> {
 }
 
 pub fn is_version_installed(version_id: &str) -> bool {
-    let base = java::shared_dir().join("versions").join(version_id);
-    base.join(format!("{version_id}.json")).is_file()
+    version_files_present(&java::shared_dir(), version_id)
+}
+
+pub fn missing_version_dependencies(shared: &Path, version_id: &str) -> Vec<String> {
+    zellkern::resolve_dependencies(version_id)
+        .into_iter()
+        .filter(|dependency| !version_files_present(shared, dependency))
+        .collect()
+}
+
+fn version_files_present(shared: &Path, version_id: &str) -> bool {
+    if zellkern::path_security::validate_version(version_id).is_err() {
+        return false;
+    }
+    let dir = shared.join("versions").join(version_id);
+    let Ok(bytes) = std::fs::read(dir.join(format!("{version_id}.json"))) else {
+        return false;
+    };
+    let Ok(manifest) = zellkern::VersionManifest::from_bytes(&bytes) else {
+        return false;
+    };
+    if manifest.inherits_from.is_none()
+        && let Some(client) = manifest
+            .downloads
+            .as_ref()
+            .map(|downloads| &downloads.client)
+    {
+        let jar = dir.join(format!("{version_id}.jar"));
+        let present = std::fs::metadata(&jar)
+            .is_ok_and(|meta| meta.is_file() && (client.size == 0 || meta.len() == client.size));
+        if !present {
+            return false;
+        }
+    }
+    if let Some(index) = manifest.asset_index.as_ref() {
+        let path = shared
+            .join("assets")
+            .join("indexes")
+            .join(format!("{}.json", index.id));
+        if !path.is_file() {
+            return false;
+        }
+    }
+    for library in manifest.libraries.iter().flatten() {
+        if !library.should_include() || !library.is_correct_arch() || library.is_native() {
+            continue;
+        }
+        let size = library
+            .downloads
+            .as_ref()
+            .and_then(|downloads| downloads.artifact.as_ref())
+            .and_then(|artifact| artifact.size);
+        let path = shared.join("libraries").join(library.get_path());
+        let present = std::fs::metadata(&path).is_ok_and(|meta| {
+            meta.is_file() && size.is_none_or(|size| size == 0 || meta.len() == size)
+        });
+        if !present {
+            return false;
+        }
+    }
+    true
 }
 
 pub fn parse_version_id(version_id: &str) -> (String, String, String) {

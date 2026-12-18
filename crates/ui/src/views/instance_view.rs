@@ -751,17 +751,23 @@ fn launch_button(
     window: &mut Window,
 ) -> AnyElement {
     let downloading = state.download_kind.is_some()
-        && matches!(state.launch, LaunchStatus::Idle | LaunchStatus::Error(_));
+        && matches!(
+            state.launch,
+            LaunchStatus::Idle | LaunchStatus::Starting | LaunchStatus::Error(_)
+        );
     let download_label = match state.download_kind {
         Some(DownloadKind::Minecraft) => "DESCARGANDO MINECRAFT",
         Some(DownloadKind::Modpack) => "DESCARGANDO MODPACK",
         None => "",
     };
     let (button_label, show_play, button_disabled) = match &state.launch {
-        LaunchStatus::Starting => ("INICIANDO...", false, true),
+        LaunchStatus::Starting if !downloading => ("INICIANDO...", false, true),
         LaunchStatus::Started => ("FORZAR CIERRE", false, false),
-        LaunchStatus::Idle | LaunchStatus::Error(_) if downloading => (download_label, false, true),
+        LaunchStatus::Idle | LaunchStatus::Starting | LaunchStatus::Error(_) if downloading => {
+            (download_label, false, true)
+        }
         LaunchStatus::Idle | LaunchStatus::Error(_) => ("JUGAR", true, false),
+        LaunchStatus::Starting => ("INICIANDO...", false, true),
     };
     let play_handler = handlers.on_play.clone();
     let suffix = if suffix.is_empty() {
@@ -1075,12 +1081,14 @@ fn header(
         );
 
     let (status_label, status_color) = match (state.download_kind, &state.launch) {
-        (Some(DownloadKind::Minecraft), LaunchStatus::Idle | LaunchStatus::Error(_)) => {
-            ("Descargando Minecraft", tokens.accent)
-        }
-        (Some(DownloadKind::Modpack), LaunchStatus::Idle | LaunchStatus::Error(_)) => {
-            ("Descargando Modpack", tokens.accent)
-        }
+        (
+            Some(DownloadKind::Minecraft),
+            LaunchStatus::Idle | LaunchStatus::Starting | LaunchStatus::Error(_),
+        ) => ("Descargando Minecraft", tokens.accent),
+        (
+            Some(DownloadKind::Modpack),
+            LaunchStatus::Idle | LaunchStatus::Starting | LaunchStatus::Error(_),
+        ) => ("Descargando Modpack", tokens.accent),
         (_, LaunchStatus::Starting) => ("Iniciando", tokens.status_starting),
         (_, LaunchStatus::Started) => ("Version iniciada", tokens.status_started),
         (_, LaunchStatus::Error(_)) => ("Error", tokens.error),

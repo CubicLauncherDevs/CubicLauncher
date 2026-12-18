@@ -324,6 +324,35 @@ async fn launch_async(
         cubic_home().join("shared")
     };
 
+    let missing_version = {
+        let check_shared = shared_dir.clone();
+        let check_version = raw_instance.version.clone();
+        crate::services::tasks::spawn_blocking(move || {
+            crate::services::versions::missing_version_dependencies(&check_shared, &check_version)
+        })
+        .await
+        .unwrap_or_else(|_| vec![raw_instance.version.clone()])
+    };
+    if !missing_version.is_empty() {
+        let _ = event_tx.send(LaunchEvent::Log {
+            line: format!(
+                "Descargando la versión {} antes de iniciar…",
+                raw_instance.version
+            ),
+        });
+        let (loader, mc_version, loader_version) =
+            crate::services::versions::parse_version_id(&raw_instance.version);
+        let loader_version = (loader != "vanilla").then_some(loader_version);
+        crate::services::versions::install_version(loader, mc_version, loader_version)
+            .await
+            .map_err(|error| {
+                format!(
+                    "No se pudo descargar la versión {}: {error}",
+                    raw_instance.version
+                )
+            })?;
+    }
+
     let manifest_path = shared_dir
         .join("versions")
         .join(&raw_instance.version)
