@@ -4,19 +4,21 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::services::instances::{save_setting_bool, save_setting_value};
-use crate::services::java::{self, DEFAULT_JRE_VENDORS, JRE_VERSIONS, JreInfo, vendor_hint, vendor_label};
+use crate::services::java::{
+    self, DEFAULT_JRE_VENDORS, JRE_VERSIONS, JreInfo, vendor_hint, vendor_label,
+};
 use crate::services::tasks;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AppContext, Entity, InteractiveElement,
-    IntoElement, ParentElement, SharedString, SpringAnimation, SpringConfig,
-    StatefulInteractiveElement, Styled, Window, div, percentage, px, svg,
+    Animation, AnimationExt, AnyElement, App, AppContext, Entity, InteractiveElement, IntoElement,
+    ParentElement, SharedString, SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled,
+    Window, div, percentage, px, svg,
 };
 
 use crate::components::input::{Checkbox, TextInput};
-use crate::components::textarea::TextArea;
 use crate::components::select::{Select, SelectOption};
+use crate::components::textarea::TextArea;
 use crate::theme::Tokens;
 
 pub const SECTION_COUNT: usize = 15;
@@ -148,7 +150,10 @@ pub fn persist_env_vars(env_vars: &EnvVarMap) {
     for entry in env_vars.borrow().values() {
         let key = entry.key.trim();
         if !key.is_empty() {
-            object.insert(key.to_string(), serde_json::Value::String(entry.value.clone()));
+            object.insert(
+                key.to_string(),
+                serde_json::Value::String(entry.value.clone()),
+            );
         }
     }
     save_setting_value("env_vars", serde_json::Value::Object(object));
@@ -246,7 +251,9 @@ pub fn render(
                         .text_size(px(16.8))
                         .text_color(tokens.text_muted)
                         .hover(|style| style.text_color(tokens.text_primary))
-                        .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| close(window, cx))
+                        .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                            close(window, cx)
+                        })
                         .child("✕"),
                 ),
         )
@@ -333,9 +340,7 @@ pub fn render(
                         .text_size(px(13.6))
                         .font(tokens.font(gpui::FontWeight(600.0)))
                         .text_color(tokens.text_primary)
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                            cx.stop_propagation()
-                        })
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .when(saving, |this| {
                             this.opacity(0.5).cursor_not_allowed().child("Guardando...")
                         })
@@ -435,9 +440,7 @@ fn accordion(
                 .cursor_pointer()
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .hover(|style| style.bg(tokens.surface_selected))
-                .when(open, |this| {
-                    this.border_b_1().border_color(tokens.border)
-                })
+                .when(open, |this| this.border_b_1().border_color(tokens.border))
                 .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
                     on_section(index, event, window, cx);
                 })
@@ -556,11 +559,7 @@ fn select_control(entity: Entity<Select>) -> AnyElement {
         .into_any_element()
 }
 
-fn ram_selector(
-    tokens: &Tokens,
-    state: &SettingsState,
-    handlers: &SettingsHandlers,
-) -> AnyElement {
+fn ram_selector(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers) -> AnyElement {
     let stepper = |is_max: bool, entity: Entity<TextInput>| {
         let minus = handlers.on_ram_step.clone();
         let plus = handlers.on_ram_step.clone();
@@ -609,12 +608,7 @@ fn ram_selector(
                             })
                             .child("−"),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(entity),
-                    )
+                    .child(div().flex_1().min_w(px(0.0)).child(entity))
                     .child(
                         div()
                             .id(("ram-plus", usize::from(is_max)))
@@ -906,7 +900,11 @@ fn about_content(tokens: &Tokens) -> AnyElement {
         .into_any_element()
 }
 
-fn minecraft_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers) -> AnyElement {
+fn minecraft_tab(
+    tokens: &Tokens,
+    state: &SettingsState,
+    handlers: &SettingsHandlers,
+) -> AnyElement {
     section_group(
         tokens,
         vec![
@@ -1083,17 +1081,13 @@ fn advanced_content(
     state: &SettingsState,
     handlers: &SettingsHandlers,
 ) -> AnyElement {
-    let mut env_section = div()
-        .flex()
-        .flex_col()
-        .flex_shrink_0()
-        .child(
-            div()
-                .mb(px(8.0))
-                .text_size(px(11.2))
-                .text_color(tokens.text_secondary)
-                .child("Variables de Entorno"),
-        );
+    let mut env_section = div().flex().flex_col().flex_shrink_0().child(
+        div()
+            .mb(px(8.0))
+            .text_size(px(11.2))
+            .text_color(tokens.text_secondary)
+            .child("Variables de Entorno"),
+    );
     for (id, key_input, value_input) in state.env_rows.iter() {
         let id = *id;
         let on_remove = handlers.on_env_remove.clone();
@@ -1140,7 +1134,9 @@ fn advanced_content(
                         .cursor_pointer()
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .hover(|style| style.text_color(tokens.error))
-                        .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| on_remove(id, window, cx))
+                        .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                            on_remove(id, window, cx)
+                        })
                         .child("✕"),
                 ),
         );
@@ -1165,7 +1161,9 @@ fn advanced_content(
                     .border_color(tokens.text_muted)
                     .text_color(tokens.text_primary)
             })
-            .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| on_add(window, cx))
+            .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                on_add(window, cx)
+            })
             .child("+ Añadir"),
     );
 
@@ -1198,9 +1196,7 @@ fn jre_spinner(id: impl Into<gpui::ElementId> + 'static, color: gpui::Hsla) -> A
         .with_animation(
             id,
             Animation::new(Duration::from_millis(700)).repeat_synced(),
-            |svg, delta| {
-                svg.with_transformation(gpui::Transformation::rotate(percentage(delta)))
-            },
+            |svg, delta| svg.with_transformation(gpui::Transformation::rotate(percentage(delta))),
         )
         .into_any_element()
 }
@@ -1322,9 +1318,7 @@ fn jre_card(
                     .text_size(px(12.0))
                     .font(tokens.font(gpui::FontWeight(600.0)))
                     .text_color(tokens.error)
-                    .when(uninstalling, |this| {
-                        this.opacity(0.5).cursor_not_allowed()
-                    })
+                    .when(uninstalling, |this| this.opacity(0.5).cursor_not_allowed())
                     .when(!uninstalling, |this| {
                         this.cursor_pointer()
                             .hover(|style| style.bg(tokens.error).text_color(tokens.accent_text))
@@ -1407,9 +1401,7 @@ fn jre_card(
                     .text_size(px(12.0))
                     .font(tokens.font(gpui::FontWeight(600.0)))
                     .text_color(tokens.accent_text)
-                    .when(installing, |this| {
-                        this.opacity(0.5).cursor_not_allowed()
-                    })
+                    .when(installing, |this| this.opacity(0.5).cursor_not_allowed())
                     .when(!installing, |this| {
                         this.cursor_pointer()
                             .hover(|style| style.opacity(0.85))
@@ -1679,12 +1671,10 @@ impl SettingsView {
                 "settings-download-provider",
                 provider_value,
                 vec![
-                    SelectOption::new("official", "Oficial (Mojang)").subtitle(
-                        "Servidores oficiales. Recomendado fuera de China.",
-                    ),
-                    SelectOption::new("bmclapi", "BMCLAPI (China)").subtitle(
-                        "Espejo para jugadores en China con descargas lentas.",
-                    ),
+                    SelectOption::new("official", "Oficial (Mojang)")
+                        .subtitle("Servidores oficiales. Recomendado fuera de China."),
+                    SelectOption::new("bmclapi", "BMCLAPI (China)")
+                        .subtitle("Espejo para jugadores en China con descargas lentas."),
                 ],
             )
             .label("Servidor de descargas")
@@ -1849,10 +1839,7 @@ impl SettingsView {
                 .on_change(move |value, _window, _cx| {
                     let value = value.to_string();
                     vendors_state.borrow_mut().insert(version, value.clone());
-                    save_setting_value(
-                        &vendor_key,
-                        serde_json::Value::String(value.clone()),
-                    );
+                    save_setting_value(&vendor_key, serde_json::Value::String(value.clone()));
                 })
             });
             jre_cards.insert(
@@ -1981,11 +1968,7 @@ impl SettingsView {
 }
 
 impl gpui::Render for SettingsView {
-    fn render(
-        &mut self,
-        _window: &mut Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         let on_close = self
             .on_close
@@ -2048,10 +2031,7 @@ impl gpui::Render for SettingsView {
                             .parse::<f32>()
                             .unwrap_or(default);
                         let next = (((current + delta).clamp(0.5, 64.0)) * 2.0).round() / 2.0;
-                        save_setting_value(
-                            key,
-                            serde_json::json!((next * 1024.0).round() as u32),
-                        );
+                        save_setting_value(key, serde_json::json!((next * 1024.0).round() as u32));
                         input.update(cx, |input, cx| {
                             input.set_value(format!("{next}"), cx);
                         });

@@ -163,27 +163,15 @@ impl DrawerState {
         self.animation_started = Instant::now();
     }
 
-    pub fn handle_drag_start(
-        &mut self,
-        x: f32,
-        y: f32,
-        viewport_width: f32,
-        viewport_height: f32,
-    ) {
+    pub fn handle_drag_start(&mut self, x: f32, y: f32, viewport_width: f32, viewport_height: f32) {
         if !self.open || !self.dismissible || self.dragging || self.resizing {
             return;
         }
-        let available = if self.direction.is_vertical() {
-            viewport_height
-        } else {
-            viewport_width
-        };
         self.drag_size = if self.direction.is_vertical() {
             (viewport_height * 0.85).max(1.0)
         } else {
             self.width.min(viewport_width * 0.9).max(1.0)
         };
-        let _ = available;
         self.drag_start = px(if self.direction.is_vertical() { y } else { x });
         let pct = self.current_pct();
         self.normalize_animation(pct);
@@ -222,7 +210,7 @@ impl DrawerState {
         if (delta * self.direction.sign()) / size.max(1.0) > self.close_threshold {
             true
         } else {
-            self.animate_to(0.0, 0.30);
+            self.animate_to(0.0, 0.35);
             false
         }
     }
@@ -250,8 +238,10 @@ impl DrawerState {
             1.0
         };
         let delta = x - f32::from(self.resize_start_x);
-        self.resize_next_width =
-            clamp_drawer_width(self.resize_start_width + delta * direction_sign, viewport_width);
+        self.resize_next_width = clamp_drawer_width(
+            self.resize_start_width + delta * direction_sign,
+            viewport_width,
+        );
         self.width = self.resize_next_width;
     }
 
@@ -284,7 +274,6 @@ pub fn clamp_drawer_width(width: f32, viewport_width: f32) -> f32 {
     width.clamp(min, max)
 }
 
-
 pub struct DrawerHandlers {
     pub on_close: std::rc::Rc<dyn Fn(&mut Window, &mut App)>,
     pub on_drag_start: std::rc::Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>,
@@ -303,18 +292,11 @@ pub fn render(
     if state.dismissed {
         return None;
     }
-    let animated = (state.animation_id > 0 && !state.dragging && !state.resizing)
-        || (!state.open && !state.dragging);
+    let animated = !state.dragging && !state.resizing;
     let from = state.animation_from;
     let to = state.animation_to;
     let duration = state.animation_duration;
-    let initial_pct = if animated && state.open {
-        from
-    } else if animated {
-        from
-    } else {
-        state.translate_pct
-    };
+    let initial_pct = if animated { from } else { state.translate_pct };
     let overlay_opacity = (1.0 - initial_pct.abs() / 100.0).max(0.0);
     let overlay_color = tokens.bg_overlay;
     let close = handlers.on_close.clone();
@@ -334,9 +316,8 @@ pub fn render(
         overlay
             .with_animation(
                 ("drawer-overlay-anim", state.animation_id as usize),
-                Animation::new(Duration::from_secs_f32(duration.min(0.25))).with_easing(|t| {
-                    cubic_bezier(t, 0.25, 0.1, 0.25, 1.0)
-                }),
+                Animation::new(Duration::from_secs_f32(duration.min(0.25)))
+                    .with_easing(|t| cubic_bezier(t, 0.25, 0.1, 0.25, 1.0)),
                 move |this, progress| {
                     let pct = from + (to - from) * progress;
                     let opacity = (1.0 - pct.abs() / 100.0).max(0.0);

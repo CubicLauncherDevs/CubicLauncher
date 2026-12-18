@@ -57,10 +57,7 @@ pub fn render(
         .into_any_element()
 }
 
-fn background_layer(
-    tokens: &Tokens,
-    background_image: Option<&Arc<RenderImage>>,
-) -> AnyElement {
+fn background_layer(tokens: &Tokens, background_image: Option<&Arc<RenderImage>>) -> AnyElement {
     let mut layer = div()
         .absolute()
         .top(px(0.0))

@@ -180,7 +180,10 @@ impl Tokens {
         {
             tokens.bg_image_opacity = opacity.clamp(0.0, 1.0) as f32;
         }
-        if let Some(size) = value.get("bg_image_size").and_then(serde_json::Value::as_str) {
+        if let Some(size) = value
+            .get("bg_image_size")
+            .and_then(serde_json::Value::as_str)
+        {
             tokens.bg_image_size = SharedString::from(size);
         }
         if let Some(position) = value

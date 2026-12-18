@@ -2,10 +2,10 @@ use std::ops::Range;
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, Hsla,
-    InteractiveElement, IntoElement, KeyBinding, LayoutId, MouseButton, MouseDownEvent, PaintQuad,
-    ParentElement, Pixels, Point, Render, SharedString, Style, Styled, TextRun, UTF16Selection,
-    Window, actions, div, fill, point, px, relative, size,
+    Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, Hsla, InteractiveElement,
+    IntoElement, KeyBinding, LayoutId, MouseButton, MouseDownEvent, PaintQuad, ParentElement,
+    Pixels, Point, Render, SharedString, Style, Styled, TextRun, UTF16Selection, Window, actions,
+    div, fill, point, px, relative, size,
 };
 
 use crate::theme::Tokens;
@@ -103,10 +103,7 @@ impl TextArea {
         }
     }
 
-    pub fn on_change(
-        mut self,
-        handler: impl Fn(&str, &mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub fn on_change(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Box::new(handler));
         self
     }
@@ -260,18 +257,14 @@ impl TextArea {
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         let range = self.selection_range();
         if !range.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.content[range].to_string(),
-            ));
+            cx.write_to_clipboard(ClipboardItem::new_string(self.content[range].to_string()));
         }
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
         let range = self.selection_range();
         if !range.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.content[range].to_string(),
-            ));
+            cx.write_to_clipboard(ClipboardItem::new_string(self.content[range].to_string()));
             self.replace_text_in_range(None, "", window, cx);
         }
     }
@@ -345,7 +338,11 @@ impl EntityInputHandler for TextArea {
         cx.notify();
     }
 
-    fn text_length_utf16(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<usize> {
+    fn text_length_utf16(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
         Some(self.content.encode_utf16().count())
     }
 
@@ -379,8 +376,13 @@ impl EntityInputHandler for TextArea {
             .unwrap_or_else(|| self.selection_range());
         let start = range.start.min(self.content.len());
         let end = range.end.min(self.content.len());
-        self.content =
-            format!("{}{}{}", &self.content[..start], new_text, &self.content[end..]).into();
+        self.content = format!(
+            "{}{}{}",
+            &self.content[..start],
+            new_text,
+            &self.content[end..]
+        )
+        .into();
         let cursor = start + new_text.len();
         self.cursor = cursor;
         self.selection_start = cursor;
@@ -407,8 +409,13 @@ impl EntityInputHandler for TextArea {
             .unwrap_or_else(|| self.selection_range());
         let start = range.start.min(self.content.len());
         let end = range.end.min(self.content.len());
-        self.content =
-            format!("{}{}{}", &self.content[..start], new_text, &self.content[end..]).into();
+        self.content = format!(
+            "{}{}{}",
+            &self.content[..start],
+            new_text,
+            &self.content[end..]
+        )
+        .into();
         self.marked_range = if new_text.is_empty() {
             None
         } else {
@@ -587,10 +594,7 @@ impl Element for TextAreaElement {
         if !selection.is_empty()
             && let (Some(start), Some(end)) = (locate(selection.start), locate(selection.end))
         {
-            let start_point = point(
-                bounds.left() + start.x,
-                bounds.top() + start.y - scroll_y,
-            );
+            let start_point = point(bounds.left() + start.x, bounds.top() + start.y - scroll_y);
             let end_point = point(bounds.left() + end.x, bounds.top() + end.y - scroll_y);
             selection_quad = Some(fill(
                 Bounds::new(
@@ -707,18 +711,16 @@ impl Render for TextArea {
             .text_color(tokens.text_primary)
             .font(tokens.mono_font())
             .line_height(px(17.0))
-            .on_scroll(cx.listener(
-                |this, event: &gpui::ScrollEvent, _window, cx| {
-                    let delta = match event.delta {
-                        gpui::ScrollDelta::Pixels(delta) => f32::from(delta.y),
-                        gpui::ScrollDelta::Lines(delta) => delta.y * 17.0,
-                    };
-                    let max_scroll = (this.content_height - this.height).max(0.0);
-                    let next = (f32::from(this.scroll_y) - delta).clamp(0.0, max_scroll);
-                    this.scroll_y = px(next);
-                    cx.notify();
-                },
-            ))
+            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _window, cx| {
+                let delta = match event.delta {
+                    gpui::ScrollDelta::Pixels(delta) => f32::from(delta.y),
+                    gpui::ScrollDelta::Lines(delta) => delta.y * 17.0,
+                };
+                let max_scroll = (this.content_height - this.height).max(0.0);
+                let next = (f32::from(this.scroll_y) - delta).clamp(0.0, max_scroll);
+                this.scroll_y = px(next);
+                cx.notify();
+            }))
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
@@ -743,15 +745,15 @@ impl Render for TextArea {
                     this.set_cursor(end, window, cx);
                 }),
             )
-            .on_mouse_move(cx.listener(
-                |this, event: &gpui::MouseMoveEvent, _window, cx| {
+            .on_mouse_move(
+                cx.listener(|this, event: &gpui::MouseMoveEvent, _window, cx| {
                     if this.resizing {
                         let delta = f32::from(event.position.y - this.resize_start_y);
                         this.height = (this.resize_start_height + delta).clamp(60.0, 400.0);
                         cx.notify();
                     }
-                },
-            ))
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _event: &gpui::MouseUpEvent, _window, _cx| {
