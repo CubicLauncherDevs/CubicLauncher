@@ -1,5 +1,6 @@
 pub mod button;
 pub mod collapsible;
+pub mod drawer;
 pub mod input;
 pub mod modal;
 pub mod scrollbar;

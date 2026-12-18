@@ -1,16 +1,19 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
-    App, Bounds, ClickEvent, Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent,
-    ParentElement, Render, RenderImage, Styled, Window, WindowBounds, WindowOptions, div, prelude::*,
-    px, size,
+    App, Bounds, ClickEvent, Context, Entity, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Render, RenderImage, Styled, Window,
+    WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use gpui_platform::application;
 
 use crate::assets::Assets;
+use crate::components::drawer::{
+    DrawerDirection, DrawerHandlers, DrawerState, render as render_drawer,
+};
 use crate::layouts::View;
 use crate::layouts::main_layout;
 use crate::layouts::sidebar::{
@@ -18,10 +21,12 @@ use crate::layouts::sidebar::{
     SIDEBAR_COMPACT_WIDTH, SIDEBAR_MIN_WIDTH,
 };
 use crate::services::instances::{
-    ActiveUser, Instance, LauncherState, load_launcher_state, save_sidebar_prefs,
+    ActiveUser, Instance, LauncherState, load_launcher_state, load_saved_settings,
+    load_settings_document, save_sidebar_prefs,
 };
 use crate::services::launch::{LaunchEvent, LaunchStatus, start_launch};
 use crate::theme::Tokens;
+use crate::views::settings::SettingsView;
 
 pub struct CubicApp {
     view: View,
@@ -38,6 +43,9 @@ pub struct CubicApp {
     launch_state: LaunchStatus,
     kill_tx: Option<tokio::sync::oneshot::Sender<()>>,
     last_log: Option<String>,
+    drawer: DrawerState,
+    settings_view: Entity<SettingsView>,
+    version: String,
 }
 
 impl CubicApp {
@@ -109,6 +117,43 @@ impl CubicApp {
         }
     }
 
+    fn open_settings(&mut self, cx: &mut Context<Self>) {
+        if self.drawer.open {
+            return;
+        }
+        self.drawer.open_drawer(DrawerDirection::Right, true);
+        self.animate_drawer(cx);
+        cx.notify();
+    }
+
+    fn close_drawer(&mut self, cx: &mut Context<Self>) {
+        if !self.drawer.open {
+            return;
+        }
+        self.drawer.close_drawer();
+        self.animate_drawer(cx);
+        cx.notify();
+    }
+
+    fn animate_drawer(&mut self, cx: &mut Context<Self>) {
+        if self.drawer.open || self.drawer.dismissed {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(220))
+                .await;
+            this.update(cx, |app, cx| {
+                if !app.drawer.open && !app.drawer.dismissed {
+                    app.drawer.dismissed = true;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn on_launch_event(&mut self, event: LaunchEvent, cx: &mut Context<Self>) {
         match event {
             LaunchEvent::Started => self.launch_state = LaunchStatus::Started,
@@ -140,13 +185,18 @@ impl Render for CubicApp {
 
         let make_click = |view: View| {
             let entity = entity.clone();
-            Rc::new(move |_event: &ClickEvent, _window: &mut Window, cx: &mut App| {
+            Rc::new(move |_event: &MouseDownEvent, _window: &mut Window, cx: &mut App| {
                 entity.update(cx, |app, cx| app.select(view, cx));
             }) as sidebar::ClickHandler
         };
         let on_create = make_click(View::CreateInstance);
         let on_versions = make_click(View::Versions);
-        let on_settings = make_click(View::Settings);
+        let on_settings: sidebar::ClickHandler = {
+            let entity = entity.clone();
+            Rc::new(move |_event: &MouseDownEvent, _window, cx| {
+                entity.update(cx, |app, cx| app.open_settings(cx));
+            })
+        };
 
         let on_select: Rc<dyn Fn(String, &mut Window, &mut App)> = {
             let entity = entity.clone();
@@ -311,13 +361,93 @@ impl Render for CubicApp {
                 })
         });
 
+        let viewport = window.viewport_size();
+        let viewport_width = f32::from(viewport.width);
+        let viewport_height = f32::from(viewport.height);
+
+        let drawer_entity = entity.clone();
+        let drawer_handlers = DrawerHandlers {
+            on_close: Rc::new(move |_window, cx| {
+                drawer_entity.update(cx, |app, cx| app.close_drawer(cx));
+            }),
+            on_drag_start: {
+                let entity = entity.clone();
+                Rc::new(move |event, window, cx| {
+                    let viewport = window.viewport_size();
+                    entity.update(cx, |app, cx| {
+                        app.drawer.handle_drag_start(
+                            f32::from(event.position.x),
+                            f32::from(event.position.y),
+                            f32::from(viewport.width),
+                            f32::from(viewport.height),
+                        );
+                        cx.notify();
+                    });
+                })
+            },
+            on_resize_start: {
+                let entity = entity.clone();
+                Rc::new(move |event, _window, cx| {
+                    entity.update(cx, |app, cx| {
+                        app.drawer.handle_resize_start(f32::from(event.position.x));
+                        cx.notify();
+                    });
+                })
+            },
+            on_resize_step: {
+                let entity = entity.clone();
+                Rc::new(move |amount, window, cx| {
+                    let width = f32::from(window.viewport_size().width);
+                    entity.update(cx, |app, cx| {
+                        app.drawer.resize_step(amount, width);
+                        cx.notify();
+                    });
+                })
+            },
+        };
+
+        let drawer_element = if self.drawer.dismissed {
+            None
+        } else {
+            let settings_element = self
+                .settings_view
+                .clone()
+                .cached(gpui::StyleRefinement::default().size_full())
+                .into_any_element();
+            render_drawer(
+                &self.tokens,
+                &self.drawer,
+                &drawer_handlers,
+                viewport_width,
+                viewport_height,
+                settings_element,
+            )
+        };
+
         div()
             .id("app-root")
             .relative()
             .size_full()
             .bg(self.tokens.bg_main)
             .text_color(self.tokens.text_primary)
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if this.drawer.dragging {
+                    let height = f32::from(window.viewport_size().height);
+                    this.drawer.handle_drag_move(
+                        f32::from(event.position.x),
+                        f32::from(event.position.y),
+                        height,
+                    );
+                    cx.notify();
+                    return;
+                }
+                if this.drawer.resizing {
+                    let width = f32::from(window.viewport_size().width);
+                    this.drawer
+                        .handle_resize_move(f32::from(event.position.x), width);
+                    cx.notify();
+                    return;
+                }
                 if !this.sidebar.dragging {
                     return;
                 }
@@ -335,19 +465,39 @@ impl Render for CubicApp {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _event: &MouseUpEvent, _window, cx| {
-                if !this.sidebar.dragging {
-                    return;
-                }
-                this.sidebar.dragging = false;
-                this.sidebar.width_from = this.sidebar.width;
-                if this.sidebar.width > SIDEBAR_MIN_WIDTH + 0.5 {
-                    this.sidebar.last_expanded_width =
-                        clamp_expanded_width(this.sidebar.width);
-                }
-                this.persist_sidebar();
-                cx.notify();
-            }))
+                cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    if this.drawer.dragging {
+                        let height = f32::from(window.viewport_size().height);
+                        let should_close = this.drawer.handle_drag_end(
+                            f32::from(event.position.x),
+                            f32::from(event.position.y),
+                            height,
+                        );
+                        if should_close {
+                            this.drawer.close_drawer();
+                        }
+                        this.animate_drawer(cx);
+                        cx.notify();
+                        return;
+                    }
+                    if this.drawer.resizing {
+                        this.drawer.handle_resize_end();
+                        cx.notify();
+                        return;
+                    }
+                    if !this.sidebar.dragging {
+                        return;
+                    }
+                    this.sidebar.dragging = false;
+                    this.sidebar.width_from = this.sidebar.width;
+                    if this.sidebar.width > SIDEBAR_MIN_WIDTH + 0.5 {
+                        this.sidebar.last_expanded_width =
+                            clamp_expanded_width(this.sidebar.width);
+                    }
+                    this.persist_sidebar();
+                    cx.notify();
+                }),
+            )
             .child(main_layout::render(
                 &self.tokens,
                 self.background_image.as_ref(),
@@ -366,6 +516,7 @@ impl Render for CubicApp {
                 &self.sidebar,
                 toggle_compact,
             ))
+            .when_some(drawer_element, |this, drawer| this.child(drawer))
     }
 }
 
@@ -408,6 +559,15 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                 ..
             } = load_launcher_state();
             let sidebar = SidebarState::from_prefs(&sidebar);
+            let version = std::fs::read_to_string(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../package.json"),
+            )
+            .ok()
+            .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
+            .and_then(|value| value.get("version").and_then(|v| v.as_str()).map(String::from))
+            .unwrap_or_else(|| "0.0.0".to_string());
+            let saved_settings = load_saved_settings();
+            let settings_doc = load_settings_document();
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -418,6 +578,15 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                     ..Default::default()
                 },
                 move |window, cx| {
+                    let settings_view = cx.new(|cx| {
+                        SettingsView::new(
+                            cx,
+                            tokens.clone(),
+                            version.clone(),
+                            &settings_doc,
+                            saved_settings,
+                        )
+                    });
                     let view = cx.new(|_| CubicApp {
                         view: View::Home,
                         tokens,
@@ -433,6 +602,18 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         launch_state: LaunchStatus::Idle,
                         kill_tx: None,
                         last_log: None,
+                        drawer: DrawerState::default(),
+                        settings_view: settings_view.clone(),
+                        version,
+                    });
+                    let weak_view = view.downgrade();
+                    settings_view.update(cx, |settings, cx| {
+                        settings.set_on_close(Rc::new(move |_window, cx| {
+                            if let Some(app) = weak_view.upgrade() {
+                                app.update(cx, |app, cx| app.close_drawer(cx));
+                            }
+                        }));
+                        cx.notify();
                     });
                     view.update(cx, |_, cx| {
                         cx.observe_window_bounds(window, |_, _, cx| cx.notify())

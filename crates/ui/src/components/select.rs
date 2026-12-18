@@ -1,8 +1,10 @@
+use std::time::{Duration, Instant};
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, AnyElement, App, ClickEvent, Context, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
-    Styled, Window, anchored, deferred, div, px, svg,
+    Anchor, Animation, AnimationExt, AnyElement, App, Context, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window, anchored, deferred, div, px, svg,
 };
 
 use crate::theme::Tokens;
@@ -68,6 +70,10 @@ pub struct Select {
     loading: bool,
     compact: bool,
     open: bool,
+    menu_mounted: bool,
+    menu_closing: bool,
+    menu_animation_id: u64,
+    toggle_lock: Option<Instant>,
     active_index: usize,
     focus_handle: FocusHandle,
     on_change: Option<Box<dyn Fn(SharedString, &mut Window, &mut App) + 'static>>,
@@ -93,6 +99,10 @@ impl Select {
             loading: false,
             compact: false,
             open: false,
+            menu_mounted: false,
+            menu_closing: false,
+            menu_animation_id: 0,
+            toggle_lock: None,
             active_index: 0,
             focus_handle: cx.focus_handle(),
             on_change: None,
@@ -166,12 +176,34 @@ impl Select {
             .position(|option| option.value == self.value)
             .unwrap_or(0);
         self.open = true;
+        self.menu_mounted = true;
+        self.menu_closing = false;
+        self.menu_animation_id = self.menu_animation_id.wrapping_add(1);
         cx.notify();
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
+        if !self.open && !self.menu_mounted {
+            return;
+        }
         self.open = false;
+        self.menu_closing = true;
+        self.menu_animation_id = self.menu_animation_id.wrapping_add(1);
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(160))
+                .await;
+            this.update(cx, |select, cx| {
+                if select.menu_closing && !select.open {
+                    select.menu_closing = false;
+                    select.menu_mounted = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -179,7 +211,7 @@ impl Select {
             return;
         };
         self.value = option.value.clone();
-        self.open = false;
+        self.close(cx);
         if let Some(handler) = self.on_change.as_ref() {
             handler(option.value, window, cx);
         }
@@ -329,8 +361,10 @@ impl Select {
             })
             .when(highlighted && !selected, |this| {
                 this.bg(tokens.surface_hover)
+                    .border_1()
+                    .border_color(tokens.accent)
             })
-            .on_click(cx.listener(move |this, _event: &ClickEvent, window, cx| {
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _event: &gpui::MouseDownEvent, window, cx| {
                 this.choose(index, window, cx);
             }));
 
@@ -376,7 +410,7 @@ impl Focusable for Select {
 }
 
 impl Render for Select {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens.clone();
         let disabled = self.trigger_disabled();
         let open = self.open && !disabled;
@@ -432,6 +466,20 @@ impl Render for Select {
             .text_size(tokens.font_size_control)
             .text_color(tokens.text_primary)
             .font(tokens.font(tokens.font_weight_normal))
+            .when(self.compact, |this| {
+                this.min_h(px(38.0))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(tokens.radius)
+                    .text_size(tokens.font_size_sm)
+                    .font(tokens.font(tokens.font_weight_medium))
+                    .bg(if open {
+                        tokens.surface_hover
+                    } else {
+                        tokens.bg_card
+                    })
+                    .shadow(vec![tokens.shadow_sm.to_box_shadow()])
+            })
             .when(open, |this| {
                 this.shadow(vec![tokens.focus_ring.to_box_shadow()])
             })
@@ -445,14 +493,25 @@ impl Render for Select {
                             .bg(tokens.surface_active)
                             .border_color(tokens.border_hover)
                     })
-                    .on_click(cx.listener(|this, _event: &ClickEvent, window, cx| {
-                        window.focus(&this.focus_handle, cx);
-                        if this.open {
-                            this.close(cx);
-                        } else {
-                            this.open(cx);
-                        }
-                    }))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _event: &gpui::MouseDownEvent, window, cx| {
+                            let now = Instant::now();
+                            if this
+                                .toggle_lock
+                                .is_some_and(|until| now < until)
+                            {
+                                return;
+                            }
+                            this.toggle_lock = Some(now + Duration::from_millis(80));
+                            window.focus(&this.focus_handle, cx);
+                            if this.open {
+                                this.close(cx);
+                            } else {
+                                this.open(cx);
+                            }
+                        }),
+                    )
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         this.on_key(event, window, cx);
                     }))
@@ -538,13 +597,43 @@ impl Render for Select {
                     .text_size(tokens.font_size_label)
                     .font(tokens.font(tokens.font_weight_medium))
                     .text_color(tokens.text_secondary)
-                    .child(label),
+                    .child(label.to_uppercase()),
             );
         }
 
-        let container = container.child(trigger);
+        let mut container = container.child(trigger);
 
-        if open {
+        if self.open {
+            let backdrop_id = SharedString::from(format!("{}-backdrop", self.id));
+            let viewport = window.viewport_size();
+            container = container.child(
+                deferred(
+                    anchored()
+                        .anchor(Anchor::TopLeft)
+                        .position(gpui::point(px(0.0), px(0.0)))
+                        .snap_to_window()
+                        .child(
+                            div()
+                                .id(backdrop_id)
+                                .w(viewport.width)
+                                .h(viewport.height)
+                                .occlude()
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(
+                                        |this, _event: &gpui::MouseDownEvent, _window, cx| {
+                                            this.close(cx);
+                                        },
+                                    ),
+                                ),
+                        ),
+                )
+                .priority(999),
+            );
+        }
+
+        if self.menu_mounted {
+            let closing = self.menu_closing;
             let menu = div()
                 .id(list_id)
                 .flex()
@@ -559,9 +648,11 @@ impl Render for Select {
                 .border_color(tokens.border)
                 .rounded(tokens.radius_sm)
                 .shadow(vec![tokens.shadow_floating.to_box_shadow()])
-                .on_mouse_down_out(cx.listener(|this, _event, _window, cx| {
-                    this.close(cx);
-                }))
+                .mt(px(8.0))
+                .occlude()
+                .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
+                    cx.stop_propagation();
+                })
                 .children(
                     self.options
                         .iter()
@@ -569,13 +660,26 @@ impl Render for Select {
                         .map(|(index, option)| self.render_option(index, option, cx))
                         .collect::<Vec<_>>(),
                 );
+            let animated_menu = menu.with_animation(
+                ("select-menu-anim", self.menu_animation_id as usize),
+                Animation::new(Duration::from_millis(160))
+                    .with_easing(|t| 1.0 - (1.0 - t).powi(3)),
+                move |this, progress| {
+                    let (offset, opacity) = if closing {
+                        (8.0 * progress, 1.0 - progress)
+                    } else {
+                        (8.0 * (1.0 - progress), progress)
+                    };
+                    this.mt(px(8.0 + offset)).opacity(opacity)
+                },
+            );
 
             container.child(
                 deferred(
                     anchored()
                         .anchor(Anchor::BottomLeft)
                         .snap_to_window_with_margin(px(8.0))
-                        .child(menu),
+                        .child(animated_menu),
                 )
                 .priority(1000),
             )

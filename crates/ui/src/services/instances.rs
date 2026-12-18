@@ -123,6 +123,53 @@ pub fn load_launcher_state() -> LauncherState {
     }
 }
 
+pub fn load_saved_settings() -> std::collections::HashMap<String, bool> {
+    let path = cubic_home().join("settings").join("settings.cub");
+    let mut values = std::collections::HashMap::new();
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return values;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) else {
+        return values;
+    };
+    if let Some(object) = value.as_object() {
+        for (key, entry) in object {
+            if let Some(flag) = entry.as_bool() {
+                values.insert(key.clone(), flag);
+            }
+        }
+    }
+    values
+}
+
+pub fn load_settings_document() -> serde_json::Value {
+    let path = cubic_home().join("settings").join("settings.cub");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::Value::Object(Default::default()))
+}
+
+pub fn save_setting_value(key: &str, setting: serde_json::Value) {
+    let path = cubic_home().join("settings").join("settings.cub");
+    let mut value = load_settings_document();
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    object.insert(key.to_string(), setting);
+    if let Ok(serialized) = serde_json::to_string_pretty(&value) {
+        let temp = path.with_extension("cub.tmp");
+        if std::fs::write(&temp, serialized).is_ok() {
+            let _ = std::fs::rename(temp, path);
+        }
+    }
+}
+
+pub fn save_setting_bool(key: &str, flag: bool) {
+    save_setting_value(key, serde_json::Value::Bool(flag));
+}
+
 pub fn save_sidebar_prefs(prefs: &SidebarPrefs) {
     let path = cubic_home().join("settings").join("ui-state.json");
     if let Some(parent) = path.parent() {

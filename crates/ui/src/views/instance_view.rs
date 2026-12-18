@@ -384,7 +384,7 @@ fn header(
                 .text_ellipsis()
                 .with_spring(
                     "instance-status-snippet",
-                    SpringAnimation::new(SpringConfig::new(380.0, 38.0, 1.0))
+                    SpringAnimation::new(SpringConfig::new(500.0, 45.0, 1.0))
                         .to(if state.status_hovered || is_error {
                             1.0
                         } else {
@@ -628,7 +628,7 @@ fn nav_card(
         .children(items)
         .with_spring(
             "instance-nav-height",
-            SpringAnimation::new(SpringConfig::new(220.0, 26.0, 1.0))
+            SpringAnimation::new(SpringConfig::new(300.0, 34.0, 1.0))
                 .to(if state.nav_hovered {
                     expanded_height
                 } else {

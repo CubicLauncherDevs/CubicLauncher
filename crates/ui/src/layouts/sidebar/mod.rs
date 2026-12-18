@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnimationExt, AnyElement, App, ClickEvent, InteractiveElement, IntoElement, MouseDownEvent,
+    AnimationExt, AnyElement, App, InteractiveElement, IntoElement, MouseDownEvent,
     ParentElement, Pixels, SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled,
     Window, div, px, svg,
 };
@@ -21,7 +21,7 @@ pub const SIDEBAR_COMPACT_WIDTH: f32 =
     SIDEBAR_MIN_WIDTH + (SIDEBAR_MAX_WIDTH - SIDEBAR_MIN_WIDTH) * SIDEBAR_COMPACT_RATIO;
 pub const SIDEBAR_DEFAULT_WIDTH: f32 = 260.0;
 
-pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub type ClickHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 pub type ToggleHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HoverHandler = Rc<dyn Fn(Option<String>, bool, &mut Window, &mut App)>;
 pub type ResizeStartHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
@@ -190,7 +190,7 @@ pub fn render(
     container
         .with_spring(
             "sidebar-width",
-            SpringAnimation::new(SpringConfig::new(180.0, 26.0, 1.0))
+            SpringAnimation::new(SpringConfig::new(280.0, 33.0, 1.0))
                 .to(to)
                 .from(from),
             move |this, width| this.w(px(width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH))),
@@ -212,7 +212,7 @@ fn animated_edge(
     element
         .with_spring(
             base_id,
-            SpringAnimation::new(SpringConfig::new(180.0, 26.0, 1.0))
+            SpringAnimation::new(SpringConfig::new(280.0, 33.0, 1.0))
                 .to(to)
                 .from(from),
             move |this, left| this.left(px(left)),
@@ -268,7 +268,7 @@ pub fn render_toggle(
                 .bg(tokens.bg_item_active)
                 .text_color(tokens.text_primary)
         })
-        .on_click(move |_event, window, cx| compact_click(window, cx))
+        .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| compact_click(window, cx))
         .child(
             svg()
                 .path(if compact {
@@ -332,7 +332,7 @@ fn render_normal(
                     .bg(tokens.bg_item_active)
                     .text_color(tokens.text_primary)
             })
-            .on_click(move |event, window, cx| handler(event, window, cx))
+            .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| handler(event, window, cx))
             .child(
                 svg()
                     .path(icon.to_string())
@@ -395,7 +395,7 @@ fn render_normal(
             this.border_b_1()
                 .border_color(tokens.border)
         })
-        .on_click(move |_event, window, cx| toggle_downloads(window, cx))
+        .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| toggle_downloads(window, cx))
         .child(
             div()
                 .flex()
@@ -448,7 +448,7 @@ fn render_normal(
             .child(downloads_content)
             .with_spring(
                 "sidebar-downloads-height",
-                SpringAnimation::new(SpringConfig::new(420.0, 40.0, 1.0))
+                SpringAnimation::new(SpringConfig::new(520.0, 45.0, 1.0))
                     .to(target)
                     .from(target),
                 move |this, height| this.h(px(height.clamp(0.0, 130.0))),
@@ -492,7 +492,7 @@ fn render_normal(
         .child(tools_content)
         .with_spring(
             "sidebar-tools-height",
-            SpringAnimation::new(SpringConfig::new(500.0, 45.0, 1.0))
+            SpringAnimation::new(SpringConfig::new(600.0, 49.0, 1.0))
                 .to(if state.tools_open { 108.0 } else { 0.0 })
                 .from(if state.tools_open { 108.0 } else { 0.0 }),
             move |this, height| this.h(px(height.clamp(0.0, 108.0))),
@@ -521,7 +521,7 @@ fn render_normal(
                 .when(state.tools_open, |this| {
                     this.border_b_1().border_color(tokens.border)
                 })
-                .on_click(move |_event, window, cx| toggle_tools(window, cx))
+                .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| toggle_tools(window, cx))
                 .child(
                     div()
                         .flex()

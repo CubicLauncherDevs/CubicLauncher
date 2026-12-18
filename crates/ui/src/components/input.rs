@@ -71,6 +71,9 @@ pub struct TextInput {
     tokens: Tokens,
     disabled: bool,
     error: bool,
+    bare: bool,
+    align: InputAlign,
+    small: bool,
     on_change: Option<Box<dyn Fn(&str, &mut Window, &mut App) + 'static>>,
 }
 
@@ -96,8 +99,32 @@ impl TextInput {
             tokens,
             disabled: false,
             error: false,
+            bare: false,
+            align: InputAlign::Left,
+            small: false,
             on_change: None,
         }
+    }
+
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+
+    pub fn small(mut self) -> Self {
+        self.bare = true;
+        self.small = true;
+        self
+    }
+
+    pub fn align_center(mut self) -> Self {
+        self.align = InputAlign::Center;
+        self
+    }
+
+    pub fn align_right(mut self) -> Self {
+        self.align = InputAlign::Right;
+        self
     }
 
     pub fn on_change(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
@@ -498,13 +525,22 @@ impl EntityInputHandler for TextInput {
 
 struct TextElement {
     input: Entity<TextInput>,
+    align: InputAlign,
     placeholder_color: Hsla,
     selection_color: Hsla,
     cursor_color: Hsla,
 }
 
+#[derive(Clone, Copy)]
+pub enum InputAlign {
+    Left,
+    Center,
+    Right,
+}
+
 struct PrepaintState {
     line: Option<ShapedLine>,
+    text_origin_x: Pixels,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
 }
@@ -595,13 +631,19 @@ impl Element for TextElement {
             .text_system()
             .shape_line(display_text, font_size, &runs, None);
 
+        let align_offset = match self.align {
+            InputAlign::Left => px(0.0),
+            InputAlign::Center => ((bounds.size.width - line.width()) / 2.0).max(px(0.0)),
+            InputAlign::Right => (bounds.size.width - line.width()).max(px(0.0)),
+        };
+        let text_origin_x = bounds.left() + align_offset;
         let cursor_pos = line.x_for_index(cursor);
         let (selection, cursor) = if selected_range.is_empty() {
             (
                 None,
                 Some(fill(
                     Bounds::new(
-                        point(bounds.left() + cursor_pos, bounds.top()),
+                        point(text_origin_x + cursor_pos, bounds.top()),
                         size(px(2.0), bounds.bottom() - bounds.top()),
                     ),
                     self.cursor_color,
@@ -612,11 +654,11 @@ impl Element for TextElement {
                 Some(fill(
                     Bounds::from_corners(
                         point(
-                            bounds.left() + line.x_for_index(selected_range.start),
+                            text_origin_x + line.x_for_index(selected_range.start),
                             bounds.top(),
                         ),
                         point(
-                            bounds.left() + line.x_for_index(selected_range.end),
+                            text_origin_x + line.x_for_index(selected_range.end),
                             bounds.bottom(),
                         ),
                     ),
@@ -627,6 +669,7 @@ impl Element for TextElement {
         };
         PrepaintState {
             line: Some(line),
+            text_origin_x,
             cursor,
             selection,
         }
@@ -653,7 +696,7 @@ impl Element for TextElement {
         }
         let line = prepaint.line.take().unwrap();
         line.paint(
-            bounds.origin,
+            point(prepaint.text_origin_x, bounds.top()),
             window.line_height(),
             gpui::TextAlign::Left,
             None,
@@ -679,10 +722,27 @@ impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = &self.tokens;
         let focus_handle = self.focus_handle.clone();
-        let border_color = if self.error {
+        let border_color = if self.bare {
+            gpui::hsla(0.0, 0.0, 0.0, 0.0)
+        } else if self.error {
             tokens.error
         } else {
             tokens.border
+        };
+        let horizontal_padding = if self.bare {
+            px(0.0)
+        } else {
+            tokens.control_padding_x
+        };
+        let vertical_padding = if self.bare {
+            px(0.0)
+        } else {
+            tokens.control_padding_y
+        };
+        let background = if self.bare {
+            gpui::hsla(0.0, 0.0, 0.0, 0.0)
+        } else {
+            tokens.bg_input
         };
         let disabled = self.disabled;
         let placeholder_color = tokens.text_muted;
@@ -717,6 +777,7 @@ impl Render for TextInput {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
                             this.is_selecting = true;
                             window.focus(&this.focus_handle, cx);
                             window.request_virtual_keyboard();
@@ -744,18 +805,39 @@ impl Render for TextInput {
                         }
                     }))
             })
-            .px(tokens.control_padding_x)
-            .py(tokens.control_padding_y)
-            .bg(tokens.bg_input)
-            .border_1()
-            .border_color(border_color)
-            .rounded(tokens.radius_sm)
-            .text_size(tokens.font_size_control)
+            .px(horizontal_padding)
+            .py(vertical_padding)
+            .bg(background)
+            .when(!self.bare, |this| {
+                this.border_1()
+                    .border_color(border_color)
+                    .rounded(tokens.radius_sm)
+            })
+            .text_size(if self.small {
+                px(11.2)
+            } else if self.bare {
+                px(12.6)
+            } else {
+                tokens.font_size_control
+            })
             .text_color(tokens.text_primary)
-            .font(tokens.font(tokens.font_weight_normal))
-            .line_height(px(f32::from(tokens.font_size_control) * tokens.line_height))
+            .font(if self.small {
+                tokens.font(tokens.font_weight_normal)
+            } else if self.bare {
+                tokens.font(gpui::FontWeight(600.0))
+            } else {
+                tokens.font(tokens.font_weight_normal)
+            })
+            .line_height(px(f32::from(if self.small {
+                px(11.2)
+            } else if self.bare {
+                px(12.6)
+            } else {
+                tokens.font_size_control
+            }) * tokens.line_height))
             .child(div().w_full().child(TextElement {
                 input: cx.entity(),
+                align: self.align,
                 placeholder_color,
                 selection_color,
                 cursor_color,
@@ -843,10 +925,14 @@ impl Checkbox {
             .items_center()
             .gap(tokens.space_md)
             .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(!disabled, |this| {
                 this.hover(|style| style.text_color(tokens.text_primary))
                     .when_some(on_toggle, |this, handler| {
-                        this.on_click(move |_event, window, cx| handler(next, window, cx))
+                        this.on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                            cx.stop_propagation();
+                            handler(next, window, cx);
+                        })
                     })
             })
             .child(box_el);

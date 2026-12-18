@@ -44,7 +44,7 @@ pub fn render(
                     .bg(tokens.bg_item_active)
                     .text_color(tokens.text_primary)
             })
-            .on_click(move |event, window, cx| handler(event, window, cx))
+            .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| handler(event, window, cx))
             .child(
                 svg()
                     .path(icon.to_string())
