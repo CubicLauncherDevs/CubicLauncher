@@ -8,6 +8,7 @@ members = [
     "crates/cubrinth",
     "crates/zellkern",
     "crates/ablage",
+    "crates/ui",
 ]
 
 [profile.release]
@@ -18,3 +19,8 @@ panic = "abort"
 strip = "symbols"
 debug-assertions = false
 overflow-checks = false
+
+[patch.crates-io]
+gpui-macros = { path = "crates/vendor/gpui-macros" }
+gpui = { path = "crates/vendor/gpui" }
+gpui_platform_linux = { path = "crates/vendor/gpui_platform_linux" }

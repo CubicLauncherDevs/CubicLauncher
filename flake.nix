@@ -53,6 +53,7 @@
             libglvnd
             libsoup_3
             libx11
+            libxkbcommon
             libxcursor
             libxi
             libxinerama

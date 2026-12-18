@@ -1,0 +1,18 @@
+[package]
+name = "cubic-ui"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[lib]
+name = "cubic_ui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cubic-ui"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+tracing = "0.1"
