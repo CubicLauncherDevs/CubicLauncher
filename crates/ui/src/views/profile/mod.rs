@@ -258,12 +258,24 @@ impl ProfileView {
             .collect()
     }
 
-    fn close_profile(&mut self, window: &mut Window, cx: &mut App) {
+    fn close_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.closing {
             return;
         }
         self.closing = true;
-        (self.on_close)(window, cx);
+        cx.notify();
+        let weak = cx.weak_entity();
+        cx.spawn_in(window, async move |_this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(280))
+                .await;
+            weak.update_in(cx, |view, window, cx| {
+                let on_close = view.on_close.clone();
+                on_close(window, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -900,6 +912,12 @@ impl Render for ProfileView {
                 .into_any_element()
         };
 
+        let closing = self.closing;
+        let animation_id = if closing {
+            format!("profile-panel-out-{}", self.mount_id)
+        } else {
+            format!("profile-panel-{}", self.mount_id)
+        };
         let panel = div()
             .absolute()
             .top(px(0.0))
@@ -911,17 +929,15 @@ impl Render for ProfileView {
             .bg(tokens.bg_main)
             .child(content)
             .with_animation(
-                ElementId::Name(SharedString::from(format!(
-                    "profile-panel-{}",
-                    self.mount_id
-                ))),
+                ElementId::Name(SharedString::from(animation_id)),
                 Animation::new(Duration::from_millis(280)).with_easing(|t| {
                     let t = t.clamp(0.0, 1.0);
                     1.0 - (1.0 - t).powi(3)
                 }),
                 move |this, delta| {
                     let t = delta.clamp(0.0, 1.0);
-                    this.top(px((1.0 - t) * panel_height))
+                    let offset = if closing { t } else { 1.0 - t };
+                    this.top(px(offset * panel_height))
                 },
             );
 
