@@ -45,6 +45,8 @@ pub struct DrawerState {
     pub resizable: bool,
     pub close_threshold: f32,
     pub width: f32,
+    min_width: f32,
+    max_width: f32,
     pub translate_pct: f32,
     pub dragging: bool,
     drag_start: Pixels,
@@ -70,6 +72,8 @@ impl Default for DrawerState {
             resizable: false,
             close_threshold: 0.25,
             width: 340.0,
+            min_width: 300.0,
+            max_width: 760.0,
             translate_pct: 100.0,
             dragging: false,
             drag_start: px(0.0),
@@ -215,6 +219,18 @@ impl DrawerState {
         }
     }
 
+    pub fn set_width_bounds(&mut self, min_width: f32, max_width: f32) {
+        self.min_width = min_width.min(max_width);
+        self.max_width = max_width.max(self.min_width);
+        self.width = self.width.clamp(self.min_width, self.max_width);
+    }
+
+    fn clamp_width(&self, width: f32, viewport_width: f32) -> f32 {
+        let max = self.max_width.min(viewport_width * 0.9);
+        let min = self.min_width.min(max);
+        width.clamp(min, max)
+    }
+
     pub fn handle_resize_start(&mut self, x: f32) {
         if !self.resizable || self.direction.is_vertical() || !self.open || self.resizing {
             return;
@@ -238,7 +254,7 @@ impl DrawerState {
             1.0
         };
         let delta = x - f32::from(self.resize_start_x);
-        self.resize_next_width = clamp_drawer_width(
+        self.resize_next_width = self.clamp_width(
             self.resize_start_width + delta * direction_sign,
             viewport_width,
         );
@@ -264,14 +280,8 @@ impl DrawerState {
         } else {
             1.0
         };
-        self.width = clamp_drawer_width(self.width + amount * direction_sign, viewport_width);
+        self.width = self.clamp_width(self.width + amount * direction_sign, viewport_width);
     }
-}
-
-pub fn clamp_drawer_width(width: f32, viewport_width: f32) -> f32 {
-    let max = 760.0_f32.min(viewport_width * 0.9);
-    let min = 300.0_f32.min(max);
-    width.clamp(min, max)
 }
 
 pub struct DrawerHandlers {
@@ -330,7 +340,9 @@ pub fn render(
     };
 
     let offset = initial_pct / 100.0;
-    let width = state.width.min(viewport_width * 0.9);
+    let width = state
+        .clamp_width(state.width, viewport_width)
+        .min(viewport_width * 0.9);
     let direction = state.direction;
     let panel = match direction {
         DrawerDirection::Right => div()
@@ -410,18 +422,25 @@ pub fn render(
     let resize_step = handlers.on_resize_step.clone();
     let panel = if state.resizable && !state.direction.is_vertical() {
         let handle_left = state.direction == DrawerDirection::Right;
+        let group = gpui::SharedString::from("drawer-resize-handle");
+        let hover_bg = tokens.accent_rgb.with_alpha(0.06);
+        let accent = tokens.accent;
+        let border = tokens.border;
         let handle = div()
-            .id("drawer-resize-handle")
+            .id(group.clone())
+            .group(group.clone())
+            .occlude()
             .absolute()
             .top(px(0.0))
             .bottom(px(0.0))
             .when(handle_left, |this| this.left(px(0.0)))
             .when(!handle_left, |this| this.right(px(0.0)))
-            .w(px(12.0))
+            .w(px(14.0))
             .cursor_col_resize()
             .flex()
             .items_center()
             .justify_center()
+            .hover(move |style| style.bg(hover_bg))
             .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
                 cx.stop_propagation();
                 resize_start(event, window, cx)
@@ -436,10 +455,11 @@ pub fn render(
             .child(
                 div()
                     .w(px(3.0))
-                    .h(px(40.0))
+                    .h(px(44.0))
                     .rounded_full()
-                    .bg(tokens.border)
-                    .opacity(0.6),
+                    .bg(border)
+                    .opacity(0.55)
+                    .group_hover(group, move |style| style.bg(accent).opacity(1.0)),
             );
         panel.child(handle)
     } else {

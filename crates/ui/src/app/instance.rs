@@ -574,6 +574,9 @@ impl CubicApp {
             return;
         }
         self.settings_view.update(cx, |view, cx| view.on_open(cx));
+        // El panel de ajustes necesita este ancho mínimo para que las grillas de
+        // RAM, opciones y almacenamiento no se aplasten.
+        self.drawer.set_width_bounds(440.0, 760.0);
         self.drawer.open_drawer(DrawerDirection::Right, true);
         let entity = cx.entity();
         window.on_next_frame(move |_window, cx| {
