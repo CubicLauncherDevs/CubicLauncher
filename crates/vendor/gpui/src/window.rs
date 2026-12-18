@@ -1566,6 +1566,7 @@ pub struct Window {
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
+    zoom_factor: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
@@ -2770,6 +2771,7 @@ impl Window {
             modifiers,
             capslock,
             scale_factor,
+            zoom_factor: 1.0,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
             appearance_observers: SingleSubscriberSet::new(),
@@ -3462,7 +3464,9 @@ impl Window {
         }
         self.viewport_size = self.platform_window.content_size();
         cx.sync_window_update_display(self);
-        self.mouse_position = self.platform_window.mouse_position();
+        let mouse = self.platform_window.mouse_position();
+        let zoom = self.zoom_factor;
+        self.mouse_position = point(px(mouse.x.0 / zoom), px(mouse.y.0 / zoom));
 
         self.refresh();
 
@@ -3616,7 +3620,32 @@ impl Window {
 
     /// Returns the size of the drawable area within the window.
     pub fn viewport_size(&self) -> Size<Pixels> {
-        self.viewport_size
+        let zoom = self.zoom_factor;
+        size(
+            px(self.viewport_size.width.0 / zoom),
+            px(self.viewport_size.height.0 / zoom),
+        )
+    }
+
+    /// Sets a UI zoom factor applied to all layout and painting in this window.
+    /// Values below 1 shrink the interface; values above 1 enlarge it.
+    pub fn set_zoom_factor(&mut self, zoom: f32) {
+        let zoom = zoom.clamp(0.5, 2.0);
+        if (self.zoom_factor - zoom).abs() <= f32::EPSILON {
+            return;
+        }
+        self.zoom_factor = zoom;
+        if let Some(layout_engine) = self.layout_engine.as_mut() {
+            layout_engine.clear_layout_cache();
+        }
+        let mouse = self.platform_window.mouse_position();
+        self.mouse_position = point(px(mouse.x.0 / zoom), px(mouse.y.0 / zoom));
+        self.refresh();
+    }
+
+    /// Returns the current UI zoom factor for this window.
+    pub fn zoom_factor(&self) -> f32 {
+        self.zoom_factor
     }
 
     /// Returns the platform's visible viewport in window-local logical pixels.
@@ -3816,7 +3845,7 @@ impl Window {
     /// return 2.0 for a "retina" display, indicating that each logical pixel should actually
     /// be rendered as two pixels on screen.
     pub fn scale_factor(&self) -> f32 {
-        self.scale_factor
+        self.scale_factor * self.zoom_factor
     }
 
     /// Overrides the display scale factor for tests.
@@ -4222,12 +4251,12 @@ impl Window {
             }
         }
         if !cx.mode.skip_drawing() {
+            let scale_factor = self.scale_factor();
             self.layout_engine
                 .as_mut()
                 .unwrap()
-                .clear_if_scale_factor_changed(self.scale_factor);
-            if self.scale_factor != self.last_atlas_scale_factor && self.refreshing {
-                let scale_factor = self.scale_factor;
+                .clear_if_scale_factor_changed(scale_factor);
+            if scale_factor != self.last_atlas_scale_factor && self.refreshing {
                 self.sprite_atlas.remove_where(&mut |key| match key {
                     AtlasKey::Glyph(params) => params.scale_factor != scale_factor,
                     AtlasKey::Svg(_) => true,
@@ -4242,7 +4271,7 @@ impl Window {
             self.draw_roots(cx);
             #[cfg(feature = "profiler")]
             {
-                let viewport_size = self.viewport_size;
+                let viewport_size = self.viewport_size();
                 let scale_factor = self.scale_factor();
                 self.debug_frame_overlay.paint(
                     &mut self.next_frame.scene,
@@ -4463,20 +4492,14 @@ impl Window {
 
         let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
         let root_size = {
+            let mut size = self.viewport_size();
             #[cfg(any(feature = "inspector", debug_assertions))]
             {
                 if self.inspector.is_some() {
-                    let mut size = self.viewport_size;
                     size.width = (size.width - _inspector_width).max(px(0.0));
-                    size
-                } else {
-                    self.viewport_size
                 }
             }
-            #[cfg(not(any(feature = "inspector", debug_assertions)))]
-            {
-                self.viewport_size
-            }
+            size
         };
 
         // Layout all root elements. Like the root element on the web, which
@@ -4566,8 +4589,8 @@ impl Window {
             // Harvest frame metadata for the debug dump while the live window
             // and frame are still in scope.
             let frame_info = crate::window::a11y::debug::FrameDebugInfo {
-                viewport_size: self.viewport_size,
-                scale_factor: self.scale_factor,
+                viewport_size: self.viewport_size(),
+                scale_factor: self.scale_factor(),
                 tab_stop_count: self.next_frame.tab_stops.tab_stop_count(),
             };
             // clear the builder state regardless
@@ -5125,7 +5148,7 @@ impl Window {
             .unwrap_or_else(|| ContentMask {
                 bounds: Bounds {
                     origin: Point::default(),
-                    size: self.viewport_size,
+                    size: self.viewport_size(),
                 },
             })
     }
@@ -6600,12 +6623,43 @@ impl Window {
             .unwrap_or_else(|| action.name().to_string())
     }
 
+    fn scale_input_for_zoom(&self, mut event: PlatformInput) -> PlatformInput {
+        let zoom = self.zoom_factor;
+        if (zoom - 1.0).abs() <= f32::EPSILON {
+            return event;
+        }
+        let scale_point = |position: Point<Pixels>| {
+            point(px(position.x.0 / zoom), px(position.y.0 / zoom))
+        };
+        match &mut event {
+            PlatformInput::MouseDown(event) => event.position = scale_point(event.position),
+            PlatformInput::MouseUp(event) => event.position = scale_point(event.position),
+            PlatformInput::MouseMove(event) => event.position = scale_point(event.position),
+            PlatformInput::MousePressure(event) => event.position = scale_point(event.position),
+            PlatformInput::MouseExited(event) => event.position = scale_point(event.position),
+            PlatformInput::Scroll(event) => {
+                event.position = scale_point(event.position);
+                if let crate::ScrollDelta::Pixels(delta) = &mut event.delta {
+                    *delta = point(px(delta.x.0 / zoom), px(delta.y.0 / zoom));
+                }
+            }
+            PlatformInput::Pinch(event) => event.position = scale_point(event.position),
+            PlatformInput::Touch(event) => {
+                event.position = scale_point(event.position);
+                event.predicted_position = event.predicted_position.map(scale_point);
+            }
+            _ => {}
+        }
+        event
+    }
+
     /// Dispatch a mouse, keyboard, or touch event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         let update_count_before = self.invalidator.update_count();
+        let event = self.scale_input_for_zoom(event);
         // Track input modality for focus-visible styling and hover suppression.
         // Hover is suppressed during keyboard modality so that keyboard navigation
         // doesn't show hover highlights on the item under the mouse cursor.
@@ -6783,7 +6837,7 @@ impl Window {
         if mouse_move.pressed_button != Some(MouseButton::Left) {
             return;
         }
-        if Bounds::new(Point::default(), self.viewport_size).contains(&mouse_move.position) {
+        if Bounds::new(Point::default(), self.viewport_size()).contains(&mouse_move.position) {
             return;
         }
         if !self.platform_window.can_start_external_drag() {
@@ -8200,9 +8254,10 @@ impl Window {
     fn prepaint_inspector(&mut self, inspector_width: Pixels, cx: &mut App) -> Option<AnyElement> {
         if let Some(inspector) = self.inspector.take() {
             let mut inspector_element = AnyView::from(inspector.clone()).into_any_element();
+            let viewport_size = self.viewport_size();
             inspector_element.prepaint_as_root(
-                point(self.viewport_size.width - inspector_width, px(0.0)),
-                size(inspector_width, self.viewport_size.height).into(),
+                point(viewport_size.width - inspector_width, px(0.0)),
+                size(inspector_width, viewport_size.height).into(),
                 self,
                 cx,
             );

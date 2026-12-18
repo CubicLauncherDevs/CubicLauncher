@@ -810,11 +810,7 @@ fn launch_button(
             gpui::hsla(0.0, 0.0, 0.0, 0.0)
         })
         .text_size(px(12.8))
-        .font(gpui::Font {
-            family: tokens.font_family.clone(),
-            weight: gpui::FontWeight(800.0),
-            ..Default::default()
-        })
+        .font(tokens.font(gpui::FontWeight(800.0)))
         .text_color(if button_disabled {
             tokens.text_muted
         } else {
@@ -1030,11 +1026,7 @@ fn header(
                         .flex_1()
                         .min_w(px(0.0))
                         .text_size(px(32.0))
-                        .font(gpui::Font {
-                            family: tokens.font_family.clone(),
-                            weight: gpui::FontWeight(800.0),
-                            ..Default::default()
-                        })
+                        .font(tokens.font(gpui::FontWeight(800.0)))
                         .text_color(tokens.text_primary)
                         .whitespace_nowrap()
                         .overflow_hidden()

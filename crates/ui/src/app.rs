@@ -6,7 +6,6 @@ use gpui::{Context, Entity, RenderImage};
 
 use crate::components::drawer::DrawerState;
 use crate::components::input::TextInput;
-use crate::components::notifications::NotificationsView;
 use crate::components::select::Select;
 use crate::layouts::View;
 use crate::layouts::sidebar;
@@ -56,7 +55,6 @@ pub struct CubicApp {
     kill_tx: Option<tokio::sync::oneshot::Sender<()>>,
     last_log: Option<String>,
     drawer: DrawerState,
-    notifications_view: Entity<NotificationsView>,
     settings_view: Entity<SettingsView>,
     servers_view: Entity<ServersView>,
     worlds_view: Entity<WorldsView>,

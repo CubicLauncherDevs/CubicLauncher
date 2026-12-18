@@ -11,6 +11,7 @@ use schemars::{JsonSchema, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::borrow::Cow;
 use std::ops::{AddAssign, Range};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::{
     cmp::{self, PartialOrd},
     fmt::{self, Display},
@@ -3848,6 +3849,42 @@ pub const fn rems(rems: f32) -> Rems {
 /// A `Pixels` representing the specified number of pixels.
 pub const fn px(pixels: f32) -> Pixels {
     Pixels(pixels)
+}
+
+static UI_DENSITY_FACTOR: AtomicU32 = AtomicU32::new(f32::to_bits(1.0));
+
+/// Sets the global UI spacing density factor used by padding, margin, and gap styles.
+pub fn set_ui_density_factor(factor: f32) {
+    if factor.is_finite() && factor > 0.0 {
+        UI_DENSITY_FACTOR.store(factor.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// Returns the global UI spacing density factor.
+pub fn ui_density_factor() -> f32 {
+    f32::from_bits(UI_DENSITY_FACTOR.load(Ordering::Relaxed))
+}
+
+/// Scales a definite pixel length by the global UI density factor.
+pub fn scale_spacing_definite(length: impl Into<DefiniteLength>) -> DefiniteLength {
+    match length.into() {
+        DefiniteLength::Absolute(AbsoluteLength::Pixels(pixels)) => DefiniteLength::Absolute(
+            AbsoluteLength::Pixels(px(pixels.0 * ui_density_factor())),
+        ),
+        other => other,
+    }
+}
+
+/// Scales a pixel length by the global UI density factor.
+pub fn scale_spacing(length: impl Into<Length>) -> Length {
+    match length.into() {
+        Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(pixels))) => {
+            Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(
+                pixels.0 * ui_density_factor(),
+            ))))
+        }
+        other => other,
+    }
 }
 
 /// Returns a `Length` representing an automatic length.

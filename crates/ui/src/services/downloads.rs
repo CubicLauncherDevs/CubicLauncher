@@ -77,46 +77,30 @@ pub fn progress(key: &str, percent: f32, status: Option<String>) {
 }
 
 pub fn finish(key: &str) {
-    let mut completed = None;
     let mut items = items()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(item) = items.iter_mut().find(|item| item.key == key) {
-        let already_completed = item.done;
         item.progress = 100.0;
         item.status = None;
         item.done = true;
         item.error = None;
-        if !already_completed {
-            completed = Some(item.label.clone());
-        }
     }
     drop(items);
-    if let Some(label) = completed {
-        super::notifications::show_success("Descarga completada", label);
-    }
     notify();
     remove_after(key.to_string(), 4);
 }
 
 pub fn fail(key: &str, error: String) {
-    let mut failed = None;
     let mut items = items()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(item) = items.iter_mut().find(|item| item.key == key) {
-        let already_failed = item.done;
         item.status = None;
         item.done = true;
-        item.error = Some(error.clone());
-        if !already_failed {
-            failed = Some(error);
-        }
+        item.error = Some(error);
     }
     drop(items);
-    if let Some(error) = failed {
-        super::notifications::show_error("Descarga fallida", error);
-    }
     notify();
     remove_after(key.to_string(), 8);
 }

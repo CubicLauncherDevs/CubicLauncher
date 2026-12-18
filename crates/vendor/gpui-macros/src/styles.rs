@@ -75,6 +75,7 @@ pub fn margin_style_methods(input: TokenStream) -> TokenStream {
         margin_box_style_prefixes(),
         box_style_suffixes(),
         input.method_visibility,
+        SpacingMethod::Margin,
     );
     let output = quote! {
         #(#methods)*
@@ -89,6 +90,7 @@ pub fn padding_style_methods(input: TokenStream) -> TokenStream {
         padding_box_style_prefixes(),
         box_style_suffixes(),
         input.method_visibility,
+        SpacingMethod::Padding,
     );
     let output = quote! {
         #(#methods)*
@@ -104,6 +106,7 @@ pub fn position_style_methods(input: TokenStream) -> TokenStream {
         position_box_style_prefixes(),
         box_style_suffixes(),
         visibility.clone(),
+        SpacingMethod::None,
     );
     let output = quote! {
         /// Sets the position of the element to `relative`.
@@ -345,6 +348,7 @@ pub fn border_style_methods(input: TokenStream) -> TokenStream {
             quote! { AbsoluteLength },
             &border_style_prefix.fields,
             border_style_prefix.doc_string_prefix,
+            None,
         ));
 
         for border_style_suffix in border_suffixes() {
@@ -528,14 +532,35 @@ struct BorderStyleSuffix {
     doc_string_suffix: &'static str,
 }
 
+#[derive(Clone, Copy)]
+enum SpacingMethod {
+    None,
+    Margin,
+    Padding,
+}
+
 fn generate_box_style_methods(
     prefixes: Vec<BoxStylePrefix>,
     suffixes: Vec<BoxStyleSuffix>,
     visibility: Visibility,
+    spacing_method: SpacingMethod,
 ) -> Vec<TokenStream2> {
     let mut methods = Vec::new();
 
     for box_style_prefix in prefixes {
+        let scale_spacing = match spacing_method {
+            SpacingMethod::Margin | SpacingMethod::Padding => Some(
+                if matches!(spacing_method, SpacingMethod::Margin) {
+                    quote! { scale_spacing }
+                } else {
+                    quote! { scale_spacing_definite }
+                },
+            ),
+            SpacingMethod::None => match box_style_prefix.prefix {
+                "gap" | "gap_x" | "gap_y" => Some(quote! { scale_spacing_definite }),
+                _ => None,
+            },
+        };
         methods.push(generate_custom_value_setter(
             visibility.clone(),
             box_style_prefix.prefix,
@@ -546,6 +571,7 @@ fn generate_box_style_methods(
             },
             &box_style_prefix.fields,
             box_style_prefix.doc_string_prefix,
+            scale_spacing,
         ));
 
         for box_style_suffix in &suffixes {
@@ -588,8 +614,12 @@ fn generate_box_style_methods(
 
 fn generate_methods() -> Vec<TokenStream2> {
     let visibility = Visibility::Inherited;
-    let mut methods =
-        generate_box_style_methods(box_prefixes(), box_style_suffixes(), visibility.clone());
+    let mut methods = generate_box_style_methods(
+        box_prefixes(),
+        box_style_suffixes(),
+        visibility.clone(),
+        SpacingMethod::None,
+    );
 
     for corner_style_prefix in corner_prefixes() {
         methods.push(generate_custom_value_setter(
@@ -598,6 +628,7 @@ fn generate_methods() -> Vec<TokenStream2> {
             quote! { AbsoluteLength },
             &corner_style_prefix.fields,
             corner_style_prefix.doc_string_prefix,
+            None,
         ));
 
         for corner_style_suffix in corner_suffixes() {
@@ -668,6 +699,7 @@ fn generate_custom_value_setter(
     length_type: TokenStream2,
     fields: &[TokenStream2],
     doc_string: &str,
+    scale_fn: Option<TokenStream2>,
 ) -> TokenStream2 {
     let method_name = format_ident!("{}", prefix);
 
@@ -684,9 +716,15 @@ fn generate_custom_value_setter(
         }))
         .collect::<Vec<_>>();
 
+    let scale = scale_fn.map(|scale_fn| {
+        quote! {
+            let length = ::gpui::#scale_fn(length);
+        }
+    });
     let method = quote! {
         #[doc = #doc_string]
         #visibility fn #method_name(mut self, length: impl std::clone::Clone + Into<::gpui::#length_type>) -> Self {
+            #scale
             let style = self.style();
             #(#field_assignments)*
             self

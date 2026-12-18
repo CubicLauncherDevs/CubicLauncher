@@ -9,7 +9,6 @@ use gpui_platform::application;
 use crate::assets::Assets;
 use crate::components::drawer::DrawerState;
 use crate::components::input::TextInput;
-use crate::components::notifications::NotificationsView;
 use crate::components::select::{Select, SelectOption};
 use crate::components::textarea::TextArea;
 use crate::layouts::View;
@@ -17,6 +16,7 @@ use crate::layouts::sidebar::SidebarState;
 use crate::services::instances::{
     LauncherState, load_launcher_state, load_saved_settings, load_settings_document,
 };
+use crate::services::interface::InterfacePreferences;
 use crate::services::launch::LaunchStatus;
 use crate::theme::Tokens;
 use crate::views::market::state::MarketState;
@@ -81,6 +81,8 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
             .unwrap_or_else(|| "0.0.0".to_string());
             let saved_settings = load_saved_settings();
             let settings_doc = load_settings_document();
+            let interface_prefs = InterfacePreferences::from_document(&settings_doc);
+            interface_prefs.apply_appearance();
             let open_window = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -91,6 +93,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                     ..Default::default()
                 },
                 move |window, cx| {
+                    window.set_zoom_factor(interface_prefs.scale as f32 / 100.0);
                     let settings_view = cx.new(|cx| {
                         SettingsView::new(
                             cx,
@@ -583,8 +586,6 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             String::new(),
                         )
                     });
-                    let notifications_view =
-                        cx.new(|cx| NotificationsView::new(cx, tokens.clone()));
                     let view = cx.new(|_| CubicApp {
                         view: View::Home,
                         tokens,
@@ -608,7 +609,6 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         kill_tx: None,
                         last_log: None,
                         drawer: DrawerState::default(),
-                        notifications_view,
                         settings_view: settings_view.clone(),
                         servers_view: servers_view.clone(),
                         worlds_view: worlds_view.clone(),

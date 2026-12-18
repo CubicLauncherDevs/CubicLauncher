@@ -1,6 +1,22 @@
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 use gpui::{Font, FontWeight, Hsla, Pixels, SharedString, px, rgb, rgba};
+
+static INTERFACE_FONT: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_interface_font(family: Option<String>) {
+    *INTERFACE_FONT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = family;
+}
+
+fn interface_font() -> Option<String> {
+    INTERFACE_FONT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
 
 use super::colors::{ColorRgb, Gradient, Shadow};
 use super::parse::{
@@ -512,7 +528,9 @@ impl Tokens {
 
     pub fn font(&self, weight: FontWeight) -> Font {
         Font {
-            family: self.font_family.clone(),
+            family: interface_font()
+                .map(SharedString::from)
+                .unwrap_or_else(|| self.font_family.clone()),
             weight,
             ..Default::default()
         }

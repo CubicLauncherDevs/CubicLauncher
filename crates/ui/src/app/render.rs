@@ -1136,6 +1136,5 @@ impl Render for CubicApp {
             .when_some(modpack_update_modal, |this, modal| this.child(modal))
             .when_some(context_menu, |this, menu| this.child(menu))
             .when_some(market_deps_modal, |this, modal| this.child(modal))
-            .child(self.notifications_view.clone())
     }
 }
