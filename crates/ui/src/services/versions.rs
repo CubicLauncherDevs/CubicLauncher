@@ -116,6 +116,216 @@ pub async fn fetch_loader_versions(loader: &str, mc_version: &str) -> Result<Vec
     }
 }
 
+pub fn installed_versions() -> Vec<String> {
+    let versions_dir = java::shared_dir().join("versions");
+    let Ok(entries) = std::fs::read_dir(&versions_dir) else {
+        return Vec::new();
+    };
+    let mut versions: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_dir() {
+                return None;
+            }
+            let name = entry.file_name().to_str()?.to_string();
+            path.join(format!("{name}.json")).is_file().then_some(name)
+        })
+        .collect();
+    versions.sort();
+    versions
+}
+
+pub fn is_version_installed(version_id: &str) -> bool {
+    let base = java::shared_dir().join("versions").join(version_id);
+    base.join(format!("{version_id}.json")).is_file()
+}
+
+pub fn parse_version_id(version_id: &str) -> (String, String, String) {
+    for (loader, prefix) in [("fabric", "fabric-loader-"), ("quilt", "quilt-loader-")] {
+        if let Some(rest) = version_id.strip_prefix(prefix)
+            && let Some((loader_version, mc_version)) = rest.split_once('-')
+            && !loader_version.is_empty()
+            && !mc_version.is_empty()
+        {
+            return (
+                loader.to_string(),
+                mc_version.to_string(),
+                loader_version.to_string(),
+            );
+        }
+    }
+
+    if let Some(index) = version_id.find("-OptiFine_") {
+        return (
+            "optifine".to_string(),
+            version_id[..index].to_string(),
+            version_id[index + "-OptiFine_".len()..].to_string(),
+        );
+    }
+    if let Some(index) = version_id.find("-neoforge-") {
+        return (
+            "neoforge".to_string(),
+            version_id[..index].to_string(),
+            version_id[index + "-neoforge-".len()..].to_string(),
+        );
+    }
+    if let Some(index) = version_id.find("-forge-") {
+        return (
+            "forge".to_string(),
+            version_id[..index].to_string(),
+            version_id[index + "-forge-".len()..].to_string(),
+        );
+    }
+
+    ("vanilla".to_string(), version_id.to_string(), String::new())
+}
+
+pub async fn fetch_mc_versions(
+    loader: &str,
+    show_snapshots: bool,
+    show_alpha: bool,
+) -> Result<Vec<String>, String> {
+    match loader {
+        "vanilla" => {
+            let versions = fetch_vanilla_versions().await?;
+            Ok(versions
+                .into_iter()
+                .filter(|version| match version.version_type.as_str() {
+                    "snapshot" => show_snapshots,
+                    "old_alpha" | "old_beta" => show_alpha,
+                    _ => true,
+                })
+                .map(|version| version.id)
+                .collect())
+        }
+        "fabric" => fetch_game_versions("https://meta.fabricmc.net/v2/versions/game").await,
+        "quilt" => fetch_game_versions("https://meta.quiltmc.org/v3/versions/game").await,
+        "forge" => {
+            let xml = fetch_maven_metadata(
+                "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml",
+            )
+            .await?;
+            let mut versions: Vec<String> = parse_maven_metadata(&xml)
+                .into_iter()
+                .filter_map(|value| {
+                    let mc_version = value.split('-').next()?;
+                    (!mc_version.is_empty()).then(|| mc_version.to_string())
+                })
+                .collect();
+            sort_unique_desc(&mut versions);
+            Ok(versions)
+        }
+        "neoforge" => {
+            let xml = fetch_maven_metadata(
+                "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml",
+            )
+            .await?;
+            let mut versions: Vec<String> = parse_maven_metadata(&xml)
+                .into_iter()
+                .filter_map(|value| parse_neoforge_game_version(&value))
+                .collect();
+            sort_unique_desc(&mut versions);
+            Ok(versions)
+        }
+        "optifine" => {
+            let versions = aqua::optifine::fetch_optifine_versions()
+                .await
+                .map_err(|error| error.to_string())?;
+            let mut game_versions: Vec<String> = versions
+                .into_iter()
+                .map(|version| version.game_version)
+                .collect();
+            sort_unique_desc(&mut game_versions);
+            Ok(game_versions)
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+pub async fn resolve_catalog_versions(loader: &str, mc: &str) -> Result<Vec<String>, String> {
+    fetch_loader_versions(loader, mc).await
+}
+
+async fn fetch_game_versions(url: &str) -> Result<Vec<String>, String> {
+    let response = reqwest::Client::new()
+        .get(url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| error.to_string())?;
+    let json: serde_json::Value = response.json().await.map_err(|error| error.to_string())?;
+    let mut versions: Vec<String> = json
+        .as_array()
+        .map(|entries| {
+            entries
+                .iter()
+                .filter(|entry| {
+                    entry
+                        .get("stable")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(true)
+                })
+                .filter_map(|entry| entry.get("version").and_then(|v| v.as_str()))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    sort_unique_desc(&mut versions);
+    Ok(versions)
+}
+
+async fn fetch_maven_metadata(url: &str) -> Result<String, String> {
+    reqwest::Client::new()
+        .get(url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| error.to_string())?
+        .text()
+        .await
+        .map_err(|error| error.to_string())
+}
+
+fn sort_unique_desc(versions: &mut Vec<String>) {
+    versions.sort_by(|a, b| version_cmp(b, a));
+    versions.dedup();
+}
+
+pub fn enqueue_version_install(version_id: String, reinstall: bool) -> Result<(), String> {
+    zellkern::path_security::validate_version(&version_id).map_err(|error| error.to_string())?;
+    let (loader, mc_version, loader_version) = parse_version_id(&version_id);
+    if mc_version.is_empty()
+        || !matches!(
+            loader.as_str(),
+            "vanilla" | "fabric" | "quilt" | "forge" | "neoforge" | "optifine"
+        )
+        || (loader != "vanilla" && loader_version.is_empty())
+    {
+        return Err("Versión no válida".to_string());
+    }
+    crate::services::tasks::spawn(async move {
+        if reinstall {
+            let shared = java::shared_dir();
+            let id = version_id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let version_dir = shared.join("versions").join(&id);
+                if version_dir.exists() {
+                    let _ = std::fs::remove_dir_all(version_dir);
+                }
+                let natives_dir = shared.join("natives").join(&id);
+                if natives_dir.exists() {
+                    let _ = std::fs::remove_dir_all(natives_dir);
+                }
+            })
+            .await;
+        }
+        let loader_version = (loader != "vanilla").then_some(loader_version);
+        let _ = install_version(loader, mc_version, loader_version).await;
+    });
+    Ok(())
+}
+
 fn parse_loader_json(json: &serde_json::Value) -> Vec<String> {
     json.as_array()
         .map(|entries| {
@@ -257,6 +467,9 @@ pub async fn create_instance(
         running: false,
         path: dir.to_string_lossy().to_string(),
         playtime_seconds: 0,
+        overrides: None,
+        options_profile_id: None,
+        auto_apply_options: false,
     })
 }
 

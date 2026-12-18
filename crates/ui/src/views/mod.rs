@@ -2,6 +2,7 @@ pub mod create_instance;
 pub mod curseforge_panel;
 pub mod delete_instance;
 pub mod edit_instance;
+pub mod instance_drawer;
 pub mod instance_view;
 pub mod market;
 pub mod modpack_panel;

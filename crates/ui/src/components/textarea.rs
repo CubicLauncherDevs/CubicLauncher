@@ -108,6 +108,20 @@ impl TextArea {
         self
     }
 
+    pub fn value(&self) -> &str {
+        &self.content
+    }
+
+    pub fn set_value(&mut self, value: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.content = value.into();
+        let end = self.content.len();
+        self.cursor = end;
+        self.selection_start = end;
+        self.selection_end = end;
+        self.scroll_y = px(0.0);
+        cx.notify();
+    }
+
     fn emit_change(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(handler) = self.on_change.as_ref() {
             handler(&self.content, window, cx);

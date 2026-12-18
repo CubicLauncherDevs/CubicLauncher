@@ -7,6 +7,7 @@ use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot};
 
 use super::instances::cubic_home;
+use super::{minecraft_jar, options_profiles};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LaunchStatus {
@@ -132,7 +133,15 @@ struct RawInstance {
     #[serde(default)]
     version: String,
     #[serde(default)]
+    uuid: String,
+    #[serde(default)]
     overrides: Option<RawOverrides>,
+    #[serde(default)]
+    options_profile_id: Option<String>,
+    #[serde(default)]
+    auto_apply_options: bool,
+    #[serde(default)]
+    minecraft_jar: minecraft_jar::MinecraftJarConfig,
 }
 
 pub fn start_launch(
@@ -283,7 +292,85 @@ async fn launch_async(
         }
     }
 
-    let config = builder.build();
+    let mut config = builder.build();
+    if raw_instance.minecraft_jar.is_active() {
+        let jar_manifest = manifest.clone();
+        let jar_shared = shared_dir.clone();
+        let jar_instance = instance_dir.clone();
+        let jar_options = config.clone();
+        let jar_config = raw_instance.minecraft_jar.clone();
+        let result = crate::services::tasks::spawn_blocking(move || {
+            let original = zellkern::CommandBuilder::new(
+                &jar_manifest,
+                &jar_shared,
+                &jar_instance,
+                &jar_options,
+            )
+            .original_minecraft_jar()
+            .map_err(|error| error.to_string())?;
+            minecraft_jar::prepare(&jar_instance, &original, &jar_config)
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+        match result {
+            Ok(path) => config.minecraft_jar = path,
+            Err(message) => {
+                let line = format!("Error preparando minecraft.jar: {message}");
+                let _ = event_tx.send(LaunchEvent::Log { line: line.clone() });
+                return Err(line);
+            }
+        }
+    }
+
+    if raw_instance.auto_apply_options
+        && let Some(profile_id) = raw_instance.options_profile_id.as_deref()
+    {
+        match options_profiles::get_options_profile(profile_id) {
+            Some(profile) => {
+                let opt_instance = instance_dir.clone();
+                let opt_key = if raw_instance.uuid.is_empty() {
+                    instance_name.clone()
+                } else {
+                    raw_instance.uuid.clone()
+                };
+                let backup_root = options_profiles::backup_root();
+                let content = profile.content;
+                let result = crate::services::tasks::spawn_blocking(move || {
+                    options_profiles::apply_to_instance(
+                        &opt_instance,
+                        &opt_key,
+                        &content,
+                        options_profiles::BackupMode::Rolling,
+                        &backup_root,
+                    )
+                })
+                .await;
+                match result {
+                    Ok(Ok(outcome)) => {
+                        if outcome.changed {
+                            eprintln!("options.txt auto-aplicado desde el perfil {profile_id}");
+                        }
+                    }
+                    Ok(Err(error)) => {
+                        let line = format!("No se pudo aplicar el perfil de options.txt: {error}");
+                        eprintln!("{line}");
+                        let _ = event_tx.send(LaunchEvent::Log { line });
+                    }
+                    Err(error) => {
+                        eprintln!("Tarea de auto-apply de options.txt falló: {error}");
+                    }
+                }
+            }
+            None => {
+                let line = format!(
+                    "Perfil de options.txt {profile_id} no encontrado, se omite el auto-apply"
+                );
+                eprintln!("{line}");
+                let _ = event_tx.send(LaunchEvent::Log { line });
+            }
+        }
+    }
+
     let lw = Launchwerk::new(shared_dir);
     let handle = lw.prepare(manifest, config, instance_dir);
     let instance_id = handle.id();

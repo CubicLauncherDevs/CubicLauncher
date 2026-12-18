@@ -8,6 +8,22 @@ pub enum InstanceIcon {
     File(PathBuf),
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RamOverrides {
+    pub min_mem: u32,
+    pub max_mem: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstOverrides {
+    pub java_version: Option<u8>,
+    pub memory: Option<RamOverrides>,
+    #[serde(default)]
+    pub jvm_args: Option<Vec<String>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instance {
     pub uuid: String,
@@ -20,6 +36,9 @@ pub struct Instance {
     pub running: bool,
     pub path: String,
     pub playtime_seconds: u64,
+    pub overrides: Option<InstOverrides>,
+    pub options_profile_id: Option<String>,
+    pub auto_apply_options: bool,
 }
 
 impl Instance {
@@ -80,6 +99,12 @@ struct RawInstance {
     pinned: bool,
     #[serde(default)]
     playtime_seconds: u64,
+    #[serde(default)]
+    overrides: Option<InstOverrides>,
+    #[serde(default)]
+    options_profile_id: Option<String>,
+    #[serde(default)]
+    auto_apply_options: bool,
 }
 
 pub fn cubic_home() -> PathBuf {
@@ -264,6 +289,9 @@ fn load_instance(root: &Path, path: &Path, folder_name: &str) -> Option<Instance
         running: false,
         path: path.to_string_lossy().to_string(),
         playtime_seconds: raw.playtime_seconds,
+        overrides: raw.overrides,
+        options_profile_id: raw.options_profile_id,
+        auto_apply_options: raw.auto_apply_options,
     })
 }
 
@@ -329,6 +357,48 @@ pub fn instance_root() -> PathBuf {
 
 pub fn load_all_instances() -> Vec<Instance> {
     load_instances(&instance_root())
+}
+
+pub fn watch_instances() -> tokio::sync::mpsc::UnboundedReceiver<()> {
+    use notify::Watcher as _;
+
+    let (change_tx, change_rx) = tokio::sync::mpsc::unbounded_channel();
+    crate::services::tasks::spawn(async move {
+        let root = instance_root();
+        let _ = std::fs::create_dir_all(&root);
+        let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        let watcher = notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
+            if let Ok(event) = result
+                && !matches!(event.kind, notify::EventKind::Access(_))
+            {
+                let _ = event_tx.send(());
+            }
+        });
+        let Ok(mut watcher) = watcher else {
+            return;
+        };
+        if watcher
+            .watch(&root, notify::RecursiveMode::Recursive)
+            .is_err()
+        {
+            return;
+        }
+        while event_rx.recv().await.is_some() {
+            loop {
+                match tokio::time::timeout(std::time::Duration::from_millis(200), event_rx.recv())
+                    .await
+                {
+                    Ok(Some(())) => continue,
+                    Ok(None) => return,
+                    Err(_) => break,
+                }
+            }
+            if change_tx.send(()).is_err() {
+                return;
+            }
+        }
+    });
+    change_rx
 }
 
 fn nbt_u16(data: &[u8], pos: &mut usize) -> Option<u16> {
@@ -589,6 +659,107 @@ pub fn upload_instance_icon(path: &str, source: &str) -> Result<Instance, String
     let file_name = format!("icon.{extension}");
     std::fs::copy(&source, dir.join(&file_name)).map_err(|error| error.to_string())?;
     set_instance_icon(path, Some(&file_name))
+}
+
+pub fn update_instance(
+    path: &str,
+    new_name: Option<String>,
+    new_version: Option<String>,
+    new_icon: Option<Option<String>>,
+    new_overrides: Option<InstOverrides>,
+) -> Result<Instance, String> {
+    if let Some(version) = &new_version {
+        zellkern::path_security::validate_version(version).map_err(|error| error.to_string())?;
+    }
+    let old_dir = PathBuf::from(path);
+    let parent = old_dir
+        .parent()
+        .ok_or_else(|| "Ruta de instancia inválida".to_string())?
+        .to_path_buf();
+    let old_name = old_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "Ruta de instancia inválida".to_string())?
+        .to_string();
+    let has_new_name = new_name.is_some();
+    let target_name = match new_name {
+        Some(name) => {
+            let trimmed = name.trim().to_string();
+            validate_instance_name(&trimmed).map_err(str::to_string)?;
+            if trimmed != old_name {
+                let new_dir = parent.join(&trimmed);
+                if new_dir.exists() && new_dir != old_dir {
+                    return Err("Ya existe una instancia con ese nombre".to_string());
+                }
+                std::fs::rename(&old_dir, &new_dir).map_err(|error| error.to_string())?;
+            }
+            trimmed
+        }
+        None => old_name,
+    };
+    let dir = parent.join(&target_name);
+    let renamed = dir != old_dir;
+    let result = update_instance_file(&dir, |object| {
+        if has_new_name {
+            object.insert(
+                "name".to_string(),
+                serde_json::Value::String(target_name.clone()),
+            );
+        }
+        if let Some(version) = new_version {
+            object.insert("version".to_string(), serde_json::Value::String(version));
+        }
+        if let Some(icon) = new_icon {
+            let value = match icon {
+                Some(icon) => serde_json::Value::String(icon),
+                None => serde_json::Value::Null,
+            };
+            object.insert("icon".to_string(), value);
+        }
+        let overrides = match new_overrides {
+            Some(overrides) => {
+                serde_json::to_value(overrides).map_err(|error| error.to_string())?
+            }
+            None => serde_json::Value::Null,
+        };
+        object.insert("overrides".to_string(), overrides);
+        Ok(())
+    });
+    if let Err(error) = result {
+        if renamed {
+            let _ = std::fs::rename(&dir, &old_dir);
+        }
+        return Err(error);
+    }
+    load_instance(&parent, &dir, &target_name)
+        .ok_or_else(|| "No se pudo recargar la instancia".to_string())
+}
+
+pub fn set_instance_options_profile(
+    path: &str,
+    profile_id: Option<&str>,
+    auto_apply: bool,
+) -> Result<Instance, String> {
+    let dir = PathBuf::from(path);
+    update_instance_file(&dir, |object| {
+        let value = match profile_id {
+            Some(id) => serde_json::Value::String(id.to_string()),
+            None => serde_json::Value::Null,
+        };
+        object.insert("options_profile_id".to_string(), value);
+        object.insert(
+            "auto_apply_options".to_string(),
+            serde_json::Value::Bool(auto_apply),
+        );
+        Ok(())
+    })?;
+    let name = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "Ruta de instancia inválida".to_string())?
+        .to_string();
+    let root = dir.parent().unwrap_or(Path::new("."));
+    load_instance(root, &dir, &name).ok_or_else(|| "No se pudo recargar la instancia".to_string())
 }
 
 pub fn set_instance_playtime(path: &str, seconds: u64) -> Result<(), String> {
