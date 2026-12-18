@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::services::instances::{save_setting_bool, save_setting_value};
 
@@ -39,6 +40,7 @@ pub struct SettingsState {
     pub env_vars: EnvVarMap,
     pub env_rows: Vec<(u64, Entity<TextInput>, Entity<TextInput>)>,
     pub env_next_id: u64,
+    pub saving: bool,
 }
 
 impl SettingsState {
@@ -69,6 +71,7 @@ impl SettingsState {
             env_vars,
             env_rows,
             env_next_id,
+            saving: false,
         }
     }
 
@@ -89,6 +92,7 @@ pub struct SettingsHandlers {
     pub on_ram_step: Rc<dyn Fn(bool, f32, &mut Window, &mut App)>,
     pub on_env_add: Rc<dyn Fn(&mut Window, &mut App)>,
     pub on_env_remove: Rc<dyn Fn(u64, &mut Window, &mut App)>,
+    pub on_save: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
 pub fn persist_env_vars(env_vars: &EnvVarMap) {
@@ -262,8 +266,11 @@ pub fn render(
                 .py(px(12.0))
                 .border_t_1()
                 .border_color(tokens.border)
-                .child(
+                .child({
+                    let on_save = handlers.on_save.clone();
+                    let saving = state.saving;
                     div()
+                        .id("settings-save")
                         .flex()
                         .items_center()
                         .justify_center()
@@ -278,10 +285,22 @@ pub fn render(
                         .text_size(px(13.6))
                         .font(tokens.font(gpui::FontWeight(600.0)))
                         .text_color(tokens.text_primary)
-                        .cursor_pointer()
-                        .hover(|style| style.bg(tokens.bg_item_active))
-                        .child("Guardar Ajustes"),
-                ),
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation()
+                        })
+                        .when(saving, |this| {
+                            this.opacity(0.5).cursor_not_allowed().child("Guardando...")
+                        })
+                        .when(!saving, |this| {
+                            this.cursor_pointer()
+                                .hover(|style| style.bg(tokens.bg_item_active))
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    move |_event, window, cx| on_save(window, cx),
+                                )
+                                .child("Guardar Ajustes")
+                        })
+                }),
         )
         .child(
             div()
@@ -1559,6 +1578,30 @@ impl gpui::Render for SettingsView {
                         view.state.persist_env_vars();
                         cx.notify();
                     });
+                })
+            },
+            on_save: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |view, cx| {
+                        view.state.saving = true;
+                        cx.notify();
+                    });
+                    let entity = entity.clone();
+                    cx.spawn(async move |cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(1000))
+                            .await;
+                        entity
+                            .update(cx, |view, cx| {
+                                if view.state.saving {
+                                    view.state.saving = false;
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                    })
+                    .detach();
                 })
             },
         };
