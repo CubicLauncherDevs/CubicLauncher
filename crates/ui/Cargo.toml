@@ -17,7 +17,7 @@ gpui = "0.3.0"
 aqua = { path = "../../crates/aqua" }
 cubrinth = { path = "../../crates/cubrinth" }
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
-image = { version = "0.25", default-features = false, features = ["webp", "jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["webp", "jpeg", "png", "gif"] }
 launchwerk = { path = "../../crates/launchwerk", features = ["auth"] }
 open = "5"
 pulldown-cmark = "0.13"

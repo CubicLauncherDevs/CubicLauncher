@@ -56,6 +56,8 @@ fn default_source() -> String {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct MarketCacheEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fingerprint: Option<u64>,
     #[serde(default)]
     sha1: String,
     #[serde(default = "default_source")]
@@ -75,6 +77,7 @@ struct MarketCacheEntry {
 impl Default for MarketCacheEntry {
     fn default() -> Self {
         Self {
+            fingerprint: None,
             sha1: String::new(),
             source: default_source(),
             project_id: None,
@@ -479,6 +482,24 @@ fn parse_metadata_only(
     parse_metadata(&mut archive, content_type, filename)
 }
 
+fn memory_cache_get(path: &Path, mtime: SystemTime, size: u64) -> Option<ParsedFile> {
+    let cache = FILE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache
+        .get(path)
+        .filter(|entry| entry.mtime == mtime && entry.size == size)
+        .map(|entry| entry.value.clone())
+}
+
+fn memory_cache_insert(path: &Path, mtime: SystemTime, size: u64, value: ParsedFile) {
+    let mut cache = FILE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= MAX_CACHED_FILES
+        && let Some(key) = cache.keys().next().cloned()
+    {
+        cache.remove(&key);
+    }
+    cache.insert(path.to_path_buf(), CachedParsed { mtime, size, value });
+}
+
 fn cached_parse(
     path: &Path,
     content_type: ContentType,
@@ -486,31 +507,26 @@ fn cached_parse(
     mtime: SystemTime,
     size: u64,
 ) -> ParsedFile {
-    {
-        let cache = FILE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = cache.get(path)
-            && entry.mtime == mtime
-            && entry.size == size
-        {
-            return entry.value.clone();
-        }
+    if let Some(value) = memory_cache_get(path, mtime, size) {
+        return value;
     }
     let value = parse_file(path, content_type, filename);
-    let mut cache = FILE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= MAX_CACHED_FILES
-        && let Some(key) = cache.keys().next().cloned()
-    {
-        cache.remove(&key);
-    }
-    cache.insert(
-        path.to_path_buf(),
-        CachedParsed {
-            mtime,
-            size,
-            value: value.clone(),
-        },
-    );
+    memory_cache_insert(path, mtime, size, value.clone());
     value
+}
+
+fn parse_icon_only(
+    path: &Path,
+    content_type: ContentType,
+    filename: &str,
+) -> Option<Arc<RenderImage>> {
+    let lower = filename.to_ascii_lowercase();
+    if content_type == ContentType::Shaderpacks && lower.ends_with(".txt") {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let mut archive = ZipArchive::new(file).ok()?;
+    extract_icon_bytes(&mut archive).and_then(|bytes| decode_icon(&bytes))
 }
 
 fn invalidate_cache(path: &Path) {
@@ -588,7 +604,8 @@ fn scan_local(root: &Path, content_type: ContentType) -> Result<Vec<ModDto>, Str
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error.to_string()),
     };
-    let market_cache = read_market_cache(&dir);
+    let mut market_cache = read_market_cache(&dir);
+    let mut cache_dirty = false;
     let pack = super::modpack::load(root)?;
     let mut items = Vec::new();
     for entry in entries {
@@ -614,25 +631,70 @@ fn scan_local(root: &Path, content_type: ContentType) -> Result<Vec<ModDto>, Str
         };
         let size = metadata.len();
         let fingerprint = file_fingerprint(&filename, modified, size);
-        let parsed = cached_parse(&path, content_type, &filename, modified, size);
-        let matched = market_cache.get(&filename).filter(|entry| {
-            !entry.sha1.is_empty()
-                && !parsed.sha1.is_empty()
-                && entry.sha1.eq_ignore_ascii_case(&parsed.sha1)
-        });
-        let meta = parsed
-            .metadata
-            .clone()
-            .or_else(|| matched.and_then(|entry| entry.metadata.clone()));
-        let source = matched
-            .map(|entry| {
-                if entry.source.is_empty() {
-                    "local".to_string()
-                } else {
-                    entry.source.clone()
+        let persistent = market_cache
+            .get(&filename)
+            .filter(|entry| entry.fingerprint == Some(fingerprint) && !entry.sha1.is_empty())
+            .cloned();
+        let parsed = if let Some(value) = memory_cache_get(&path, modified, size) {
+            value
+        } else {
+            let value = if let Some(entry) = persistent {
+                ParsedFile {
+                    sha1: entry.sha1.clone(),
+                    metadata: entry.metadata.clone(),
+                    icon: parse_icon_only(&path, content_type, &filename),
                 }
-            })
-            .unwrap_or_else(|| "local".to_string());
+            } else {
+                parse_file(&path, content_type, &filename)
+            };
+            memory_cache_insert(&path, modified, size, value.clone());
+            value
+        };
+        let (source, project_id, version_id, slug, redistribution_allowed, meta_fallback) = {
+            let entry = market_cache.entry(filename.clone()).or_default();
+            if entry.fingerprint != Some(fingerprint) {
+                entry.fingerprint = Some(fingerprint);
+                cache_dirty = true;
+            }
+            let sha1_changed = !entry.sha1.is_empty()
+                && !parsed.sha1.is_empty()
+                && !entry.sha1.eq_ignore_ascii_case(&parsed.sha1);
+            if sha1_changed || (entry.sha1.is_empty() && !parsed.sha1.is_empty()) {
+                entry.sha1 = parsed.sha1.clone();
+                if sha1_changed {
+                    entry.source = "local".to_string();
+                    entry.project_id = None;
+                    entry.version_id = None;
+                    entry.slug = None;
+                    entry.redistribution_allowed = true;
+                }
+                cache_dirty = true;
+            }
+            if parsed.metadata.is_some() && entry.metadata != parsed.metadata {
+                entry.metadata = parsed.metadata.clone();
+                cache_dirty = true;
+            }
+            let matched = !entry.sha1.is_empty()
+                && !parsed.sha1.is_empty()
+                && entry.sha1.eq_ignore_ascii_case(&parsed.sha1);
+            if matched {
+                (
+                    if entry.source.is_empty() {
+                        "local".to_string()
+                    } else {
+                        entry.source.clone()
+                    },
+                    entry.project_id.clone(),
+                    entry.version_id.clone(),
+                    entry.slug.clone(),
+                    entry.redistribution_allowed,
+                    entry.metadata.clone(),
+                )
+            } else {
+                ("local".to_string(), None, None, None, true, None)
+            }
+        };
+        let meta = parsed.metadata.clone().or(meta_fallback);
         let mut item = ModDto {
             name: meta
                 .as_ref()
@@ -648,10 +710,10 @@ fn scan_local(root: &Path, content_type: ContentType) -> Result<Vec<ModDto>, Str
             sha1: parsed.sha1.clone(),
             file_size: size,
             source,
-            project_id: matched.and_then(|entry| entry.project_id.clone()),
-            version_id: matched.and_then(|entry| entry.version_id.clone()),
-            slug: matched.and_then(|entry| entry.slug.clone()),
-            redistribution_allowed: matched.is_none_or(|entry| entry.redistribution_allowed),
+            project_id,
+            version_id,
+            slug,
+            redistribution_allowed,
             pack_name: None,
             pack_locked: false,
             pack_modified: false,
@@ -668,6 +730,9 @@ fn scan_local(root: &Path, content_type: ContentType) -> Result<Vec<ModDto>, Str
             }
         }
         items.push(item);
+    }
+    if cache_dirty && let Err(error) = save_market_cache(&dir, &market_cache) {
+        tracing::warn!("No se pudo guardar la caché de mods locales: {error}");
     }
     items.sort_by(|left, right| {
         left.name
@@ -990,6 +1055,7 @@ pub async fn download_files(
         invalidate_cache(&destination);
         temp.persist(&destination).map_err(|e| e.to_string())?;
         let entry = MarketCacheEntry {
+            fingerprint: None,
             sha1: actual_sha1,
             source: download_source(file),
             project_id: file.project_id.clone(),
@@ -1121,6 +1187,7 @@ pub async fn replace_mod(
             cache.remove(&commit_original);
         }
         let entry = MarketCacheEntry {
+            fingerprint: None,
             sha1: commit_sha1,
             source: commit_request.source.clone(),
             project_id: Some(commit_request.project_id.clone()),

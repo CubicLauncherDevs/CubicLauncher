@@ -1,11 +1,80 @@
 use std::collections::HashMap;
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{LazyLock, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::instances::load_settings_document;
 use super::market_types::*;
+
+const CACHE_TTL: Duration = Duration::from_secs(300);
+const CACHE_MAX_ENTRIES: usize = 200;
+const CACHE_MAX_BYTES: usize = 4 * 1024 * 1024;
+const CACHE_MAX_ENTRY_BYTES: usize = 1024 * 1024;
+
+struct CachedJson {
+    bytes: Vec<u8>,
+    inserted: Instant,
+    used: Instant,
+}
+
+static JSON_CACHE: LazyLock<Mutex<HashMap<String, CachedJson>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn cache_get(key: &str) -> Option<Vec<u8>> {
+    let mut cache = JSON_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    cache.retain(|_, entry| now.duration_since(entry.inserted) < CACHE_TTL);
+    let entry = cache.get_mut(key)?;
+    entry.used = now;
+    Some(entry.bytes.clone())
+}
+
+fn cache_set(key: String, bytes: Vec<u8>) {
+    if bytes.len() > CACHE_MAX_ENTRY_BYTES {
+        return;
+    }
+    let mut cache = JSON_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    cache.retain(|_, entry| now.duration_since(entry.inserted) < CACHE_TTL);
+    cache.remove(&key);
+    let total = |cache: &HashMap<String, CachedJson>| {
+        cache
+            .values()
+            .map(|entry| entry.bytes.len() + 64)
+            .sum::<usize>()
+    };
+    while cache.len() >= CACHE_MAX_ENTRIES || total(&cache) + bytes.len() + 64 > CACHE_MAX_BYTES {
+        let Some(oldest) = cache
+            .iter()
+            .min_by_key(|(_, entry)| entry.used)
+            .map(|(key, _)| key.clone())
+        else {
+            break;
+        };
+        cache.remove(&oldest);
+    }
+    cache.insert(
+        key,
+        CachedJson {
+            bytes,
+            inserted: now,
+            used: now,
+        },
+    );
+}
+
+fn parse_json_bytes(bytes: &[u8], label: &str) -> Result<Value, String> {
+    serde_json::from_slice(bytes).map_err(|error| {
+        format!(
+            "No se pudo leer la respuesta de {label}: {error}. {}",
+            String::from_utf8_lossy(bytes)
+                .chars()
+                .take(500)
+                .collect::<String>()
+        )
+    })
+}
 
 const USER_AGENT: &str = "CubicLauncher/27.0.1";
 const DEFAULT_CURSEFORGE_API_KEY: &str =
@@ -71,7 +140,7 @@ fn id_string(value: &Value) -> Option<String> {
     value.as_u64().map(|n| n.to_string())
 }
 
-async fn decode_json(response: reqwest::Response, label: &str) -> Result<Value, String> {
+async fn decode_json(response: reqwest::Response, label: &str) -> Result<(Vec<u8>, Value), String> {
     let status = response.status();
     let body = response.bytes().await.map_err(|error| error.to_string())?;
     if !status.is_success() {
@@ -83,47 +152,64 @@ async fn decode_json(response: reqwest::Response, label: &str) -> Result<Value, 
                 .collect::<String>()
         ));
     }
-    serde_json::from_slice(&body).map_err(|error| {
-        format!(
-            "No se pudo leer la respuesta de {label}: {error}. {}",
-            String::from_utf8_lossy(&body)
-                .chars()
-                .take(500)
-                .collect::<String>()
-        )
-    })
+    let value = parse_json_bytes(&body, label)?;
+    Ok((body.to_vec(), value))
+}
+
+async fn cached_json_get(
+    key: &str,
+    label: &str,
+    request: reqwest::RequestBuilder,
+) -> Result<Value, String> {
+    if let Some(bytes) = cache_get(key)
+        && let Ok(value) = parse_json_bytes(&bytes, label)
+    {
+        return Ok(value);
+    }
+    let response = request.send().await.map_err(|error| error.to_string())?;
+    let (bytes, value) = decode_json(response, label).await?;
+    cache_set(key.to_string(), bytes);
+    Ok(value)
 }
 
 async fn get_json_response(url: &str, label: &str) -> Result<Value, String> {
-    let response = client()
-        .get(url)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    decode_json(response, label).await
+    cached_json_get(
+        url,
+        label,
+        client().get(url).header("Accept", "application/json"),
+    )
+    .await
 }
 
 async fn get_modrinth_query(url: &str, params: &[(&str, String)]) -> Result<Value, String> {
-    let response = client()
-        .get(url)
-        .query(params)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    decode_json(response, "Modrinth").await
+    let mut key = url.to_string();
+    for (index, (name, value)) in params.iter().enumerate() {
+        key.push(if index == 0 { '?' } else { '&' });
+        key.push_str(name);
+        key.push('=');
+        key.push_str(value);
+    }
+    cached_json_get(
+        &key,
+        "Modrinth",
+        client()
+            .get(url)
+            .query(params)
+            .header("Accept", "application/json"),
+    )
+    .await
 }
 
 async fn curseforge_get(url: &str, api_key: &str) -> Result<Value, String> {
-    let response = client()
-        .get(url)
-        .header("x-api-key", api_key)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    decode_json(response, "CurseForge").await
+    cached_json_get(
+        url,
+        "CurseForge",
+        client()
+            .get(url)
+            .header("x-api-key", api_key)
+            .header("Accept", "application/json"),
+    )
+    .await
 }
 
 async fn curseforge_post(url: &str, api_key: &str, body: &Value) -> Result<Value, String> {
@@ -135,7 +221,9 @@ async fn curseforge_post(url: &str, api_key: &str, body: &Value) -> Result<Value
         .send()
         .await
         .map_err(|error| error.to_string())?;
-    decode_json(response, "CurseForge").await
+    decode_json(response, "CurseForge")
+        .await
+        .map(|(_, value)| value)
 }
 
 fn cf_loader_id(loader: &str) -> Option<u32> {
@@ -329,15 +417,24 @@ pub async fn search_curseforge(
     if let Some(loader_id) = cf_loader_id(loader.trim()) {
         params.push(("modLoaderType", loader_id.to_string()));
     }
-    let response = client()
-        .get(format!("{CURSEFORGE_API_BASE}/mods/search"))
-        .query(&params)
-        .header("x-api-key", api_key.as_str())
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    let value = decode_json(response, "CurseForge").await?;
+    let url = format!("{CURSEFORGE_API_BASE}/mods/search");
+    let mut cache_key = url.clone();
+    for (index, (name, value)) in params.iter().enumerate() {
+        cache_key.push(if index == 0 { '?' } else { '&' });
+        cache_key.push_str(name);
+        cache_key.push('=');
+        cache_key.push_str(value);
+    }
+    let value = cached_json_get(
+        &cache_key,
+        "CurseForge",
+        client()
+            .get(&url)
+            .query(&params)
+            .header("x-api-key", api_key.as_str())
+            .header("Accept", "application/json"),
+    )
+    .await?;
     let projects = value
         .get("data")
         .and_then(Value::as_array)
@@ -777,7 +874,7 @@ pub async fn get_modrinth_versions_by_hashes(
         .send()
         .await
         .map_err(|error| error.to_string())?;
-    let value = decode_json(response, "Modrinth").await?;
+    let (_, value) = decode_json(response, "Modrinth").await?;
     let mut result = HashMap::new();
     if let Some(entries) = value.as_object() {
         for (hash, info) in entries {

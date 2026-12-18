@@ -3,16 +3,81 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, ElementId, FontStyle, Hsla, InteractiveText, IntoElement, ObjectFit, ParentElement,
-    RenderImage, SharedString, Styled, StyledImage, StyledText, TextRun, UnderlineStyle, div, img,
-    px,
+    Animation, AnimationExt, AnyElement, ElementId, FontStyle, Hsla, InteractiveText, IntoElement,
+    ObjectFit, ParentElement, RenderImage, SharedString, Styled, StyledImage, StyledText, TextRun,
+    UnderlineStyle, div, img, px,
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::theme::Tokens;
+
+struct MarkdownMedia<'a> {
+    images: &'a HashMap<String, Arc<RenderImage>>,
+    image_errors: Option<&'a HashSet<String>>,
+    max_image_width: f32,
+}
+
+pub fn resolve_url(url: &str, base_url: Option<&str>) -> String {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return trimmed.to_string();
+    }
+    if let Ok(absolute) = url::Url::parse(trimmed) {
+        return absolute.to_string();
+    }
+    let Some(base_url) = base_url else {
+        return trimmed.to_string();
+    };
+    url::Url::parse(base_url)
+        .ok()
+        .and_then(|base| base.join(trimmed).ok())
+        .map(|resolved| resolved.to_string())
+        .unwrap_or_else(|| trimmed.to_string())
+}
+
+fn resolve_inlines(inlines: &mut [Inline], base_url: Option<&str>) {
+    for inline in inlines {
+        match inline {
+            Inline::Image { url, .. } => *url = resolve_url(url, base_url),
+            Inline::Text { style, .. } => {
+                if let Some(url) = style.url.as_mut() {
+                    *url = resolve_url(url, base_url);
+                }
+            }
+        }
+    }
+}
+
+fn resolve_blocks(blocks: &mut [Block], base_url: Option<&str>) {
+    for block in blocks {
+        match block {
+            Block::Paragraph(inlines) | Block::Heading(_, inlines) => {
+                resolve_inlines(inlines, base_url)
+            }
+            Block::Quote(children) => resolve_blocks(children, base_url),
+            Block::List { items, .. } => {
+                for item in items {
+                    resolve_blocks(item, base_url);
+                }
+            }
+            Block::Table { header, rows } => {
+                for cell in header {
+                    resolve_inlines(cell, base_url);
+                }
+                for row in rows {
+                    for cell in row {
+                        resolve_inlines(cell, base_url);
+                    }
+                }
+            }
+            Block::Code(_) | Block::Rule => {}
+        }
+    }
+}
 
 #[derive(Clone, Default)]
 struct InlineStyle {
@@ -661,18 +726,23 @@ fn strip_html_tags(html: &str) -> String {
 }
 
 pub fn extract_image_urls(source: &str) -> Vec<String> {
+    extract_image_urls_with_base(source, None)
+}
+
+pub fn extract_image_urls_with_base(source: &str, base_url: Option<&str>) -> Vec<String> {
     let mut urls = Vec::new();
     let mut seen = HashSet::new();
     for event in Parser::new_ext(source, markdown_options()) {
         match event {
             Event::Start(Tag::Image { dest_url, .. }) => {
-                let url = dest_url.trim().to_string();
+                let url = resolve_url(&dest_url, base_url);
                 if !url.is_empty() && seen.insert(url.clone()) {
                     urls.push(url);
                 }
             }
             Event::Html(html) | Event::InlineHtml(html) => {
                 for (_, url) in extract_html_images(&html) {
+                    let url = resolve_url(&url, base_url);
                     if !url.is_empty() && seen.insert(url.clone()) {
                         urls.push(url);
                     }
@@ -728,7 +798,7 @@ fn build_runs(
             len: segment.len(),
             font,
             color: run_color,
-            background_color: code.then_some(tokens.bg_card),
+            background_color: code.then_some(tokens.surface_hover),
             underline: style.link.then_some(UnderlineStyle {
                 color: Some(run_color),
                 thickness: px(1.0),
@@ -785,7 +855,7 @@ fn styled_text_element(
             .w_full()
             .min_w(px(0.0))
             .text_size(px(size))
-            .line_height(px(size * 1.5))
+            .line_height(px(size * 1.6))
             .text_color(color)
             .font(tokens.font(tokens.font_weight_normal))
             .whitespace_normal()
@@ -800,7 +870,7 @@ fn render_inlines(
     size: f32,
     color: Hsla,
     force_bold: bool,
-    images: &HashMap<String, Arc<RenderImage>>,
+    media: &MarkdownMedia,
 ) -> Option<AnyElement> {
     let has_images = inlines
         .iter()
@@ -822,7 +892,7 @@ fn render_inlines(
                     }
                     group.clear();
                 }
-                children.push(render_image(tokens, url, alt, images));
+                children.push(render_image(tokens, url, alt, media));
             }
             _ => group.push(inline.clone()),
         }
@@ -858,33 +928,76 @@ fn is_video_url(url: &str) -> bool {
         .any(|extension| lower.ends_with(extension))
 }
 
-fn render_image(
-    tokens: &Tokens,
-    url: &str,
-    alt: &str,
-    images: &HashMap<String, Arc<RenderImage>>,
-) -> AnyElement {
-    if !is_video_url(url) {
-        if let Some(image) = images.get(url) {
+fn render_image(tokens: &Tokens, url: &str, alt: &str, media: &MarkdownMedia) -> AnyElement {
+    let video = is_video_url(url);
+    if !video {
+        if let Some(image) = media.images.get(url) {
+            let size = image.size(0);
+            let natural_width = size.width.0.max(1) as f32;
+            let natural_height = size.height.0.max(1) as f32;
+            let max_width = media.max_image_width.max(80.0);
+            let scale = (max_width / natural_width).min(1.0);
+            let width = natural_width * scale;
+            let height = natural_height * scale;
             return img(image.clone())
-                .max_w(px(600.0))
-                .max_h(px(420.0))
+                .w(px(width))
+                .h(px(height))
                 .object_fit(ObjectFit::Contain)
+                .rounded(tokens.radius_sm)
+                .into_any_element();
+        }
+        if media
+            .image_errors
+            .is_some_and(|errors| errors.contains(url))
+        {
+            let label = if !alt.trim().is_empty() {
+                alt.trim().to_string()
+            } else {
+                "No se pudo cargar la imagen".to_string()
+            };
+            return div()
+                .max_w(px(media.max_image_width.max(80.0)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .px(px(12.0))
+                .py(px(10.0))
                 .rounded(tokens.radius_sm)
                 .border_1()
                 .border_color(tokens.border)
+                .bg(tokens.bg_card)
+                .text_size(px(10.5))
+                .text_color(tokens.text_muted)
+                .child(label)
                 .into_any_element();
         }
+        let mut hasher = DefaultHasher::new();
+        url.hash(&mut hasher);
+        let id = hasher.finish();
+        let skeleton_width = media.max_image_width.max(80.0).min(600.0);
+        return div()
+            .w_full()
+            .max_w(px(skeleton_width))
+            .aspect_ratio(16.0 / 9.0)
+            .rounded(tokens.radius_sm)
+            .bg(tokens.text_secondary.opacity(0.16))
+            .with_animation(
+                ("readme-image-skeleton", id as usize),
+                Animation::new(Duration::from_millis(1700)).repeat(),
+                |this, delta| {
+                    let wave = 1.0 - (2.0 * delta - 1.0).abs();
+                    this.opacity(0.70 + 0.30 * wave)
+                },
+            )
+            .into_any_element();
     }
     let label = if !alt.trim().is_empty() {
         alt.trim().to_string()
-    } else if is_video_url(url) {
-        "Video".to_string()
     } else {
-        "Imagen".to_string()
+        "Video".to_string()
     };
     div()
-        .max_w(px(600.0))
+        .max_w(px(media.max_image_width.max(80.0)))
         .flex()
         .items_center()
         .justify_center()
@@ -904,7 +1017,7 @@ fn render_table(
     tokens: &Tokens,
     header: &[Vec<Inline>],
     rows: &[Vec<Vec<Inline>>],
-    images: &HashMap<String, Arc<RenderImage>>,
+    media: &MarkdownMedia,
 ) -> AnyElement {
     let columns = header
         .len()
@@ -912,7 +1025,7 @@ fn render_table(
     let render_row = |cells: &[Vec<Inline>], is_header: bool| -> AnyElement {
         let mut row = div().flex().w_full();
         if is_header {
-            row = row.bg(tokens.bg_card);
+            row = row.bg(tokens.surface_raised);
         }
         for index in 0..columns {
             let content = cells
@@ -921,14 +1034,14 @@ fn render_table(
                     render_inlines(
                         tokens,
                         inlines,
-                        11.0,
+                        11.9,
                         if is_header {
                             tokens.text_primary
                         } else {
                             tokens.text_secondary
                         },
                         is_header,
-                        images,
+                        media,
                     )
                 })
                 .unwrap_or_else(|| div().into_any_element());
@@ -979,28 +1092,28 @@ fn render_blocks(
     tokens: &Tokens,
     blocks: &[Block],
     depth: usize,
-    images: &HashMap<String, Arc<RenderImage>>,
+    media: &MarkdownMedia,
 ) -> Vec<AnyElement> {
     let mut elements = Vec::new();
     for block in blocks {
         match block {
             Block::Paragraph(inlines) => {
                 if let Some(element) =
-                    render_inlines(tokens, inlines, 11.5, tokens.text_secondary, false, images)
+                    render_inlines(tokens, inlines, 12.9, tokens.text_secondary, false, media)
                 {
                     elements.push(element);
                 }
             }
             Block::Heading(level, inlines) => {
-                let (size, color, mt) = match level {
-                    1 => (18.0, tokens.text_primary, 8.0),
-                    2 => (15.5, tokens.text_primary, 6.0),
-                    3 => (13.0, tokens.text_primary, 4.0),
-                    4 => (12.0, tokens.text_primary, 2.0),
-                    5 => (11.5, tokens.text_secondary, 2.0),
-                    _ => (11.0, tokens.text_muted, 2.0),
+                let (size, mt) = match level {
+                    1 => (16.1, 8.0),
+                    2 => (14.8, 6.0),
+                    3 => (13.5, 4.0),
+                    _ => (12.9, 2.0),
                 };
-                if let Some(element) = render_inlines(tokens, inlines, size, color, true, images) {
+                if let Some(element) =
+                    render_inlines(tokens, inlines, size, tokens.text_primary, true, media)
+                {
                     elements.push(div().w_full().mt(px(mt)).child(element).into_any_element());
                 }
             }
@@ -1012,9 +1125,9 @@ fn render_blocks(
                         .rounded(tokens.radius_sm)
                         .border_1()
                         .border_color(tokens.border)
-                        .bg(tokens.bg_card)
-                        .text_size(px(10.5))
-                        .line_height(px(16.0))
+                        .bg(tokens.surface_raised)
+                        .text_size(px(11.9))
+                        .line_height(px(19.04))
                         .font(tokens.mono_font())
                         .text_color(tokens.text_secondary)
                         .whitespace_normal()
@@ -1030,10 +1143,9 @@ fn render_blocks(
                         .gap(px(6.0))
                         .w_full()
                         .pl(px(10.0))
-                        .border_l_1()
-                        .border_color(tokens.border)
-                        .opacity(0.85)
-                        .children(render_blocks(tokens, children, depth + 1, images))
+                        .border_l(px(3.0))
+                        .border_color(tokens.accent)
+                        .children(render_blocks(tokens, children, depth + 1, media))
                         .into_any_element(),
                 );
             }
@@ -1057,8 +1169,8 @@ fn render_blocks(
                             div()
                                 .w(px(18.0))
                                 .flex_shrink_0()
-                                .text_size(px(11.5))
-                                .line_height(px(17.25))
+                                .text_size(px(12.9))
+                                .line_height(px(20.64))
                                 .text_color(tokens.text_tertiary)
                                 .child(marker),
                         )
@@ -1069,7 +1181,7 @@ fn render_blocks(
                                 .gap(px(4.0))
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .children(render_blocks(tokens, item, depth + 1, images)),
+                                .children(render_blocks(tokens, item, depth + 1, media)),
                         )
                         .into_any_element()
                 });
@@ -1085,7 +1197,7 @@ fn render_blocks(
                 );
             }
             Block::Table { header, rows } => {
-                elements.push(render_table(tokens, header, rows, images));
+                elements.push(render_table(tokens, header, rows, media));
             }
             Block::Rule => {
                 elements.push(
@@ -1112,14 +1224,31 @@ pub fn render_markdown_with_images(
     source: &str,
     images: &HashMap<String, Arc<RenderImage>>,
 ) -> AnyElement {
-    let blocks = parse_blocks(source);
+    render_markdown_with_media(tokens, source, images, None, None, 600.0)
+}
+
+pub fn render_markdown_with_media(
+    tokens: &Tokens,
+    source: &str,
+    images: &HashMap<String, Arc<RenderImage>>,
+    image_errors: Option<&HashSet<String>>,
+    base_url: Option<&str>,
+    max_image_width: f32,
+) -> AnyElement {
+    let mut blocks = parse_blocks(source);
+    resolve_blocks(&mut blocks, base_url);
+    let media = MarkdownMedia {
+        images,
+        image_errors,
+        max_image_width,
+    };
     div()
         .flex()
         .flex_col()
         .gap(px(8.0))
         .w_full()
         .min_w(px(0.0))
-        .children(render_blocks(tokens, &blocks, 0, images))
+        .children(render_blocks(tokens, &blocks, 0, &media))
         .into_any_element()
 }
 

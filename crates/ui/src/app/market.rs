@@ -359,7 +359,9 @@ impl CubicApp {
                 self.market.detail_versions.clear();
                 self.market.detail_full = None;
                 self.market.detail_readme = None;
+                self.market.detail_readme_base_url = None;
                 self.market.detail_readme_images.clear();
+                self.market.detail_readme_image_errors.clear();
                 self.market.detail_loading = false;
                 self.market.detail_error = None;
                 self.market.override_version_id = None;
@@ -879,7 +881,10 @@ impl CubicApp {
                 let mut changed = false;
                 for (url, image) in fetched {
                     if let Some(image) = image {
+                        app.market.detail_readme_image_errors.remove(&url);
                         app.market.detail_readme_images.insert(url, image);
+                        changed = true;
+                    } else if app.market.detail_readme_image_errors.insert(url) {
                         changed = true;
                     }
                 }
@@ -916,7 +921,9 @@ impl CubicApp {
         self.market.override_version_id = None;
         self.market.detail_full = None;
         self.market.detail_readme = None;
+        self.market.detail_readme_base_url = None;
         self.market.detail_readme_images.clear();
+        self.market.detail_readme_image_errors.clear();
         self.market.detail_versions.clear();
         self.market.detail_action_error = None;
         self.market.detail_installing = false;
@@ -933,6 +940,8 @@ impl CubicApp {
         };
         let game_version = filters.game_version.clone();
         let project_id_for_images = project.id.clone();
+        let project_slug = project.slug.clone();
+        let content_type_path = content_type.project_type();
         let source = project.source;
 
         if source == MarketSource::CurseForge {
@@ -1016,9 +1025,19 @@ impl CubicApp {
                             if let Ok(files) = files {
                                 app.market.detail_versions = files;
                                 if !description.trim().is_empty() {
-                                    app.market.detail_readme = Some(
-                                        crate::components::markdown::html_to_markdown(&description),
-                                    );
+                                    let markdown =
+                                        crate::components::markdown::html_to_markdown(&description);
+                                    let urls =
+                                        crate::components::markdown::extract_image_urls(&markdown);
+                                    app.market.detail_readme = Some(markdown);
+                                    if !urls.is_empty() {
+                                        app.market_request_readme_images(
+                                            urls,
+                                            project_id_for_images.clone(),
+                                            generation,
+                                            cx,
+                                        );
+                                    }
                                 }
                             } else {
                                 app.market.detail_error = Some(
@@ -1083,10 +1102,19 @@ impl CubicApp {
                 app.market.detail_loading = false;
                 match result {
                     (Ok(full), Ok(versions)) => {
+                        let base_url = full
+                            .slug
+                            .as_deref()
+                            .or(project_slug.as_deref())
+                            .map(|slug| format!("https://modrinth.com/{content_type_path}/{slug}"));
                         if let Some(body) = full.body.clone().filter(|body| !body.trim().is_empty())
                         {
-                            let urls = crate::components::markdown::extract_image_urls(&body);
+                            let urls = crate::components::markdown::extract_image_urls_with_base(
+                                &body,
+                                base_url.as_deref(),
+                            );
                             app.market.detail_readme = Some(body);
+                            app.market.detail_readme_base_url = base_url;
                             if !urls.is_empty() {
                                 app.market_request_readme_images(
                                     urls,
@@ -2520,7 +2548,9 @@ impl CubicApp {
                 game_version: &self.market.filters.game_version,
                 full_project: self.market.detail_full.as_ref(),
                 readme_markdown: self.market.detail_readme.as_deref(),
+                readme_base_url: self.market.detail_readme_base_url.as_deref(),
                 readme_images: &self.market.detail_readme_images,
+                readme_image_errors: &self.market.detail_readme_image_errors,
                 versions: &self.market.detail_versions,
                 selected_version: selected_version.as_ref(),
                 version_select: &self.market.version_select,

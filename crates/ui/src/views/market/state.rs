@@ -54,7 +54,9 @@ pub struct MarketState {
     pub detail_versions: Vec<MarketVersion>,
     pub detail_full: Option<MarketProjectFull>,
     pub detail_readme: Option<String>,
+    pub detail_readme_base_url: Option<String>,
     pub detail_readme_images: HashMap<String, Arc<RenderImage>>,
+    pub detail_readme_image_errors: HashSet<String>,
     pub detail_loading: bool,
     pub detail_error: Option<String>,
     pub detail_gen: u64,
@@ -121,7 +123,9 @@ impl MarketState {
             detail_versions: Vec::new(),
             detail_full: None,
             detail_readme: None,
+            detail_readme_base_url: None,
             detail_readme_images: HashMap::new(),
+            detail_readme_image_errors: HashSet::new(),
             detail_loading: false,
             detail_error: None,
             detail_gen: 0,
@@ -198,7 +202,9 @@ impl MarketState {
         self.detail_versions.clear();
         self.detail_full = None;
         self.detail_readme = None;
+        self.detail_readme_base_url = None;
         self.detail_readme_images.clear();
+        self.detail_readme_image_errors.clear();
         self.detail_loading = false;
         self.detail_error = None;
         self.override_version_id = None;
@@ -224,7 +230,9 @@ impl MarketState {
     }
 
     pub fn clear_images(&mut self) {
+        self.detail_readme_base_url = None;
         self.detail_readme_images.clear();
+        self.detail_readme_image_errors.clear();
         self.icons.clear();
         self.icon_requests.clear();
         if let Some(prompt) = self.dependency_prompt.as_mut() {
@@ -499,7 +507,9 @@ impl MarketState {
         self.detail_versions.clear();
         self.detail_full = None;
         self.detail_readme = None;
+        self.detail_readme_base_url = None;
         self.detail_readme_images.clear();
+        self.detail_readme_image_errors.clear();
         self.detail_action_error = None;
         self.detail_installing = false;
         self.copied_label = None;

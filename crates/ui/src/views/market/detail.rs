@@ -5,12 +5,13 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, ClipboardItem, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
-    MouseButton, ObjectFit, ParentElement, RenderImage, SharedString, StatefulInteractiveElement,
-    Styled, StyledImage, TimedTransformation, Transformation, Window, div, img, px, svg,
+    AnimationExt, AnyElement, App, ClipboardItem, Entity, FontWeight, Hsla, InteractiveElement,
+    IntoElement, MouseButton, ObjectFit, ParentElement, RenderImage, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage, TimedTransformation, Transformation, Window,
+    div, img, px, svg,
 };
 
-use crate::components::markdown::render_markdown_with_images;
+use crate::components::markdown::render_markdown_with_media;
 use crate::components::select::Select;
 use crate::services::market_types::{
     ContentType, MARKET_CATEGORIES, MarketProject, MarketProjectFull, MarketSource, MarketVersion,
@@ -26,7 +27,9 @@ pub struct MarketDetailProps<'a> {
     pub game_version: &'a str,
     pub full_project: Option<&'a MarketProjectFull>,
     pub readme_markdown: Option<&'a str>,
+    pub readme_base_url: Option<&'a str>,
     pub readme_images: &'a HashMap<String, Arc<RenderImage>>,
+    pub readme_image_errors: &'a HashSet<String>,
     pub versions: &'a [MarketVersion],
     pub selected_version: Option<&'a MarketVersion>,
     pub version_select: &'a Entity<Select>,
@@ -324,6 +327,12 @@ fn render_content(tokens: &Tokens, props: &MarketDetailProps) -> AnyElement {
     }
 
     if let Some(markdown) = props.readme_markdown.filter(|body| !body.trim().is_empty()) {
+        let compact = props.available_width < 700.0;
+        let max_image_width = if compact {
+            (props.available_width - 28.0).max(120.0)
+        } else {
+            (props.available_width - 342.0).max(160.0)
+        };
         content = content.child(
             div()
                 .flex()
@@ -335,13 +344,17 @@ fn render_content(tokens: &Tokens, props: &MarketDetailProps) -> AnyElement {
                 .border_t_1()
                 .border_color(tokens.border)
                 .child(section_title(tokens, "ACERCA DE"))
-                .child(render_markdown_with_images(
+                .child(render_markdown_with_media(
                     tokens,
                     markdown,
                     props.readme_images,
+                    Some(props.readme_image_errors),
+                    props.readme_base_url,
+                    max_image_width,
                 )),
         );
     } else if props.versions_loading {
+        let skeleton_color = tokens.text_secondary.opacity(0.16);
         let mut skeleton = div()
             .flex()
             .flex_col()
@@ -353,20 +366,27 @@ fn render_content(tokens: &Tokens, props: &MarketDetailProps) -> AnyElement {
             .child(
                 div()
                     .w(gpui::relative(0.32))
-                    .h(px(12.0))
+                    .h(px(14.0))
                     .rounded(tokens.radius_sm)
-                    .bg(tokens.bg_item_active),
+                    .bg(skeleton_color),
             );
         for width in [0.92_f32, 0.86, 0.96, 0.74, 0.88, 0.60] {
             skeleton = skeleton.child(
                 div()
                     .w(gpui::relative(width))
-                    .h(px(9.0))
+                    .h(px(10.0))
                     .rounded(tokens.radius_sm)
-                    .bg(tokens.bg_item_active),
+                    .bg(skeleton_color),
             );
         }
-        content = content.child(skeleton);
+        content = content.child(skeleton.with_animation(
+            "market-detail-readme-skeleton",
+            gpui::Animation::new(Duration::from_millis(1700)).repeat(),
+            |this, delta| {
+                let wave = 1.0 - (2.0 * delta - 1.0).abs();
+                this.opacity(0.70 + 0.30 * wave)
+            },
+        ));
     }
 
     content.into_any_element()
