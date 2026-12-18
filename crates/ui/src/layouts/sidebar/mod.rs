@@ -39,7 +39,6 @@ pub struct SidebarHandlers {
     pub on_delete: Rc<dyn Fn(String, &mut Window, &mut App)>,
     pub on_edit: Rc<dyn Fn(String, &mut Window, &mut App)>,
     pub on_pin: Rc<dyn Fn(String, bool, &mut Window, &mut App)>,
-    pub on_refresh: ClickHandler,
     pub on_toggle_tools: ToggleHandler,
     pub on_toggle_downloads: ToggleHandler,
     pub on_toggle_compact: ToggleHandler,
@@ -464,7 +463,6 @@ fn render_normal(
     let on_delete = handlers.on_delete.clone();
     let on_edit = handlers.on_edit.clone();
     let on_pin = handlers.on_pin.clone();
-    let on_refresh = handlers.on_refresh.clone();
     let toggle_tools = handlers.on_toggle_tools.clone();
     let toggle_downloads = handlers.on_toggle_downloads.clone();
 
@@ -690,13 +688,6 @@ fn render_normal(
         ))
         .child(tool_button(
             tokens,
-            "icons/ui/refresh.svg",
-            "Refrescar Instancias",
-            false,
-            on_refresh,
-        ))
-        .child(tool_button(
-            tokens,
             "icons/nav/settings.svg",
             "Ajustes",
             view == View::Settings,
@@ -710,9 +701,9 @@ fn render_normal(
         .with_spring(
             "sidebar-tools-height",
             SpringAnimation::new(SpringConfig::new(600.0, 49.0, 1.0))
-                .to(if state.tools_open { 108.0 } else { 0.0 })
-                .from(if state.tools_open { 108.0 } else { 0.0 }),
-            move |this, height| this.h(px(height.clamp(0.0, 108.0))),
+                .to(if state.tools_open { 74.0 } else { 0.0 })
+                .from(if state.tools_open { 74.0 } else { 0.0 }),
+            move |this, height| this.h(px(height.clamp(0.0, 74.0))),
         )
         .into_any_element();
 

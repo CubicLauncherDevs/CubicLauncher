@@ -18,6 +18,7 @@ use crate::components::drawer::{
 };
 use crate::components::input::TextInput;
 use crate::components::select::{Select, SelectOption};
+use crate::components::textarea::TextArea;
 use crate::layouts::View;
 use crate::layouts::main_layout;
 use crate::layouts::sidebar::{
@@ -29,15 +30,18 @@ use crate::services::instances::{
     ActiveUser, Instance, LauncherState, load_launcher_state, load_saved_settings,
     load_settings_document, save_sidebar_prefs,
 };
+use crate::services::instances::{InstOverrides, RamOverrides};
 use crate::services::launch::{LaunchEvent, LaunchStatus, start_launch};
 use crate::services::market_types::{
     ContentType, DownloadInfo, LocalOperationReport, LocalSort, LocalSourceFilter,
     LocalStatusFilter, MarketFilters, MarketProject, MarketSort, MarketSource, MarketVersion,
     ModDto, ModOwnership, ModUpdateReport, ReplaceModRequest, UpdatePhase,
 };
+use crate::services::minecraft_jar::{self, JarAction, MinecraftJarConfig};
 use crate::services::modpack::{self, PackSummary};
 use crate::services::modpack_update::{self, PackVersion, Preview};
 use crate::services::modrinth::{self, ModrinthProject, ModrinthVersion};
+use crate::services::options_profiles::{self, OptionsProfile};
 use crate::services::versions::{self, McVersion};
 use crate::theme::Tokens;
 use crate::views::create_instance::{
@@ -46,6 +50,7 @@ use crate::views::create_instance::{
 use crate::views::market::state::{MarketState, MarketView, QuickInstallState, QuickStatus};
 use crate::views::servers::ServersView;
 use crate::views::settings::SettingsView;
+use crate::views::worlds::WorldsView;
 
 pub struct CubicApp {
     view: View,
@@ -67,6 +72,7 @@ pub struct CubicApp {
     drawer: DrawerState,
     settings_view: Entity<SettingsView>,
     servers_view: Entity<ServersView>,
+    worlds_view: Entity<WorldsView>,
     create_modal_open: bool,
     create_mode: String,
     create_name: Entity<TextInput>,
@@ -148,11 +154,6 @@ pub struct CubicApp {
     delete_target: Option<(String, String, String)>,
     delete_busy: bool,
     delete_error: Option<String>,
-    edit_target: Option<(String, String, String)>,
-    edit_name: Entity<TextInput>,
-    edit_icon: Option<String>,
-    edit_busy: bool,
-    edit_error: Option<String>,
     session_uuid: Option<String>,
     session_started: Option<Instant>,
     session_base_playtime: u64,
@@ -163,6 +164,8 @@ pub struct CubicApp {
     section_error: Option<String>,
     context_menu: Option<sidebar::context_menu::ContextMenuTarget>,
     market: MarketState,
+    instance_drawer: DrawerState,
+    instance_editor: InstanceEditorState,
     modpack_pack: Option<PackSummary>,
     modpack_loading: bool,
     modpack_changing: bool,
@@ -181,6 +184,56 @@ pub struct CubicApp {
     modpack_update_error: Option<String>,
 }
 
+struct InstanceEditorState {
+    uuid: String,
+    path: String,
+    name_input: Entity<TextInput>,
+    selected_icon: Option<String>,
+    loader: String,
+    mc_version: String,
+    loader_version: String,
+    mc_select: Entity<Select>,
+    loader_select: Entity<Select>,
+    mc_versions: Vec<String>,
+    loader_versions: Vec<String>,
+    mc_versions_loading: bool,
+    loader_versions_loading: bool,
+    versions_error: Option<String>,
+    versions_gen: u64,
+    loader_versions_gen: u64,
+    repairing: bool,
+    use_overrides: bool,
+    java_select: Entity<Select>,
+    java_version: String,
+    jvm_args: Entity<TextArea>,
+    min_mem: Entity<TextInput>,
+    max_mem: Entity<TextInput>,
+    min_mem_value: f32,
+    max_mem_value: f32,
+    saving: bool,
+    saving_gen: u64,
+    sections: [bool; 4],
+    options_profile_select: Entity<Select>,
+    profiles: Vec<OptionsProfile>,
+    options_profile_id: String,
+    options_auto_apply: bool,
+    options_busy: bool,
+    options_show_save_form: bool,
+    options_new_name: Entity<TextInput>,
+    options_new_name_value: String,
+    options_gen: u64,
+    jar_config: Option<MinecraftJarConfig>,
+    jar_loading: bool,
+    jar_working: bool,
+    jar_error: Option<String>,
+    jar_gen: u64,
+    error: Option<String>,
+    show_snapshots: bool,
+    show_alpha: bool,
+    hovered_loader: Option<String>,
+    version_installed: bool,
+}
+
 enum MarketBatchAction {
     Delete,
     Toggle { enabled: bool },
@@ -191,6 +244,62 @@ struct MarketBatchItem {
     filename: String,
     action: MarketBatchAction,
     pre_error: Option<String>,
+}
+
+fn instance_icon_string(icon: Option<&crate::services::instances::InstanceIcon>) -> Option<String> {
+    match icon? {
+        crate::services::instances::InstanceIcon::Asset(path) => Some(format!("/{path}")),
+        crate::services::instances::InstanceIcon::File(path) => {
+            Some(path.to_string_lossy().to_string())
+        }
+    }
+}
+
+fn format_mem_gb(value: f32) -> String {
+    let rounded = (value * 10.0).round() / 10.0;
+    if (rounded - rounded.round()).abs() < 0.05 {
+        format!("{:.0}", rounded)
+    } else {
+        format!("{:.1}", rounded)
+    }
+}
+
+fn clamp_mem_gb(value: f32, min: f32, max: f32) -> f32 {
+    let clamped = value.clamp(min, max);
+    (clamped * 10.0).round() / 10.0
+}
+
+fn compare_version_strings(a: &str, b: &str) -> std::cmp::Ordering {
+    let a_parts: Vec<u32> = a
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    let b_parts: Vec<u32> = b
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    for index in 0..a_parts.len().max(b_parts.len()) {
+        let left = a_parts.get(index).copied().unwrap_or(0);
+        let right = b_parts.get(index).copied().unwrap_or(0);
+        match left.cmp(&right) {
+            std::cmp::Ordering::Equal => {}
+            order => return order,
+        }
+    }
+    a.cmp(b)
+}
+
+fn instance_editor_installed_mc(
+    loader: &str,
+    installed_loader: &str,
+    installed_mc: &str,
+) -> Option<String> {
+    let matches = match loader {
+        "vanilla" => installed_loader == "vanilla",
+        "fabric" | "quilt" => installed_loader == loader || installed_loader == "vanilla",
+        other => installed_loader == other,
+    };
+    matches.then(|| installed_mc.to_string())
 }
 
 fn sort_instances(instances: &mut [Instance]) {
@@ -267,6 +376,9 @@ impl CubicApp {
         cx.spawn(async move |this, cx| {
             let instances = handle.await.unwrap_or_default();
             this.update(cx, |app, cx| {
+                if app.instances == instances {
+                    return;
+                }
                 app.instances = instances;
                 if let Some(selected) = app.selected_instance.clone()
                     && !app
@@ -358,39 +470,6 @@ impl CubicApp {
         .detach();
     }
 
-    fn open_edit_modal(&mut self, uuid: String, cx: &mut Context<Self>) {
-        let Some(instance) = self.instances.iter().find(|instance| instance.uuid == uuid) else {
-            return;
-        };
-        let icon = instance.icon.as_ref().map(|icon| match icon {
-            crate::services::instances::InstanceIcon::Asset(path) => format!("/{path}"),
-            crate::services::instances::InstanceIcon::File(path) => {
-                path.to_string_lossy().to_string()
-            }
-        });
-        self.edit_target = Some((
-            instance.uuid.clone(),
-            instance.path.clone(),
-            instance.version.clone(),
-        ));
-        self.edit_icon = icon;
-        self.edit_busy = false;
-        self.edit_error = None;
-        let name = instance.name.clone();
-        self.edit_name
-            .update(cx, |input, cx| input.set_value(name, cx));
-        cx.notify();
-    }
-
-    fn close_edit_modal(&mut self, cx: &mut Context<Self>) {
-        if self.edit_busy {
-            return;
-        }
-        self.edit_target = None;
-        self.edit_error = None;
-        cx.notify();
-    }
-
     fn update_instance_in_state(&mut self, updated: Instance, cx: &mut Context<Self>) {
         let old_index = self
             .instances
@@ -403,194 +482,6 @@ impl CubicApp {
         }
         sort_instances(&mut self.instances);
         cx.notify();
-    }
-
-    fn save_edit_instance(&mut self, cx: &mut Context<Self>) {
-        if self.edit_busy {
-            return;
-        }
-        let Some((_, path, _)) = self.edit_target.clone() else {
-            return;
-        };
-        let new_name = self.edit_name.read(cx).value().trim().to_string();
-        let icon = self.edit_icon.clone();
-        self.edit_busy = true;
-        self.edit_error = None;
-        cx.notify();
-        let handle = crate::services::tasks::spawn_blocking(move || {
-            let instance = crate::services::instances::rename_instance(&path, &new_name)?;
-            let dir = instance.path.clone();
-            crate::services::instances::set_instance_icon(&dir, icon.as_deref())
-        });
-        cx.spawn(async move |this, cx| {
-            let result = handle.await;
-            this.update(cx, |app, cx| {
-                app.edit_busy = false;
-                match result {
-                    Ok(Ok(updated)) => {
-                        app.edit_target = None;
-                        app.edit_error = None;
-                        app.update_instance_in_state(updated, cx);
-                    }
-                    Ok(Err(error)) => {
-                        app.edit_error = Some(error);
-                        cx.notify();
-                    }
-                    Err(error) => {
-                        app.edit_error = Some(error.to_string());
-                        cx.notify();
-                    }
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn duplicate_edit_instance(&mut self, cx: &mut Context<Self>) {
-        if self.edit_busy {
-            return;
-        }
-        let Some((uuid, path, _)) = self.edit_target.clone() else {
-            return;
-        };
-        let base_name = self
-            .instances
-            .iter()
-            .find(|instance| instance.uuid == uuid)
-            .map(|instance| instance.name.clone())
-            .unwrap_or_else(|| "Instancia".to_string());
-        let mut candidate = format!("{base_name} copia");
-        if candidate.chars().count() > 24 {
-            candidate = "Instancia copia".to_string();
-        }
-        let mut suffix = 2;
-        while self
-            .instances
-            .iter()
-            .any(|instance| instance.name == candidate)
-        {
-            candidate = format!("Copia {suffix}");
-            suffix += 1;
-        }
-        self.edit_busy = true;
-        self.edit_error = None;
-        cx.notify();
-        let new_name = candidate.clone();
-        let handle = crate::services::tasks::spawn_blocking(move || {
-            crate::services::instances::duplicate_instance(&path, &new_name)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = handle.await;
-            this.update(cx, |app, cx| {
-                app.edit_busy = false;
-                match result {
-                    Ok(Ok(updated)) => {
-                        app.edit_name
-                            .update(cx, |input, cx| input.set_value(updated.name.clone(), cx));
-                        app.edit_target = Some((
-                            updated.uuid.clone(),
-                            updated.path.clone(),
-                            updated.version.clone(),
-                        ));
-                        app.update_instance_in_state(updated, cx);
-                    }
-                    Ok(Err(error)) => {
-                        app.edit_error = Some(error);
-                        cx.notify();
-                    }
-                    Err(error) => {
-                        app.edit_error = Some(error.to_string());
-                        cx.notify();
-                    }
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn export_edit_instance(&mut self, cx: &mut Context<Self>) {
-        if self.edit_busy {
-            return;
-        }
-        let Some((uuid, path, _)) = self.edit_target.clone() else {
-            return;
-        };
-        let name = self
-            .instances
-            .iter()
-            .find(|instance| instance.uuid == uuid)
-            .map(|instance| instance.name.clone())
-            .unwrap_or_else(|| "instancia".to_string());
-        self.edit_error = None;
-        let handle = crate::services::tasks::spawn_blocking(move || {
-            let destination = rfd::FileDialog::new()
-                .set_file_name(format!("{name}.zip"))
-                .add_filter("ZIP", &["zip"])
-                .save_file();
-            let Some(destination) = destination else {
-                return Ok::<(), String>(());
-            };
-            crate::services::instances::export_instance_zip(&path, &destination.to_string_lossy())
-        });
-        cx.spawn(async move |this, cx| {
-            let result = handle.await;
-            if let Ok(Err(error)) = result {
-                this.update(cx, |app, cx| {
-                    app.edit_error = Some(error);
-                    cx.notify();
-                })
-                .ok();
-            }
-        })
-        .detach();
-    }
-
-    fn upload_edit_icon(&mut self, cx: &mut Context<Self>) {
-        if self.edit_busy {
-            return;
-        }
-        let Some((_, path, _)) = self.edit_target.clone() else {
-            return;
-        };
-        let handle = crate::services::tasks::spawn_blocking(move || {
-            let source = rfd::FileDialog::new()
-                .add_filter("Imagen", &["png", "jpg", "jpeg", "webp", "gif"])
-                .pick_file();
-            let Some(source) = source else {
-                return Ok::<Option<Instance>, String>(None);
-            };
-            crate::services::instances::upload_instance_icon(&path, &source.to_string_lossy())
-                .map(Some)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = handle.await;
-            this.update(cx, |app, cx| match result {
-                Ok(Ok(Some(updated))) => {
-                    app.edit_icon = updated.icon.as_ref().map(|icon| match icon {
-                        crate::services::instances::InstanceIcon::Asset(path) => {
-                            format!("/{path}")
-                        }
-                        crate::services::instances::InstanceIcon::File(path) => {
-                            path.to_string_lossy().to_string()
-                        }
-                    });
-                    app.update_instance_in_state(updated, cx);
-                }
-                Ok(Ok(None)) => {}
-                Ok(Err(error)) => {
-                    app.edit_error = Some(error);
-                    cx.notify();
-                }
-                Err(error) => {
-                    app.edit_error = Some(error.to_string());
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
     }
 
     fn flush_playtime(&mut self, cx: &mut Context<Self>) {
@@ -1098,16 +989,22 @@ impl CubicApp {
             self.enter_market(&section, cx);
             return;
         }
-        if section == "servers" {
+        if matches!(section.as_str(), "servers" | "worlds") {
             if let Some((uuid, name, path)) = self
                 .selected_instance
                 .as_deref()
                 .and_then(|uuid| self.instances.iter().find(|inst| inst.uuid == uuid))
                 .map(|inst| (inst.uuid.clone(), inst.name.clone(), inst.path.clone()))
             {
-                self.servers_view.update(cx, |view, cx| {
-                    view.set_instance(uuid, name, path, cx);
-                });
+                if section == "servers" {
+                    self.servers_view.update(cx, |view, cx| {
+                        view.set_instance(uuid, name, path, cx);
+                    });
+                } else {
+                    self.worlds_view.update(cx, |view, cx| {
+                        view.set_instance(uuid, name, path, cx);
+                    });
+                }
                 self.sync_servers_runtime(cx);
             }
             cx.notify();
@@ -1205,9 +1102,13 @@ impl CubicApp {
                 })
             });
         let servers_view = self.servers_view.clone();
+        let worlds_view = self.worlds_view.clone();
         cx.defer(move |cx| {
             servers_view.update(cx, |view, cx| {
                 view.set_runtime(running, downloading, cx);
+            });
+            worlds_view.update(cx, |view, cx| {
+                view.set_running(running, cx);
             });
         });
     }
@@ -1912,7 +1813,6 @@ impl CubicApp {
                 }
                 None => {
                     select.set_disabled(true, cx);
-                    select.set_placeholder("No se encontraron versiones", cx);
                 }
             }
         });
@@ -1942,7 +1842,6 @@ impl CubicApp {
                         app.create_mc_select.update(cx, |select, cx| {
                             select.set_loading(false, cx);
                             select.set_disabled(true, cx);
-                            select.set_placeholder("No se encontraron versiones", cx);
                         });
                     }
                     Err(error) => {
@@ -2044,7 +1943,6 @@ impl CubicApp {
                                 }
                                 None => {
                                     select.set_disabled(true, cx);
-                                    select.set_placeholder("No se encontraron versiones", cx);
                                 }
                             }
                         });
@@ -2129,6 +2027,11 @@ impl CubicApp {
                             app.launch_state = LaunchStatus::Idle;
                             app.kill_tx = None;
                             app.last_log = None;
+                        }
+                        if app.instance_editor.uuid == uuid {
+                            app.instance_editor.uuid.clear();
+                            app.instance_drawer.open = false;
+                            app.instance_drawer.dismissed = true;
                         }
                         app.delete_target = None;
                         app.delete_error = None;
@@ -5819,6 +5722,1570 @@ impl CubicApp {
             .into_any_element()
     }
 
+    fn instance_editor_is_running(&self) -> bool {
+        self.selected_instance.as_deref() == Some(self.instance_editor.uuid.as_str())
+            && matches!(
+                self.launch_state,
+                LaunchStatus::Starting | LaunchStatus::Started
+            )
+    }
+
+    fn instance_editor_final_version(&self) -> String {
+        let loader = self.instance_editor.loader.as_str();
+        let mc = self.instance_editor.mc_version.as_str();
+        let lv = self.instance_editor.loader_version.as_str();
+        if loader.is_empty() || mc.is_empty() {
+            return String::new();
+        }
+        match loader {
+            "vanilla" => mc.to_string(),
+            "fabric" if !lv.is_empty() => format!("fabric-loader-{lv}-{mc}"),
+            "quilt" if !lv.is_empty() => format!("quilt-loader-{lv}-{mc}"),
+            "forge" if !lv.is_empty() => format!("{mc}-forge-{lv}"),
+            "neoforge" if !lv.is_empty() => format!("{mc}-neoforge-{lv}"),
+            "optifine" if !lv.is_empty() => format!("{mc}-OptiFine_{lv}"),
+            _ => String::new(),
+        }
+    }
+
+    fn instance_editor_version_valid(&self) -> bool {
+        if self.instance_editor.mc_versions_loading || self.instance_editor.loader_versions_loading
+        {
+            return false;
+        }
+        let loader = self.instance_editor.loader.as_str();
+        if loader.is_empty() || self.instance_editor.mc_version.is_empty() {
+            return false;
+        }
+        loader == "vanilla" || !self.instance_editor.loader_version.is_empty()
+    }
+
+    fn refresh_instance_editor_version_installed(&mut self) {
+        let final_version = self.instance_editor_final_version();
+        self.instance_editor.version_installed =
+            !final_version.is_empty() && versions::is_version_installed(&final_version);
+    }
+
+    fn sync_instance_editor_version_selects(&mut self, cx: &mut Context<Self>) {
+        let mc_versions = self.instance_editor.mc_versions.clone();
+        let mc_loading = self.instance_editor.mc_versions_loading;
+        let mc_value = self.instance_editor.mc_version.clone();
+        let mc_empty = mc_versions.is_empty();
+        let mc_options: Vec<SelectOption> = mc_versions
+            .into_iter()
+            .map(|version| SelectOption::new(version.clone(), version))
+            .collect();
+        let mc_placeholder = "Seleccionar versión de Minecraft";
+        self.instance_editor.mc_select.update(cx, |select, cx| {
+            select.set_options(mc_options, cx);
+            select.set_value(mc_value, cx);
+            select.set_loading(mc_loading, cx);
+            select.set_disabled(mc_loading || mc_empty, cx);
+            select.set_placeholder(mc_placeholder, cx);
+        });
+
+        let loader = self.instance_editor.loader.clone();
+        let loader_versions = self.instance_editor.loader_versions.clone();
+        let loader_loading = self.instance_editor.loader_versions_loading;
+        let loader_value = self.instance_editor.loader_version.clone();
+        let loader_empty = loader_versions.is_empty();
+        let loader_options: Vec<SelectOption> = loader_versions
+            .into_iter()
+            .map(|version| SelectOption::new(version.clone(), version))
+            .collect();
+        let loader_placeholder = if loader == "vanilla" {
+            "No se necesita loader"
+        } else {
+            "Seleccionar versión del loader"
+        };
+        let loader_disabled = loader == "vanilla" || loader_loading || loader_empty;
+        self.instance_editor.loader_select.update(cx, |select, cx| {
+            select.set_options(loader_options, cx);
+            select.set_value(loader_value, cx);
+            select.set_loading(loader_loading, cx);
+            select.set_disabled(loader_disabled, cx);
+            select.set_placeholder(loader_placeholder, cx);
+        });
+    }
+
+    fn sync_instance_editor_controls(&mut self, cx: &mut Context<Self>) {
+        let overrides_disabled = !self.instance_editor.use_overrides
+            || self.instance_editor.saving
+            || self.instance_editor.repairing;
+        self.instance_editor
+            .java_select
+            .update(cx, |select, cx| select.set_disabled(overrides_disabled, cx));
+        self.instance_editor
+            .min_mem
+            .update(cx, |input, cx| input.set_disabled(overrides_disabled, cx));
+        self.instance_editor
+            .max_mem
+            .update(cx, |input, cx| input.set_disabled(overrides_disabled, cx));
+        let options_locked = self.instance_editor.options_busy || self.instance_editor_is_running();
+        self.instance_editor
+            .options_profile_select
+            .update(cx, |select, cx| select.set_disabled(options_locked, cx));
+        self.instance_editor
+            .options_new_name
+            .update(cx, |input, cx| input.set_disabled(options_locked, cx));
+    }
+
+    fn sync_instance_editor_options_select(&mut self, cx: &mut Context<Self>) {
+        let mut options = vec![SelectOption::new("", "Ninguno")];
+        for profile in &self.instance_editor.profiles {
+            options.push(SelectOption::new(profile.id.clone(), profile.name.clone()));
+        }
+        let value = self.instance_editor.options_profile_id.clone();
+        let locked = self.instance_editor.options_busy || self.instance_editor_is_running();
+        self.instance_editor
+            .options_profile_select
+            .update(cx, |select, cx| {
+                select.set_options(options, cx);
+                select.set_value(value, cx);
+                select.set_loading(false, cx);
+                select.set_disabled(locked, cx);
+            });
+    }
+
+    fn animate_instance_drawer(&mut self, cx: &mut Context<Self>) {
+        if self.instance_drawer.open || self.instance_drawer.dismissed {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(220))
+                .await;
+            this.update(cx, |app, cx| {
+                if !app.instance_drawer.open && !app.instance_drawer.dismissed {
+                    app.instance_drawer.dismissed = true;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn open_instance_editor(&mut self, uuid: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(instance) = self
+            .instances
+            .iter()
+            .find(|instance| instance.uuid == uuid)
+            .cloned()
+        else {
+            return;
+        };
+        let icon = instance_icon_string(instance.icon.as_ref());
+        let (loader, mc_version, loader_version) = versions::parse_version_id(&instance.version);
+        let saved = crate::services::instances::load_saved_settings();
+        let (use_overrides, java_version, min_value, max_value, jvm_text) =
+            match instance.overrides.as_ref() {
+                Some(overrides) => {
+                    let java = overrides
+                        .java_version
+                        .map(|version| version.to_string())
+                        .unwrap_or_else(|| "default".to_string());
+                    let (min, max) = overrides
+                        .memory
+                        .as_ref()
+                        .map(|memory| {
+                            (
+                                memory.min_mem as f32 / 1024.0,
+                                memory.max_mem as f32 / 1024.0,
+                            )
+                        })
+                        .unwrap_or((1.0, 2.0));
+                    let args = overrides.jvm_args.clone().unwrap_or_default().join(" ");
+                    (true, java, min, max, args)
+                }
+                None => (false, "default".to_string(), 1.0, 2.0, String::new()),
+            };
+        let versions_gen = self.instance_editor.versions_gen.wrapping_add(1);
+        let loader_versions_gen = self.instance_editor.loader_versions_gen.wrapping_add(1);
+        let options_gen = self.instance_editor.options_gen.wrapping_add(1);
+        let jar_gen = self.instance_editor.jar_gen.wrapping_add(1);
+        let saving_gen = self.instance_editor.saving_gen.wrapping_add(1);
+        {
+            let editor = &mut self.instance_editor;
+            editor.uuid = instance.uuid.clone();
+            editor.path = instance.path.clone();
+            editor.selected_icon = icon;
+            editor.loader = loader;
+            editor.mc_version = mc_version;
+            editor.loader_version = loader_version;
+            editor.mc_versions.clear();
+            editor.loader_versions.clear();
+            editor.mc_versions_loading = true;
+            editor.loader_versions_loading = false;
+            editor.versions_error = None;
+            editor.versions_gen = versions_gen;
+            editor.loader_versions_gen = loader_versions_gen;
+            editor.repairing = false;
+            editor.use_overrides = use_overrides;
+            editor.java_version = java_version.clone();
+            editor.min_mem_value = min_value;
+            editor.max_mem_value = max_value;
+            editor.saving = false;
+            editor.saving_gen = saving_gen;
+            editor.options_profile_id = instance.options_profile_id.clone().unwrap_or_default();
+            editor.options_auto_apply = instance.auto_apply_options;
+            editor.options_busy = false;
+            editor.options_show_save_form = false;
+            editor.options_new_name_value.clear();
+            editor.options_gen = options_gen;
+            editor.profiles.clear();
+            editor.jar_config = None;
+            editor.jar_loading = true;
+            editor.jar_working = false;
+            editor.jar_error = None;
+            editor.jar_gen = jar_gen;
+            editor.error = None;
+            editor.show_snapshots = saved.get("show_snapshots").copied().unwrap_or(false);
+            editor.show_alpha = saved.get("show_alpha").copied().unwrap_or(false);
+            editor.hovered_loader = None;
+        }
+        self.refresh_instance_editor_version_installed();
+        self.instance_editor
+            .name_input
+            .update(cx, |input, cx| input.set_value(instance.name.clone(), cx));
+        self.instance_editor
+            .jvm_args
+            .update(cx, |area, cx| area.set_value(jvm_text, cx));
+        self.instance_editor.min_mem.update(cx, |input, cx| {
+            input.set_value(format_mem_gb(min_value), cx)
+        });
+        self.instance_editor.max_mem.update(cx, |input, cx| {
+            input.set_value(format_mem_gb(max_value), cx)
+        });
+        let java_value = self.instance_editor.java_version.clone();
+        self.instance_editor
+            .java_select
+            .update(cx, |select, cx| select.set_value(java_value, cx));
+        self.instance_editor
+            .options_new_name
+            .update(cx, |input, cx| input.set_value("", cx));
+        let profile_value = self.instance_editor.options_profile_id.clone();
+        self.instance_editor
+            .options_profile_select
+            .update(cx, |select, cx| {
+                select.set_options(vec![SelectOption::new("", "Ninguno")], cx);
+                select.set_value(profile_value, cx);
+                select.set_loading(true, cx);
+            });
+        self.sync_instance_editor_version_selects(cx);
+        self.sync_instance_editor_controls(cx);
+        self.instance_editor_load_jar(cx);
+        self.instance_editor_load_mc_versions(cx);
+
+        let options_uuid = instance.uuid.clone();
+        let profiles_handle =
+            crate::services::tasks::spawn_blocking(options_profiles::list_options_profiles);
+        cx.spawn(async move |this, cx| {
+            let profiles = profiles_handle.await.unwrap_or_default();
+            this.update(cx, |app, cx| {
+                if app.instance_editor.uuid != options_uuid
+                    || app.instance_editor.options_gen != options_gen
+                {
+                    return;
+                }
+                app.instance_editor.profiles = profiles;
+                app.instance_editor
+                    .options_profile_select
+                    .update(cx, |select, cx| select.set_loading(false, cx));
+                app.sync_instance_editor_options_select(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+
+        if self.instance_drawer.open && !self.instance_drawer.dismissed {
+            cx.notify();
+        } else {
+            self.instance_drawer.width = 340.0;
+            self.instance_drawer
+                .open_drawer(DrawerDirection::Right, false);
+            let entity = cx.entity();
+            window.on_next_frame(move |_window, cx| {
+                entity.update(cx, |app, cx| {
+                    app.instance_drawer.start_open();
+                    cx.notify();
+                });
+            });
+            self.animate_instance_drawer(cx);
+            cx.notify();
+        }
+    }
+
+    fn close_instance_drawer(&mut self, cx: &mut Context<Self>) {
+        if !self.instance_drawer.open {
+            return;
+        }
+        self.instance_drawer.close_drawer();
+        self.animate_instance_drawer(cx);
+        cx.notify();
+    }
+
+    fn instance_editor_load_mc_versions(&mut self, cx: &mut Context<Self>) {
+        let uuid = self.instance_editor.uuid.clone();
+        if uuid.is_empty() {
+            return;
+        }
+        let generation = self.instance_editor.versions_gen.wrapping_add(1);
+        {
+            let editor = &mut self.instance_editor;
+            editor.versions_gen = generation;
+            editor.loader_versions_gen = editor.loader_versions_gen.wrapping_add(1);
+            editor.mc_versions_loading = true;
+            editor.loader_versions_loading = false;
+            editor.versions_error = None;
+            editor.mc_versions.clear();
+            editor.loader_versions.clear();
+        }
+        let loader = self.instance_editor.loader.clone();
+        let show_snapshots = self.instance_editor.show_snapshots;
+        let show_alpha = self.instance_editor.show_alpha;
+        self.sync_instance_editor_version_selects(cx);
+        let handle = crate::services::tasks::spawn(async move {
+            let fetched = versions::fetch_mc_versions(&loader, show_snapshots, show_alpha).await;
+            let installed = tokio::task::spawn_blocking(versions::installed_versions)
+                .await
+                .unwrap_or_default();
+            (fetched, installed)
+        });
+        cx.spawn(async move |this, cx| {
+            let (result, installed) = handle
+                .await
+                .unwrap_or_else(|error| (Err(error.to_string()), Vec::new()));
+            this.update(cx, |app, cx| {
+                if app.instance_editor.uuid != uuid
+                    || app.instance_editor.versions_gen != generation
+                {
+                    return;
+                }
+                app.instance_editor.mc_versions_loading = false;
+                match result {
+                    Ok(list) => {
+                        let target_loader = app.instance_editor.loader.clone();
+                        let mut merged = list;
+                        for version_id in installed {
+                            let (installed_loader, installed_mc, _) =
+                                versions::parse_version_id(&version_id);
+                            if let Some(mc) = instance_editor_installed_mc(
+                                &target_loader,
+                                &installed_loader,
+                                &installed_mc,
+                            ) && !mc.is_empty()
+                                && !merged.iter().any(|value| value == &mc)
+                            {
+                                merged.push(mc);
+                            }
+                        }
+                        merged.sort_by(|a, b| compare_version_strings(b, a));
+                        merged.dedup();
+                        let current = app.instance_editor.mc_version.clone();
+                        let next_mc = if merged.is_empty() {
+                            String::new()
+                        } else if !current.is_empty()
+                            && merged.iter().any(|value| value == &current)
+                        {
+                            current
+                        } else {
+                            merged.first().cloned().unwrap_or_default()
+                        };
+                        app.instance_editor.mc_versions = merged;
+                        app.instance_editor.mc_version = next_mc;
+                        if app.instance_editor.loader == "vanilla" {
+                            app.instance_editor.loader_version.clear();
+                            app.instance_editor.loader_versions.clear();
+                            app.instance_editor.loader_versions_loading = false;
+                            app.sync_instance_editor_version_selects(cx);
+                        } else if !app.instance_editor.mc_version.is_empty() {
+                            app.instance_editor_load_loader_versions(cx);
+                        } else {
+                            app.sync_instance_editor_version_selects(cx);
+                        }
+                    }
+                    Err(error) => {
+                        app.instance_editor.versions_error = Some(error);
+                        app.instance_editor.mc_versions.clear();
+                        app.sync_instance_editor_version_selects(cx);
+                    }
+                }
+                app.refresh_instance_editor_version_installed();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn instance_editor_load_loader_versions(&mut self, cx: &mut Context<Self>) {
+        let uuid = self.instance_editor.uuid.clone();
+        if uuid.is_empty() {
+            return;
+        }
+        let generation = self.instance_editor.loader_versions_gen.wrapping_add(1);
+        self.instance_editor.loader_versions_gen = generation;
+        let loader = self.instance_editor.loader.clone();
+        let mc_version = self.instance_editor.mc_version.clone();
+        if loader == "vanilla" || mc_version.is_empty() {
+            self.instance_editor.loader_versions.clear();
+            self.instance_editor.loader_versions_loading = false;
+            self.instance_editor.loader_version.clear();
+            self.sync_instance_editor_version_selects(cx);
+            self.refresh_instance_editor_version_installed();
+            cx.notify();
+            return;
+        }
+        self.instance_editor.loader_versions_loading = true;
+        self.instance_editor.loader_versions.clear();
+        self.sync_instance_editor_version_selects(cx);
+        let handle = crate::services::tasks::spawn(async move {
+            versions::fetch_loader_versions(&loader, &mc_version).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await.unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |app, cx| {
+                if app.instance_editor.uuid != uuid
+                    || app.instance_editor.loader_versions_gen != generation
+                {
+                    return;
+                }
+                app.instance_editor.loader_versions_loading = false;
+                match result {
+                    Ok(list) => {
+                        let current = app.instance_editor.loader_version.clone();
+                        let next = if list.is_empty() {
+                            String::new()
+                        } else if !current.is_empty() && list.iter().any(|value| value == &current)
+                        {
+                            current
+                        } else {
+                            list.first().cloned().unwrap_or_default()
+                        };
+                        app.instance_editor.loader_versions = list;
+                        app.instance_editor.loader_version = next;
+                    }
+                    Err(error) => {
+                        app.instance_editor.versions_error = Some(error);
+                        app.instance_editor.loader_versions.clear();
+                    }
+                }
+                app.sync_instance_editor_version_selects(cx);
+                app.refresh_instance_editor_version_installed();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn instance_editor_set_hovered_loader(
+        &mut self,
+        loader: String,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if hovered {
+            if self.instance_editor.hovered_loader.as_deref() != Some(loader.as_str()) {
+                self.instance_editor.hovered_loader = Some(loader);
+                cx.notify();
+            }
+        } else if self.instance_editor.hovered_loader.as_deref() == Some(loader.as_str()) {
+            self.instance_editor.hovered_loader = None;
+            cx.notify();
+        }
+    }
+
+    fn instance_editor_select_loader(&mut self, loader: String, cx: &mut Context<Self>) {
+        if loader.is_empty() || self.instance_editor.loader == loader {
+            return;
+        }
+        self.instance_editor.loader = loader;
+        self.instance_editor.mc_version.clear();
+        self.instance_editor.loader_version.clear();
+        self.instance_editor.loader_versions.clear();
+        self.instance_editor.mc_versions.clear();
+        self.instance_editor.versions_error = None;
+        self.instance_editor_load_mc_versions(cx);
+        self.refresh_instance_editor_version_installed();
+        cx.notify();
+    }
+
+    fn instance_editor_select_mc(&mut self, mc_version: String, cx: &mut Context<Self>) {
+        if self.instance_editor.mc_version == mc_version {
+            return;
+        }
+        self.instance_editor.mc_version = mc_version;
+        self.instance_editor.loader_version.clear();
+        self.instance_editor.loader_versions.clear();
+        self.instance_editor_load_loader_versions(cx);
+        self.refresh_instance_editor_version_installed();
+        cx.notify();
+    }
+
+    fn instance_editor_select_loader_version(&mut self, version: String, cx: &mut Context<Self>) {
+        if self.instance_editor.loader_version == version {
+            return;
+        }
+        self.instance_editor.loader_version = version.clone();
+        self.instance_editor
+            .loader_select
+            .update(cx, |select, cx| select.set_value(version, cx));
+        self.refresh_instance_editor_version_installed();
+        cx.notify();
+    }
+
+    fn instance_editor_toggle_section(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.instance_editor.sections.len() {
+            self.instance_editor.sections[index] = !self.instance_editor.sections[index];
+            cx.notify();
+        }
+    }
+
+    fn instance_editor_select_icon(&mut self, icon: Option<String>, cx: &mut Context<Self>) {
+        self.instance_editor.selected_icon = icon;
+        cx.notify();
+    }
+
+    fn instance_editor_upload_icon(&mut self, cx: &mut Context<Self>) {
+        if self.instance_editor_is_running() {
+            return;
+        }
+        let uuid = self.instance_editor.uuid.clone();
+        let Some(path) = self
+            .instances
+            .iter()
+            .find(|instance| instance.uuid == uuid)
+            .map(|instance| instance.path.clone())
+        else {
+            return;
+        };
+        let handle = crate::services::tasks::spawn_blocking(move || {
+            let source = rfd::FileDialog::new()
+                .add_filter("Imagen", &["png", "jpg", "jpeg", "webp", "gif"])
+                .pick_file();
+            let Some(source) = source else {
+                return Ok::<Option<Instance>, String>(None);
+            };
+            crate::services::instances::upload_instance_icon(&path, &source.to_string_lossy())
+                .map(Some)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                if app.instance_editor.uuid != uuid {
+                    return;
+                }
+                match result {
+                    Ok(Ok(Some(updated))) => {
+                        app.instance_editor.selected_icon =
+                            instance_icon_string(updated.icon.as_ref());
+                        app.update_instance_in_state(updated, cx);
+                    }
+                    Ok(Ok(None)) => {}
+                    Ok(Err(error)) => app.instance_editor.error = Some(error),
+                    Err(error) => app.instance_editor.error = Some(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn instance_editor_set_overrides(&mut self, use_overrides: bool, cx: &mut Context<Self>) {
+        self.instance_editor.use_overrides = use_overrides;
+        self.sync_instance_editor_controls(cx);
+        cx.notify();
+    }
+
+    fn instance_editor_java_change(&mut self, value: String, cx: &mut Context<Self>) {
+        self.instance_editor.java_version = value;
+        if self.instance_editor.use_overrides
+            && !self.instance_editor.saving
+            && !self.instance_editor.repairing
+        {
+            self.instance_editor_save(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn instance_editor_min_mem_input(&mut self, value: String, cx: &mut Context<Self>) {
+        let normalized = value.trim().replace(',', ".");
+        let parsed: Option<f32> = normalized.parse().ok();
+        if let Some(parsed) = parsed
+            && parsed.is_finite()
+        {
+            self.instance_editor.min_mem_value =
+                clamp_mem_gb(parsed, 0.5, self.instance_editor.max_mem_value.max(0.5));
+        }
+        cx.notify();
+    }
+
+    fn instance_editor_max_mem_input(&mut self, value: String, cx: &mut Context<Self>) {
+        let normalized = value.trim().replace(',', ".");
+        let parsed: Option<f32> = normalized.parse().ok();
+        if let Some(parsed) = parsed
+            && parsed.is_finite()
+        {
+            self.instance_editor.max_mem_value =
+                clamp_mem_gb(parsed, self.instance_editor.min_mem_value.min(64.0), 64.0);
+        }
+        cx.notify();
+    }
+
+    fn instance_editor_step_min_mem(&mut self, delta: f32, cx: &mut Context<Self>) {
+        let next = clamp_mem_gb(
+            self.instance_editor.min_mem_value + delta,
+            0.5,
+            self.instance_editor.max_mem_value.max(0.5),
+        );
+        self.instance_editor.min_mem_value = next;
+        let text = format_mem_gb(next);
+        self.instance_editor
+            .min_mem
+            .update(cx, |input, cx| input.set_value(text, cx));
+        cx.notify();
+    }
+
+    fn instance_editor_step_max_mem(&mut self, delta: f32, cx: &mut Context<Self>) {
+        let next = clamp_mem_gb(
+            self.instance_editor.max_mem_value + delta,
+            self.instance_editor.min_mem_value.min(64.0),
+            64.0,
+        );
+        self.instance_editor.max_mem_value = next;
+        let text = format_mem_gb(next);
+        self.instance_editor
+            .max_mem
+            .update(cx, |input, cx| input.set_value(text, cx));
+        cx.notify();
+    }
+
+    fn instance_editor_build_payload(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<(
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<InstOverrides>,
+    )> {
+        if !self.instance_editor_version_valid() {
+            return None;
+        }
+        let uuid = self.instance_editor.uuid.clone();
+        let instance = self.instances.iter().find(|item| item.uuid == uuid)?;
+        let path = instance.path.clone();
+        let name = self
+            .instance_editor
+            .name_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        let version = self.instance_editor_final_version();
+        let icon = self.instance_editor.selected_icon.clone();
+        let overrides = if self.instance_editor.use_overrides {
+            let java_version = if self.instance_editor.java_version.is_empty()
+                || self.instance_editor.java_version == "default"
+            {
+                None
+            } else {
+                self.instance_editor.java_version.parse::<u8>().ok()
+            };
+            let min_mem = (self.instance_editor.min_mem_value * 1024.0)
+                .round()
+                .max(0.0) as u32;
+            let max_mem = (self.instance_editor.max_mem_value * 1024.0)
+                .round()
+                .max(0.0) as u32;
+            let args: Vec<String> = self
+                .instance_editor
+                .jvm_args
+                .read(cx)
+                .value()
+                .split_whitespace()
+                .map(str::to_string)
+                .collect();
+            Some(InstOverrides {
+                java_version,
+                memory: Some(RamOverrides { min_mem, max_mem }),
+                jvm_args: if args.is_empty() { None } else { Some(args) },
+            })
+        } else {
+            None
+        };
+        Some((uuid, path, name, version, icon, overrides))
+    }
+
+    fn instance_editor_save(&mut self, cx: &mut Context<Self>) {
+        let Some((uuid, path, name, version, icon, overrides)) =
+            self.instance_editor_build_payload(cx)
+        else {
+            return;
+        };
+        self.instance_editor.error = None;
+        self.instance_editor.saving = true;
+        self.sync_instance_editor_controls(cx);
+        cx.notify();
+        let handle = crate::services::tasks::spawn_blocking(move || {
+            crate::services::instances::update_instance(
+                &path,
+                Some(name),
+                Some(version),
+                Some(icon),
+                overrides,
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                if app.instance_editor.uuid != uuid {
+                    return;
+                }
+                match result {
+                    Ok(Ok(updated)) => {
+                        let new_path = updated.path.clone();
+                        app.update_instance_in_state(updated, cx);
+                        app.instance_editor.path = new_path;
+                        app.sync_instance_editor_controls(cx);
+                        let token = app.instance_editor.saving_gen.wrapping_add(1);
+                        app.instance_editor.saving_gen = token;
+                        let uuid_for_timer = uuid.clone();
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(1000))
+                                .await;
+                            this.update(cx, |app, cx| {
+                                if app.instance_editor.saving_gen == token
+                                    && app.instance_editor.uuid == uuid_for_timer
+                                {
+                                    app.instance_editor.saving = false;
+                                    app.sync_instance_editor_controls(cx);
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    }
+                    Ok(Err(error)) => {
+                        app.instance_editor.saving = false;
+                        app.instance_editor.error = Some(error);
+                        app.sync_instance_editor_controls(cx);
+                    }
+                    Err(error) => {
+                        app.instance_editor.saving = false;
+                        app.instance_editor.error = Some(error.to_string());
+                        app.sync_instance_editor_controls(cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn instance_editor_repair(&mut self, cx: &mut Context<Self>) {
+        if self.instance_editor.repairing {
+            return;
+        }
+        let Some((uuid, path, name, version, icon, overrides)) =
+            self.instance_editor_build_payload(cx)
+        else {
+            return;
+        };
+        let original_version = self
+            .instances
+            .iter()
+            .find(|instance| instance.uuid == uuid)
+            .map(|instance| instance.version.clone())
+            .unwrap_or_default();
+        self.instance_editor.error = None;
+        self.instance_editor.repairing = true;
+        self.sync_instance_editor_controls(cx);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let mut updated_instance: Option<Instance> = None;
+            let mut save_result: Result<(), String> = Ok(());
+            if version != original_version {
+                let save_version = version.clone();
+                let result = crate::services::tasks::spawn_blocking(move || {
+                    crate::services::instances::update_instance(
+                        &path,
+                        Some(name),
+                        Some(save_version),
+                        Some(icon),
+                        overrides,
+                    )
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+                match result {
+                    Ok(updated) => updated_instance = Some(updated),
+                    Err(error) => save_result = Err(error),
+                }
+            }
+            let mut queue_result: Result<(), String> = Ok(());
+            if save_result.is_ok() {
+                let version_for_check = version.clone();
+                let installed = crate::services::tasks::spawn_blocking(move || {
+                    versions::is_version_installed(&version_for_check)
+                })
+                .await
+                .unwrap_or(false);
+                queue_result = crate::services::tasks::spawn_blocking(move || {
+                    versions::enqueue_version_install(version, installed)
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            }
+            this.update(cx, |app, cx| {
+                if app.instance_editor.uuid != uuid {
+                    return;
+                }
+                if let Some(updated) = updated_instance {
+                    app.update_instance_in_state(updated, cx);
+                }
+                match save_result.and_then(|_| queue_result) {
+                    Ok(()) => {
+                        app.instance_editor.repairing = false;
+                        app.sync_instance_editor_controls(cx);
+                        app.close_instance_drawer(cx);
+                    }
+                    Err(error) => {
+                        app.instance_editor.repairing = false;
+                        app.instance_editor.error = Some(error);
+                        app.sync_instance_editor_controls(cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn instance_editor_load_jar(&mut self, cx: &mut Context<Self>) {
+        let uuid = self.instance_editor.uuid.clone();
+        if uuid.is_empty() {
+            return;
+        }
+        let path = self.instance_editor.path.clone();
+        let generation = self.instance_editor.jar_gen.wrapping_add(1);
+        self.instance_editor.jar_gen = generation;
+        self.instance_editor.jar_loading = true;
+        self.instance_editor.jar_error = None;
+        cx.notify();
+        let handle = crate::services::tasks::spawn_blocking(move || {
+            minecraft_jar::load_minecraft_jar(&path)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await.unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |app, cx| {
+                if app.instance_editor.uuid != uuid || app.instance_editor.jar_gen != generation {
+                    return;
+                }
+                app.instance_editor.jar_loading = false;
+                match result {
+                    Ok(config) => {
+                        app.instance_editor.jar_config = Some(config);
+                        app.instance_editor.jar_error = None;
+                    }
+                    Err(error) => app.instance_editor.jar_error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn instance_editor_apply_jar_action(&mut self, action: JarAction, cx: &mut Context<Self>) {
+        if self.instance_editor.jar_loading || self.instance_editor.jar_working {
+            return;
+        }
+        if self.instance_editor_is_running() {
+            return;
+        }
+        let uuid = self.instance_editor.uuid.clone();
+        let path = self.instance_editor.path.clone();
+        let generation = self.instance_editor.jar_gen;
+        self.instance_editor.jar_working = true;
+        self.instance_editor.jar_error = None;
+        cx.notify();
+        let handle = crate::services::tasks::spawn_blocking(move || {
+            minecraft_jar::apply_minecraft_jar_action(&path, action)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await.unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |app, cx| {
+                if app.instance_editor.uuid != uuid || app.instance_editor.jar_gen != generation {
+                    return;
+                }
+                app.instance_editor.jar_working = false;
+                match result {
+                    Ok(config) => {
+                        app.instance_editor.jar_config = Some(config);
+                        app.instance_editor.jar_error = None;
+                    }
+                    Err(error) => app.instance_editor.jar_error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn instance_editor_jar_add(&mut self, cx: &mut Context<Self>) {
+        if self.instance_editor.jar_loading
+            || self.instance_editor.jar_working
+            || self.instance_editor_is_running()
+            || self.instance_editor.jar_config.is_none()
+        {
+            return;
+        }
+        let uuid = self.instance_editor.uuid.clone();
+        let path = self.instance_editor.path.clone();
+        let generation = self.instance_editor.jar_gen;
+        self.instance_editor.jar_working = true;
+        self.instance_editor.jar_error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let paths = crate::services::tasks::spawn_blocking(move || {
+                rfd::FileDialog::new()
+                    .set_title("Agregar a Minecraft.jar")
+                    .add_filter("JAR / ZIP", &["jar", "zip"])
+                    .pick_files()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|path| path.to_path_buf())
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            if paths.is_empty() {
+                this.update(cx, |app, cx| {
+                    if app.instance_editor.uuid == uuid && app.instance_editor.jar_gen == generation
+                    {
+                        app.instance_editor.jar_working = false;
+                        cx.notify();
+                    }
+                })
+                .ok();
+                return;
+            }
+            let result = crate::services::tasks::spawn_blocking(move || {
+                minecraft_jar::apply_minecraft_jar_action(&path, JarAction::Add { paths })
+            })
+            .await
+            .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |app, cx| {
+                if app.instance_editor.uuid != uuid || app.instance_editor.jar_gen != generation {
+                    return;
+                }
+                app.instance_editor.jar_working = false;
+                match result {
+                    Ok(config) => {
+                        app.instance_editor.jar_config = Some(config);
+                        app.instance_editor.jar_error = None;
+                    }
+                    Err(error) => app.instance_editor.jar_error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn instance_editor_jar_replace(&mut self, cx: &mut Context<Self>) {
+        if self.instance_editor.jar_loading
+            || self.instance_editor.jar_working
+            || self.instance_editor_is_running()
+            || self.instance_editor.jar_config.is_none()
+        {
+            return;
+        }
+        let uuid = self.instance_editor.uuid.clone();
+        let path = self.instance_editor.path.clone();
+        let generation = self.instance_editor.jar_gen;
+        self.instance_editor.jar_working = true;
+        self.instance_editor.jar_error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let path_choice = crate::services::tasks::spawn_blocking(move || {
+                rfd::FileDialog::new()
+                    .set_title("Reemplazar Minecraft.jar")
+                    .add_filter("JAR", &["jar"])
+                    .pick_file()
+                    .map(|path| path.to_path_buf())
+            })
+            .await
+            .unwrap_or(None);
+            let Some(path_choice) = path_choice else {
+                this.update(cx, |app, cx| {
+                    if app.instance_editor.uuid == uuid && app.instance_editor.jar_gen == generation
+                    {
+                        app.instance_editor.jar_working = false;
+                        cx.notify();
+                    }
+                })
+                .ok();
+                return;
+            };
+            let result = crate::services::tasks::spawn_blocking(move || {
+                minecraft_jar::apply_minecraft_jar_action(
+                    &path,
+                    JarAction::Replace { path: path_choice },
+                )
+            })
+            .await
+            .unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |app, cx| {
+                if app.instance_editor.uuid != uuid || app.instance_editor.jar_gen != generation {
+                    return;
+                }
+                app.instance_editor.jar_working = false;
+                match result {
+                    Ok(config) => {
+                        app.instance_editor.jar_config = Some(config);
+                        app.instance_editor.jar_error = None;
+                    }
+                    Err(error) => app.instance_editor.jar_error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn instance_editor_jar_toggle(&mut self, file: String, enabled: bool, cx: &mut Context<Self>) {
+        self.instance_editor_apply_jar_action(JarAction::Toggle { file, enabled }, cx);
+    }
+
+    fn instance_editor_jar_move(&mut self, file: String, offset: i32, cx: &mut Context<Self>) {
+        self.instance_editor_apply_jar_action(JarAction::Move { file, offset }, cx);
+    }
+
+    fn instance_editor_jar_remove(&mut self, file: String, cx: &mut Context<Self>) {
+        self.instance_editor_apply_jar_action(JarAction::Remove { file }, cx);
+    }
+
+    fn instance_editor_jar_restore(&mut self, cx: &mut Context<Self>) {
+        self.instance_editor_apply_jar_action(JarAction::Restore, cx);
+    }
+
+    fn instance_editor_options_profile_change(&mut self, value: String, cx: &mut Context<Self>) {
+        if self.instance_editor.options_busy || self.instance_editor_is_running() {
+            self.sync_instance_editor_options_select(cx);
+            return;
+        }
+        self.instance_editor.options_profile_id = value;
+        self.instance_editor_persist_options_profile(cx);
+    }
+
+    fn instance_editor_persist_options_profile(&mut self, cx: &mut Context<Self>) {
+        if self.instance_editor.options_busy {
+            return;
+        }
+        let uuid = self.instance_editor.uuid.clone();
+        if uuid.is_empty() {
+            return;
+        }
+        let Some(path) = self
+            .instances
+            .iter()
+            .find(|instance| instance.uuid == uuid)
+            .map(|instance| instance.path.clone())
+        else {
+            return;
+        };
+        let profile_id = if self.instance_editor.options_profile_id.is_empty() {
+            None
+        } else {
+            Some(self.instance_editor.options_profile_id.clone())
+        };
+        let auto_apply = self.instance_editor.options_auto_apply;
+        let generation = self.instance_editor.options_gen;
+        self.instance_editor.options_busy = true;
+        self.instance_editor.error = None;
+        self.sync_instance_editor_controls(cx);
+        cx.notify();
+        let handle = crate::services::tasks::spawn_blocking(move || {
+            crate::services::instances::set_instance_options_profile(
+                &path,
+                profile_id.as_deref(),
+                auto_apply,
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                if app.instance_editor.uuid != uuid || app.instance_editor.options_gen != generation
+                {
+                    return;
+                }
+                app.instance_editor.options_busy = false;
+                match result {
+                    Ok(Ok(updated)) => app.update_instance_in_state(updated, cx),
+                    Ok(Err(error)) => app.instance_editor.error = Some(error),
+                    Err(error) => app.instance_editor.error = Some(error.to_string()),
+                }
+                app.sync_instance_editor_controls(cx);
+                app.sync_instance_editor_options_select(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn instance_editor_set_options_auto_apply(&mut self, value: bool, cx: &mut Context<Self>) {
+        if self.instance_editor.options_busy || self.instance_editor_is_running() {
+            return;
+        }
+        self.instance_editor.options_auto_apply = value;
+        self.instance_editor_persist_options_profile(cx);
+    }
+
+    fn instance_editor_options_apply_now(&mut self, cx: &mut Context<Self>) {
+        if self.instance_editor.options_busy
+            || self.instance_editor_is_running()
+            || self.instance_editor.options_profile_id.is_empty()
+        {
+            return;
+        }
+        let uuid = self.instance_editor.uuid.clone();
+        let Some(path) = self
+            .instances
+            .iter()
+            .find(|instance| instance.uuid == uuid)
+            .map(|instance| instance.path.clone())
+        else {
+            return;
+        };
+        let profile_id = self.instance_editor.options_profile_id.clone();
+        let generation = self.instance_editor.options_gen;
+        self.instance_editor.options_busy = true;
+        self.instance_editor.error = None;
+        self.sync_instance_editor_controls(cx);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let path_a = path.clone();
+            let uuid_a = uuid.clone();
+            let profile_a = profile_id.clone();
+            let first = crate::services::tasks::spawn_blocking(move || {
+                options_profiles::apply_options_profile(
+                    &path_a,
+                    &uuid_a,
+                    &profile_a,
+                    false,
+                )
+            })
+            .await
+            .unwrap_or_else(|error| Err(error.to_string()));
+            let outcome: Result<Option<options_profiles::ApplyOutcome>, String> = match first {
+                Ok(outcome) => Ok(Some(outcome)),
+                Err(error) if error == "INST_OPTIONS_EXISTS" => {
+                    let message = "Esta instancia ya tiene un options.txt. Se guardará un respaldo antes de reemplazarlo. ¿Continuar?".to_string();
+                    let confirmed = crate::services::tasks::spawn_blocking(move || {
+                        rfd::MessageDialog::new()
+                            .set_title("Sobrescribir options.txt")
+                            .set_description(message)
+                            .set_buttons(rfd::MessageButtons::OkCancel)
+                            .show()
+                            == rfd::MessageDialogResult::Ok
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if confirmed {
+                        let path_b = path.clone();
+                        let uuid_b = uuid.clone();
+                        let profile_b = profile_id.clone();
+                        crate::services::tasks::spawn_blocking(move || {
+                            options_profiles::apply_options_profile(
+                                &path_b,
+                                &uuid_b,
+                                &profile_b,
+                                true,
+                            )
+                        })
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string()))
+                        .map(Some)
+                    } else {
+                        Ok(None)
+                    }
+                }
+                Err(error) => Err(error),
+            };
+            this.update(cx, |app, cx| {
+                if app.instance_editor.uuid != uuid || app.instance_editor.options_gen != generation {
+                    return;
+                }
+                app.instance_editor.options_busy = false;
+                if let Err(error) = outcome {
+                    app.instance_editor.error = Some(error);
+                }
+                app.sync_instance_editor_controls(cx);
+                app.sync_instance_editor_options_select(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn instance_editor_options_start_save(&mut self, cx: &mut Context<Self>) {
+        if self.instance_editor.options_busy || self.instance_editor_is_running() {
+            return;
+        }
+        let instance_name = self
+            .instances
+            .iter()
+            .find(|instance| instance.uuid == self.instance_editor.uuid)
+            .map(|instance| instance.name.clone())
+            .unwrap_or_else(|| "Instancia".to_string());
+        let default_name = format!("Opciones de {instance_name}");
+        self.instance_editor.options_show_save_form = true;
+        self.instance_editor.options_new_name_value = default_name.clone();
+        self.instance_editor
+            .options_new_name
+            .update(cx, |input, cx| input.set_value(default_name, cx));
+        cx.notify();
+    }
+
+    fn instance_editor_options_cancel_save(&mut self, cx: &mut Context<Self>) {
+        if self.instance_editor.options_busy {
+            return;
+        }
+        self.instance_editor.options_show_save_form = false;
+        self.instance_editor.options_new_name_value.clear();
+        self.instance_editor
+            .options_new_name
+            .update(cx, |input, cx| input.set_value("", cx));
+        cx.notify();
+    }
+
+    fn instance_editor_new_profile_change(&mut self, value: String, cx: &mut Context<Self>) {
+        self.instance_editor.options_new_name_value = value;
+        cx.notify();
+    }
+
+    fn instance_editor_options_save_current(&mut self, cx: &mut Context<Self>) {
+        if self.instance_editor.options_busy || self.instance_editor_is_running() {
+            return;
+        }
+        let name = self
+            .instance_editor
+            .options_new_name_value
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            return;
+        }
+        let uuid = self.instance_editor.uuid.clone();
+        let Some(path) = self
+            .instances
+            .iter()
+            .find(|instance| instance.uuid == uuid)
+            .map(|instance| instance.path.clone())
+        else {
+            return;
+        };
+        let generation = self.instance_editor.options_gen;
+        self.instance_editor.options_busy = true;
+        self.instance_editor.error = None;
+        self.sync_instance_editor_controls(cx);
+        cx.notify();
+        let handle = crate::services::tasks::spawn_blocking(move || {
+            options_profiles::create_options_profile_from_instance(&path, &name)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                if app.instance_editor.uuid != uuid || app.instance_editor.options_gen != generation
+                {
+                    return;
+                }
+                app.instance_editor.options_busy = false;
+                match result {
+                    Ok(Ok(profile)) => {
+                        app.instance_editor.profiles.push(profile);
+                        app.instance_editor.options_show_save_form = false;
+                        app.instance_editor.options_new_name_value.clear();
+                        app.instance_editor
+                            .options_new_name
+                            .update(cx, |input, cx| input.set_value("", cx));
+                    }
+                    Ok(Err(error)) => app.instance_editor.error = Some(error),
+                    Err(error) => app.instance_editor.error = Some(error.to_string()),
+                }
+                app.sync_instance_editor_controls(cx);
+                app.sync_instance_editor_options_select(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn render_instance_drawer_panel(
+        &self,
+        _cx: &mut Context<Self>,
+        entity: &Entity<CubicApp>,
+        viewport_width: f32,
+        viewport_height: f32,
+    ) -> Option<gpui::AnyElement> {
+        if self.instance_drawer.dismissed || self.instance_editor.uuid.is_empty() {
+            return None;
+        }
+        let instance = self
+            .instances
+            .iter()
+            .find(|instance| instance.uuid == self.instance_editor.uuid)?;
+        let drawer_handlers = DrawerHandlers {
+            on_close: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |app, cx| app.close_instance_drawer(cx));
+                })
+            },
+            on_drag_start: {
+                let entity = entity.clone();
+                Rc::new(move |event, window, cx| {
+                    let viewport = window.viewport_size();
+                    entity.update(cx, |app, cx| {
+                        app.instance_drawer.handle_drag_start(
+                            f32::from(event.position.x),
+                            f32::from(event.position.y),
+                            f32::from(viewport.width),
+                            f32::from(viewport.height),
+                        );
+                        cx.notify();
+                    });
+                })
+            },
+            on_resize_start: Rc::new(
+                |_event: &MouseDownEvent, _window: &mut Window, _cx: &mut App| {},
+            ) as Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>,
+            on_resize_step: Rc::new(|_amount: f32, _window: &mut Window, _cx: &mut App| {})
+                as Rc<dyn Fn(f32, &mut Window, &mut App)>,
+        };
+        let version_installed = self.instance_editor.version_installed;
+        let versions_loading = self.instance_editor.mc_versions_loading
+            || self.instance_editor.loader_versions_loading;
+        let running = self.instance_editor_is_running();
+        let state = crate::views::instance_drawer::InstanceDrawerState {
+            tokens: &self.tokens,
+            instance_name: &instance.name,
+            name_input: &self.instance_editor.name_input,
+            selected_icon: self.instance_editor.selected_icon.as_deref(),
+            hovered_loader: self.instance_editor.hovered_loader.as_deref(),
+            loader: &self.instance_editor.loader,
+            mc_version: &self.instance_editor.mc_version,
+            loader_version: &self.instance_editor.loader_version,
+            mc_select: &self.instance_editor.mc_select,
+            loader_select: &self.instance_editor.loader_select,
+            versions_loading,
+            versions_error: self.instance_editor.versions_error.as_deref(),
+            version_installed,
+            repairing: self.instance_editor.repairing,
+            use_overrides: self.instance_editor.use_overrides,
+            java_select: &self.instance_editor.java_select,
+            jvm_args: &self.instance_editor.jvm_args,
+            min_mem: &self.instance_editor.min_mem,
+            max_mem: &self.instance_editor.max_mem,
+            saving: self.instance_editor.saving,
+            version_valid: self.instance_editor_version_valid(),
+            sections: self.instance_editor.sections,
+            options_profile_select: &self.instance_editor.options_profile_select,
+            options_auto_apply: self.instance_editor.options_auto_apply,
+            options_busy: self.instance_editor.options_busy,
+            options_running: running,
+            options_has_profile: !self.instance_editor.options_profile_id.is_empty(),
+            options_show_save_form: self.instance_editor.options_show_save_form,
+            options_new_name: &self.instance_editor.options_new_name,
+            jar_loading: self.instance_editor.jar_loading,
+            jar_working: self.instance_editor.jar_working,
+            jar_error: self.instance_editor.jar_error.as_deref(),
+            jar_config: self.instance_editor.jar_config.as_ref(),
+            instance_running: running,
+            error: self.instance_editor.error.as_deref(),
+        };
+        let handlers = crate::views::instance_drawer::InstanceDrawerHandlers {
+            on_close: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |app, cx| app.close_instance_drawer(cx));
+                })
+            },
+            on_toggle_section: {
+                let entity = entity.clone();
+                Rc::new(move |index, _window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_toggle_section(index, cx));
+                })
+            },
+            on_select_icon: {
+                let entity = entity.clone();
+                Rc::new(move |icon, _window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_select_icon(icon, cx));
+                })
+            },
+            on_upload_icon: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_upload_icon(cx));
+                })
+            },
+            on_select_loader: {
+                let entity = entity.clone();
+                Rc::new(move |loader, _window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_select_loader(loader, cx));
+                })
+            },
+            on_hover_loader: {
+                let entity = entity.clone();
+                Rc::new(move |loader, hovered, _window, cx| {
+                    entity.update(cx, |app, cx| {
+                        app.instance_editor_set_hovered_loader(loader, hovered, cx)
+                    });
+                })
+            },
+            on_repair: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_repair(cx));
+                })
+            },
+            on_toggle_overrides: {
+                let entity = entity.clone();
+                Rc::new(move |value, _window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_set_overrides(value, cx));
+                })
+            },
+            on_java_change: {
+                let entity = entity.clone();
+                Rc::new(move |value, _window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_java_change(value, cx));
+                })
+            },
+            on_min_mem_step: {
+                let entity = entity.clone();
+                Rc::new(move |delta, _window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_step_min_mem(delta, cx));
+                })
+            },
+            on_max_mem_step: {
+                let entity = entity.clone();
+                Rc::new(move |delta, _window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_step_max_mem(delta, cx));
+                })
+            },
+            on_options_auto_apply: {
+                let entity = entity.clone();
+                Rc::new(move |value, _window, cx| {
+                    entity.update(cx, |app, cx| {
+                        app.instance_editor_set_options_auto_apply(value, cx)
+                    });
+                })
+            },
+            on_options_apply_now: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_options_apply_now(cx));
+                })
+            },
+            on_options_start_save: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_options_start_save(cx));
+                })
+            },
+            on_options_cancel_save: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_options_cancel_save(cx));
+                })
+            },
+            on_options_save_current: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_options_save_current(cx));
+                })
+            },
+            on_jar_retry: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_load_jar(cx));
+                })
+            },
+            on_jar_add: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_jar_add(cx));
+                })
+            },
+            on_jar_replace: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_jar_replace(cx));
+                })
+            },
+            on_jar_restore: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_jar_restore(cx));
+                })
+            },
+            on_jar_toggle: {
+                let entity = entity.clone();
+                Rc::new(move |file, enabled, _window, cx| {
+                    entity.update(cx, |app, cx| {
+                        app.instance_editor_jar_toggle(file, enabled, cx)
+                    });
+                })
+            },
+            on_jar_move: {
+                let entity = entity.clone();
+                Rc::new(move |file, offset, _window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_jar_move(file, offset, cx));
+                })
+            },
+            on_jar_remove: {
+                let entity = entity.clone();
+                Rc::new(move |file, _window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_jar_remove(file, cx));
+                })
+            },
+            on_save: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |app, cx| app.instance_editor_save(cx));
+                })
+            },
+        };
+        let content = crate::views::instance_drawer::render(&self.tokens, &state, &handlers);
+        render_drawer(
+            &self.tokens,
+            &self.instance_drawer,
+            &drawer_handlers,
+            viewport_width,
+            viewport_height,
+            content,
+        )
+    }
+
     fn on_launch_event(&mut self, event: LaunchEvent, cx: &mut Context<Self>) {
         match event {
             LaunchEvent::Started => {
@@ -5944,20 +7411,14 @@ impl Render for CubicApp {
         };
         let on_edit_instance: Rc<dyn Fn(String, &mut Window, &mut App)> = {
             let entity = entity.clone();
-            Rc::new(move |uuid, _window, cx| {
-                entity.update(cx, |app, cx| app.open_edit_modal(uuid, cx));
+            Rc::new(move |uuid, window, cx| {
+                entity.update(cx, |app, cx| app.open_instance_editor(uuid, window, cx));
             })
         };
         let on_pin_instance: Rc<dyn Fn(String, bool, &mut Window, &mut App)> = {
             let entity = entity.clone();
             Rc::new(move |uuid, pinned, _window, cx| {
                 entity.update(cx, |app, cx| app.toggle_instance_pin(uuid, pinned, cx));
-            })
-        };
-        let on_refresh_instances: sidebar::ClickHandler = {
-            let entity = entity.clone();
-            Rc::new(move |_event, _window, cx| {
-                entity.update(cx, |app, cx| app.refresh_instances(cx));
             })
         };
         let on_context: sidebar::ContextHandler = {
@@ -5974,7 +7435,6 @@ impl Render for CubicApp {
             on_delete: on_delete_instance,
             on_edit: on_edit_instance,
             on_pin: on_pin_instance,
-            on_refresh: on_refresh_instances,
             on_toggle_tools,
             on_toggle_downloads,
             on_toggle_compact,
@@ -6125,6 +7585,11 @@ impl Render for CubicApp {
             } else {
                 None
             },
+            worlds_view: if self.instance_section == "worlds" {
+                Some(self.worlds_view.clone())
+            } else {
+                None
+            },
         };
         let view_handlers = crate::views::instance_view::InstanceViewHandlers {
             on_nav_hover,
@@ -6270,6 +7735,9 @@ impl Render for CubicApp {
                 settings_element,
             )
         };
+
+        let instance_drawer_element =
+            self.render_instance_drawer_panel(cx, &entity, viewport_width, viewport_height);
 
         let create_modal = if self.create_modal_open {
             let local_name_valid = !self.local_pack_name_value.trim().is_empty()
@@ -6632,58 +8100,6 @@ impl Render for CubicApp {
             )
         });
 
-        let edit_modal = self.edit_target.as_ref().map(|(_, _, version)| {
-            let state = crate::views::edit_instance::EditInstanceState {
-                name: &self.edit_name,
-                version,
-                icon: self.edit_icon.as_deref(),
-                busy: self.edit_busy,
-                error: self.edit_error.as_deref(),
-            };
-            let handlers = crate::views::edit_instance::EditInstanceHandlers {
-                on_cancel: {
-                    let entity = entity.clone();
-                    Rc::new(move |_window, cx| {
-                        entity.update(cx, |app, cx| app.close_edit_modal(cx));
-                    })
-                },
-                on_save: {
-                    let entity = entity.clone();
-                    Rc::new(move |_window, cx| {
-                        entity.update(cx, |app, cx| app.save_edit_instance(cx));
-                    })
-                },
-                on_duplicate: {
-                    let entity = entity.clone();
-                    Rc::new(move |_window, cx| {
-                        entity.update(cx, |app, cx| app.duplicate_edit_instance(cx));
-                    })
-                },
-                on_export: {
-                    let entity = entity.clone();
-                    Rc::new(move |_window, cx| {
-                        entity.update(cx, |app, cx| app.export_edit_instance(cx));
-                    })
-                },
-                on_upload_icon: {
-                    let entity = entity.clone();
-                    Rc::new(move |_window, cx| {
-                        entity.update(cx, |app, cx| app.upload_edit_icon(cx));
-                    })
-                },
-                on_select_icon: {
-                    let entity = entity.clone();
-                    Rc::new(move |icon, _window, cx| {
-                        entity.update(cx, |app, cx| {
-                            app.edit_icon = icon;
-                            cx.notify();
-                        });
-                    })
-                },
-            };
-            crate::views::edit_instance::render(&self.tokens, &state, &handlers)
-        });
-
         let modpack_update_modal = if self.modpack_update_open {
             let has_remote = self.modpack_pack.as_ref().is_some_and(|pack| {
                 pack.source != "local"
@@ -6827,8 +8243,10 @@ impl Render for CubicApp {
                 on_edit: {
                     let entity = entity.clone();
                     let uuid = uuid.clone();
-                    Rc::new(move |_window, cx| {
-                        entity.update(cx, |app, cx| app.open_edit_modal(uuid.clone(), cx));
+                    Rc::new(move |window, cx| {
+                        entity.update(cx, |app, cx| {
+                            app.open_instance_editor(uuid.clone(), window, cx)
+                        });
                     })
                 },
                 on_open_folder: {
@@ -6871,6 +8289,16 @@ impl Render for CubicApp {
             .bg(self.tokens.bg_main)
             .text_color(self.tokens.text_primary)
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if this.instance_drawer.dragging {
+                    let height = f32::from(window.viewport_size().height);
+                    this.instance_drawer.handle_drag_move(
+                        f32::from(event.position.x),
+                        f32::from(event.position.y),
+                        height,
+                    );
+                    cx.notify();
+                    return;
+                }
                 if this.drawer.dragging {
                     let height = f32::from(window.viewport_size().height);
                     this.drawer.handle_drag_move(
@@ -6929,6 +8357,20 @@ impl Render for CubicApp {
                         cx.notify();
                         return;
                     }
+                    if this.instance_drawer.dragging {
+                        let height = f32::from(window.viewport_size().height);
+                        let should_close = this.instance_drawer.handle_drag_end(
+                            f32::from(event.position.x),
+                            f32::from(event.position.y),
+                            height,
+                        );
+                        if should_close {
+                            this.instance_drawer.close_drawer();
+                        }
+                        this.animate_instance_drawer(cx);
+                        cx.notify();
+                        return;
+                    }
                     if !this.sidebar.dragging {
                         return;
                     }
@@ -6960,8 +8402,8 @@ impl Render for CubicApp {
                 toggle_compact,
             ))
             .when_some(drawer_element, |this, drawer| this.child(drawer))
+            .when_some(instance_drawer_element, |this, drawer| this.child(drawer))
             .when_some(create_modal, |this, modal| this.child(modal))
-            .when_some(edit_modal, |this, modal| this.child(modal))
             .when_some(delete_modal, |this, modal| this.child(modal))
             .when_some(modpack_update_modal, |this, modal| this.child(modal))
             .when_some(context_menu, |this, menu| this.child(menu))
@@ -7062,15 +8504,6 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             })
                         })
                     };
-                    let edit_name = cx.new(|cx| {
-                        TextInput::new(
-                            cx,
-                            tokens.clone(),
-                            "edit-instance-name",
-                            "Nombre de la instancia",
-                            "",
-                        )
-                    });
                     let modrinth_query_change: Rc<
                         RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
                     > = Rc::new(RefCell::new(None));
@@ -7308,6 +8741,173 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                                 })
                         })
                     };
+                    let instance_editor_name = cx.new(|cx| {
+                        TextInput::new(
+                            cx,
+                            tokens.clone(),
+                            "instance-editor-name",
+                            "Mi instancia",
+                            "",
+                        )
+                    });
+                    let instance_editor_mc_change: Rc<
+                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
+                    > = Rc::new(RefCell::new(None));
+                    let instance_editor_mc_select = {
+                        let callback = instance_editor_mc_change.clone();
+                        cx.new(|cx| {
+                            Select::new(
+                                cx,
+                                tokens.clone(),
+                                "instance-editor-mc-version",
+                                "",
+                                Vec::new(),
+                            )
+                            .placeholder("Seleccionar versión de Minecraft")
+                            .loading_placeholder("Cargando...")
+                            .dense(true)
+                            .joined_left()
+                            .disabled(true)
+                            .on_change(move |value, window, cx| {
+                                if let Some(handler) = callback.borrow().as_ref() {
+                                    handler(value.to_string(), window, cx);
+                                }
+                            })
+                        })
+                    };
+                    let instance_editor_loader_change: Rc<
+                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
+                    > = Rc::new(RefCell::new(None));
+                    let instance_editor_loader_select = {
+                        let callback = instance_editor_loader_change.clone();
+                        cx.new(|cx| {
+                            Select::new(
+                                cx,
+                                tokens.clone(),
+                                "instance-editor-loader-version",
+                                "",
+                                Vec::new(),
+                            )
+                            .placeholder("Seleccionar versión del loader")
+                            .loading_placeholder("Cargando...")
+                            .dense(true)
+                            .joined_right()
+                            .disabled(true)
+                            .on_change(move |value, window, cx| {
+                                if let Some(handler) = callback.borrow().as_ref() {
+                                    handler(value.to_string(), window, cx);
+                                }
+                            })
+                        })
+                    };
+                    let instance_editor_java_change: Rc<
+                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
+                    > = Rc::new(RefCell::new(None));
+                    let instance_editor_java_select = {
+                        let callback = instance_editor_java_change.clone();
+                        cx.new(|cx| {
+                            Select::new(
+                                cx,
+                                tokens.clone(),
+                                "instance-editor-java",
+                                "default",
+                                vec![
+                                    SelectOption::new("default", "Default").badge("Recomendado"),
+                                    SelectOption::new("8", "Java 8"),
+                                    SelectOption::new("17", "Java 17"),
+                                    SelectOption::new("21", "Java 21"),
+                                    SelectOption::new("25", "Java 25"),
+                                ],
+                            )
+                            .placeholder("Versión de Java")
+                            .disabled(true)
+                            .on_change(move |value, window, cx| {
+                                if let Some(handler) = callback.borrow().as_ref() {
+                                    handler(value.to_string(), window, cx);
+                                }
+                            })
+                        })
+                    };
+                    let instance_editor_jvm_args = cx.new(|cx| {
+                        TextArea::new(
+                            cx,
+                            tokens.clone(),
+                            "instance-editor-jvm-args",
+                            "-XX:+UseG1GC -Dsun.rmi.dgc.server.gcInterval=...",
+                            "",
+                        )
+                    });
+                    let instance_editor_min_mem_change: Rc<
+                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
+                    > = Rc::new(RefCell::new(None));
+                    let instance_editor_min_mem = {
+                        let callback = instance_editor_min_mem_change.clone();
+                        cx.new(|cx| {
+                            TextInput::new(cx, tokens.clone(), "instance-editor-min-mem", "1", "1")
+                                .align_center()
+                                .on_change(move |value, window, cx| {
+                                    if let Some(handler) = callback.borrow().as_ref() {
+                                        handler(value.to_string(), window, cx);
+                                    }
+                                })
+                        })
+                    };
+                    let instance_editor_max_mem_change: Rc<
+                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
+                    > = Rc::new(RefCell::new(None));
+                    let instance_editor_max_mem = {
+                        let callback = instance_editor_max_mem_change.clone();
+                        cx.new(|cx| {
+                            TextInput::new(cx, tokens.clone(), "instance-editor-max-mem", "2", "2")
+                                .align_center()
+                                .on_change(move |value, window, cx| {
+                                    if let Some(handler) = callback.borrow().as_ref() {
+                                        handler(value.to_string(), window, cx);
+                                    }
+                                })
+                        })
+                    };
+                    let instance_editor_options_profile_change: Rc<
+                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
+                    > = Rc::new(RefCell::new(None));
+                    let instance_editor_options_profile_select = {
+                        let callback = instance_editor_options_profile_change.clone();
+                        cx.new(|cx| {
+                            Select::new(
+                                cx,
+                                tokens.clone(),
+                                "instance-editor-options-profile",
+                                "",
+                                Vec::new(),
+                            )
+                            .placeholder("Perfil")
+                            .on_change(move |value, window, cx| {
+                                if let Some(handler) = callback.borrow().as_ref() {
+                                    handler(value.to_string(), window, cx);
+                                }
+                            })
+                        })
+                    };
+                    let instance_editor_new_profile_change: Rc<
+                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
+                    > = Rc::new(RefCell::new(None));
+                    let instance_editor_new_profile = {
+                        let callback = instance_editor_new_profile_change.clone();
+                        cx.new(|cx| {
+                            TextInput::new(
+                                cx,
+                                tokens.clone(),
+                                "instance-editor-new-profile",
+                                "Nombre del nuevo perfil",
+                                "",
+                            )
+                            .on_change(move |value, window, cx| {
+                                if let Some(handler) = callback.borrow().as_ref() {
+                                    handler(value.to_string(), window, cx);
+                                }
+                            })
+                        })
+                    };
                     let mc_change: Rc<RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>> =
                         Rc::new(RefCell::new(None));
                     let loader_change: Rc<
@@ -7319,6 +8919,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             Select::new(cx, tokens.clone(), "create-instance-mc", "", Vec::new())
                                 .placeholder("Seleccionar versión de Minecraft")
                                 .loading_placeholder("Cargando...")
+                                .joined_left()
                                 .disabled(true)
                                 .on_change(move |value, window, cx| {
                                     if let Some(handler) = callback.borrow().as_ref() {
@@ -7339,6 +8940,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             )
                             .placeholder("Seleccionar versión del loader")
                             .loading_placeholder("Cargando...")
+                            .joined_right()
                             .disabled(true)
                             .on_change(move |value, window, cx| {
                                 if let Some(handler) = callback.borrow().as_ref() {
@@ -7349,6 +8951,15 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                     };
                     let servers_view = cx.new(|cx| {
                         ServersView::new(
+                            cx,
+                            tokens.clone(),
+                            String::new(),
+                            String::new(),
+                            String::new(),
+                        )
+                    });
+                    let worlds_view = cx.new(|cx| {
+                        WorldsView::new(
                             cx,
                             tokens.clone(),
                             String::new(),
@@ -7376,6 +8987,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         drawer: DrawerState::default(),
                         settings_view: settings_view.clone(),
                         servers_view: servers_view.clone(),
+                        worlds_view: worlds_view.clone(),
                         create_modal_open: false,
                         create_mode: "choose".to_string(),
                         create_name,
@@ -7457,11 +9069,6 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         delete_target: None,
                         delete_busy: false,
                         delete_error: None,
-                        edit_target: None,
-                        edit_name,
-                        edit_icon: None,
-                        edit_busy: false,
-                        edit_error: None,
                         session_uuid: None,
                         session_started: None,
                         session_base_playtime: 0,
@@ -7478,6 +9085,56 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             market_local_source_select,
                             market_version_select,
                         ),
+                        instance_drawer: DrawerState::default(),
+                        instance_editor: InstanceEditorState {
+                            uuid: String::new(),
+                            path: String::new(),
+                            name_input: instance_editor_name,
+                            selected_icon: None,
+                            loader: "vanilla".to_string(),
+                            mc_version: String::new(),
+                            loader_version: String::new(),
+                            mc_select: instance_editor_mc_select,
+                            loader_select: instance_editor_loader_select,
+                            mc_versions: Vec::new(),
+                            loader_versions: Vec::new(),
+                            mc_versions_loading: false,
+                            loader_versions_loading: false,
+                            versions_error: None,
+                            versions_gen: 0,
+                            loader_versions_gen: 0,
+                            repairing: false,
+                            use_overrides: false,
+                            java_select: instance_editor_java_select,
+                            java_version: "default".to_string(),
+                            jvm_args: instance_editor_jvm_args,
+                            min_mem: instance_editor_min_mem,
+                            max_mem: instance_editor_max_mem,
+                            min_mem_value: 1.0,
+                            max_mem_value: 2.0,
+                            saving: false,
+                            saving_gen: 0,
+                            sections: [true; 4],
+                            options_profile_select: instance_editor_options_profile_select,
+                            profiles: Vec::new(),
+                            options_profile_id: String::new(),
+                            options_auto_apply: false,
+                            options_busy: false,
+                            options_show_save_form: false,
+                            options_new_name: instance_editor_new_profile,
+                            options_new_name_value: String::new(),
+                            options_gen: 0,
+                            jar_config: None,
+                            jar_loading: false,
+                            jar_working: false,
+                            jar_error: None,
+                            jar_gen: 0,
+                            error: None,
+                            show_snapshots: false,
+                            show_alpha: false,
+                            hovered_loader: None,
+                            version_installed: false,
+                        },
                         modpack_pack: None,
                         modpack_loading: false,
                         modpack_changing: false,
@@ -7583,8 +9240,10 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         *market_sort_change.borrow_mut() =
                             Some(Rc::new(move |value, _window, cx| {
                                 if let Some(app) = weak.upgrade() {
-                                    app.update(cx, |app, cx| {
-                                        app.market_on_sort_change(value, cx);
+                                    cx.defer(move |cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.market_on_sort_change(value, cx);
+                                        });
                                     });
                                 }
                             }));
@@ -7594,8 +9253,10 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         *market_category_change.borrow_mut() =
                             Some(Rc::new(move |value, _window, cx| {
                                 if let Some(app) = weak.upgrade() {
-                                    app.update(cx, |app, cx| {
-                                        app.market_on_category_change(value, cx);
+                                    cx.defer(move |cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.market_on_category_change(value, cx);
+                                        });
                                     });
                                 }
                             }));
@@ -7605,8 +9266,10 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         *market_local_source_change.borrow_mut() =
                             Some(Rc::new(move |value, _window, cx| {
                                 if let Some(app) = weak.upgrade() {
-                                    app.update(cx, |app, cx| {
-                                        app.market_on_local_source_change(value, cx);
+                                    cx.defer(move |cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.market_on_local_source_change(value, cx);
+                                        });
                                     });
                                 }
                             }));
@@ -7616,8 +9279,95 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         *market_version_change.borrow_mut() =
                             Some(Rc::new(move |value, _window, cx| {
                                 if let Some(app) = weak.upgrade() {
+                                    cx.defer(move |cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.market_on_version_change(value, cx);
+                                        });
+                                    });
+                                }
+                            }));
+                    }
+                    {
+                        let weak = weak_view.clone();
+                        *instance_editor_mc_change.borrow_mut() =
+                            Some(Rc::new(move |value, _window, cx| {
+                                if let Some(app) = weak.upgrade() {
+                                    cx.defer(move |cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.instance_editor_select_mc(value, cx);
+                                        });
+                                    });
+                                }
+                            }));
+                    }
+                    {
+                        let weak = weak_view.clone();
+                        *instance_editor_loader_change.borrow_mut() =
+                            Some(Rc::new(move |value, _window, cx| {
+                                if let Some(app) = weak.upgrade() {
+                                    cx.defer(move |cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.instance_editor_select_loader_version(value, cx);
+                                        });
+                                    });
+                                }
+                            }));
+                    }
+                    {
+                        let weak = weak_view.clone();
+                        *instance_editor_java_change.borrow_mut() =
+                            Some(Rc::new(move |value, _window, cx| {
+                                if let Some(app) = weak.upgrade() {
+                                    cx.defer(move |cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.instance_editor_java_change(value, cx);
+                                        });
+                                    });
+                                }
+                            }));
+                    }
+                    {
+                        let weak = weak_view.clone();
+                        *instance_editor_min_mem_change.borrow_mut() =
+                            Some(Rc::new(move |value, _window, cx| {
+                                if let Some(app) = weak.upgrade() {
                                     app.update(cx, |app, cx| {
-                                        app.market_on_version_change(value, cx);
+                                        app.instance_editor_min_mem_input(value, cx);
+                                    });
+                                }
+                            }));
+                    }
+                    {
+                        let weak = weak_view.clone();
+                        *instance_editor_max_mem_change.borrow_mut() =
+                            Some(Rc::new(move |value, _window, cx| {
+                                if let Some(app) = weak.upgrade() {
+                                    app.update(cx, |app, cx| {
+                                        app.instance_editor_max_mem_input(value, cx);
+                                    });
+                                }
+                            }));
+                    }
+                    {
+                        let weak = weak_view.clone();
+                        *instance_editor_options_profile_change.borrow_mut() =
+                            Some(Rc::new(move |value, _window, cx| {
+                                if let Some(app) = weak.upgrade() {
+                                    cx.defer(move |cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.instance_editor_options_profile_change(value, cx);
+                                        });
+                                    });
+                                }
+                            }));
+                    }
+                    {
+                        let weak = weak_view.clone();
+                        *instance_editor_new_profile_change.borrow_mut() =
+                            Some(Rc::new(move |value, _window, cx| {
+                                if let Some(app) = weak.upgrade() {
+                                    app.update(cx, |app, cx| {
+                                        app.instance_editor_new_profile_change(value, cx);
                                     });
                                 }
                             }));
@@ -7688,6 +9438,13 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                     view.update(cx, |_, cx| {
                         cx.observe_window_bounds(window, |_, _, cx| cx.notify())
                             .detach();
+                        let mut instance_changes = crate::services::instances::watch_instances();
+                        cx.spawn(async move |this, cx| {
+                            while instance_changes.recv().await.is_some() {
+                                this.update(cx, |app, cx| app.refresh_instances(cx)).ok();
+                            }
+                        })
+                        .detach();
                         let mut downloads = crate::services::downloads::subscribe();
                         cx.spawn(async move |this, cx| {
                             while downloads.changed().await.is_ok() {
