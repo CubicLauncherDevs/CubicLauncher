@@ -4,12 +4,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::services::instances::{save_setting_bool, save_setting_value};
+use crate::services::java::{self, DEFAULT_JRE_VENDORS, JRE_VERSIONS, JreInfo, vendor_hint, vendor_label};
+use crate::services::tasks;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnimationExt, AnyElement, App, AppContext, Entity, InteractiveElement,
+    Animation, AnimationExt, AnyElement, App, AppContext, Entity, InteractiveElement,
     IntoElement, ParentElement, SharedString, SpringAnimation, SpringConfig,
-    StatefulInteractiveElement, Styled, Window, div, px, svg,
+    StatefulInteractiveElement, Styled, Window, div, percentage, px, svg,
 };
 
 use crate::components::input::{Checkbox, TextInput};
@@ -27,6 +29,20 @@ pub struct EnvVarData {
 
 pub type EnvVarMap = Rc<RefCell<HashMap<u64, EnvVarData>>>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum JreAction {
+    Installing,
+    Uninstalling,
+}
+
+pub struct JreCardState {
+    pub version: u8,
+    pub path: Entity<TextInput>,
+    pub vendor: Entity<Select>,
+    pub status: Option<JreInfo>,
+    pub action: Option<JreAction>,
+}
+
 pub struct SettingsState {
     pub tab: usize,
     pub sections: Vec<bool>,
@@ -42,9 +58,16 @@ pub struct SettingsState {
     pub env_rows: Vec<(u64, Entity<TextInput>, Entity<TextInput>)>,
     pub env_next_id: u64,
     pub saving: bool,
+    pub jre_managed: HashMap<u8, bool>,
+    pub jre_vendors: Rc<RefCell<HashMap<u8, String>>>,
+    pub jre_cards: HashMap<u8, JreCardState>,
+    pub jre_status_loaded: bool,
+    pub jre_vendors_loaded: bool,
+    pub jre_detecting: bool,
 }
 
 impl SettingsState {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         bools: HashMap<String, bool>,
         language: Entity<Select>,
@@ -57,6 +80,9 @@ impl SettingsState {
         env_vars: EnvVarMap,
         env_rows: Vec<(u64, Entity<TextInput>, Entity<TextInput>)>,
         env_next_id: u64,
+        jre_managed: HashMap<u8, bool>,
+        jre_vendors: Rc<RefCell<HashMap<u8, String>>>,
+        jre_cards: HashMap<u8, JreCardState>,
     ) -> Self {
         Self {
             tab: 0,
@@ -73,6 +99,12 @@ impl SettingsState {
             env_rows,
             env_next_id,
             saving: false,
+            jre_managed,
+            jre_vendors,
+            jre_cards,
+            jre_status_loaded: false,
+            jre_vendors_loaded: false,
+            jre_detecting: false,
         }
     }
 
@@ -94,6 +126,21 @@ pub struct SettingsHandlers {
     pub on_env_add: Rc<dyn Fn(&mut Window, &mut App)>,
     pub on_env_remove: Rc<dyn Fn(u64, &mut Window, &mut App)>,
     pub on_save: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_jre_managed: Rc<dyn Fn(u8, bool, &mut Window, &mut App)>,
+    pub on_jre_install: Rc<dyn Fn(u8, &mut Window, &mut App)>,
+    pub on_jre_uninstall: Rc<dyn Fn(u8, &mut Window, &mut App)>,
+    pub on_jre_detect: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+fn jre_vendor_options(vendors: &[String]) -> Vec<SelectOption> {
+    let mut options = vec![
+        SelectOption::new("auto", "Automático (recomendado)")
+            .subtitle("Usa Azul Zulu y Eclipse Temurin según su disponibilidad."),
+    ];
+    for id in vendors {
+        options.push(SelectOption::new(id.clone(), vendor_label(id)).subtitle(vendor_hint(id)));
+    }
+    options
 }
 
 pub fn persist_env_vars(env_vars: &EnvVarMap) {
@@ -732,8 +779,8 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
 }
 
 fn open_url(url: &'static str) {
-    std::thread::spawn(move || {
-        if let Err(error) = open::that(url) {
+    crate::services::tasks::spawn_blocking(move || {
+        if let Err(error) = open::that_detached(url) {
             eprintln!("No se pudo abrir {url}: {error}");
         }
     });
@@ -1143,47 +1190,322 @@ fn advanced_content(
         .into_any_element()
 }
 
-fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers) -> AnyElement {
-    let runtime_card = |major: u8| {
+fn jre_spinner(id: impl Into<gpui::ElementId> + 'static, color: gpui::Hsla) -> AnyElement {
+    svg()
+        .path("icons/ui/loader.svg")
+        .size(px(12.0))
+        .text_color(color)
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(700)).repeat_synced(),
+            |svg, delta| {
+                svg.with_transformation(gpui::Transformation::rotate(percentage(delta)))
+            },
+        )
+        .into_any_element()
+}
+
+fn jre_card(
+    tokens: &Tokens,
+    state: &JreCardState,
+    version: u8,
+    managed: bool,
+    vendor: &str,
+    handlers: &SettingsHandlers,
+) -> AnyElement {
+    let version_index = version as usize;
+    let managed_handler = handlers.on_jre_managed.clone();
+    let external_handler = handlers.on_jre_managed.clone();
+    let toggle_button = move |id: (&'static str, usize),
+                              label: &'static str,
+                              active: bool,
+                              handler: Rc<dyn Fn(u8, bool, &mut Window, &mut App)>,
+                              value: bool| {
         div()
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .gap(px(6.0))
-            .p(px(10.0))
-            .mb(px(8.0))
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .id(id)
+            .px(px(10.0))
+            .py(px(4.0))
             .rounded(tokens.radius_sm)
             .border_1()
-            .border_color(tokens.border)
-            .bg(tokens.bg_input)
-            .child(
+            .border_color(if active { tokens.accent } else { tokens.border })
+            .bg(if active {
+                tokens.accent
+            } else {
+                tokens.bg_input
+            })
+            .text_size(px(11.2))
+            .font(tokens.font(gpui::FontWeight(600.0)))
+            .text_color(if active {
+                tokens.accent_text
+            } else {
+                tokens.text_secondary
+            })
+            .cursor_pointer()
+            .hover(|style| {
+                if active {
+                    style
+                } else {
+                    style.text_color(tokens.text_primary)
+                }
+            })
+            .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                cx.stop_propagation();
+                handler(version, value, window, cx);
+            })
+            .child(label)
+            .into_any_element()
+    };
+
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .mb(px(10.0))
+        .child(
+            div()
+                .text_size(px(14.4))
+                .font(tokens.font(gpui::FontWeight(600.0)))
+                .text_color(tokens.text_primary)
+                .child(format!("Java {version}")),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .child(toggle_button(
+                    ("jre-managed", version_index),
+                    "Administrado",
+                    managed,
+                    managed_handler,
+                    true,
+                ))
+                .child(toggle_button(
+                    ("jre-external", version_index),
+                    "Externo",
+                    !managed,
+                    external_handler,
+                    false,
+                )),
+        );
+
+    let body: AnyElement = if managed {
+        let status_area: AnyElement = match &state.status {
+            None => div()
+                .text_size(px(12.8))
+                .text_color(tokens.text_muted)
+                .child("...")
+                .into_any_element(),
+            Some(status) if status.installed => {
+                let mut version_text = format!(
+                    "Versión instalada: {}",
+                    status.java_version.as_deref().unwrap_or("?")
+                );
+                if let Some(vendor_id) = status.vendor.as_deref() {
+                    version_text.push_str(&format!(" · Proveedor: {}", vendor_label(vendor_id)));
+                }
+                let uninstalling = state.action == Some(JreAction::Uninstalling);
+                let uninstall_handler = handlers.on_jre_uninstall.clone();
+                let uninstall_button = div()
+                    .id(("jre-uninstall", version_index))
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(6.0))
+                    .whitespace_nowrap()
+                    .px(px(12.0))
+                    .py(px(4.0))
+                    .rounded(tokens.radius_sm)
+                    .border_1()
+                    .border_color(tokens.error_rgb.with_alpha(0.2))
+                    .bg(tokens.error_rgb.with_alpha(0.1))
+                    .text_size(px(12.0))
+                    .font(tokens.font(gpui::FontWeight(600.0)))
+                    .text_color(tokens.error)
+                    .when(uninstalling, |this| {
+                        this.opacity(0.5).cursor_not_allowed()
+                    })
+                    .when(!uninstalling, |this| {
+                        this.cursor_pointer()
+                            .hover(|style| style.bg(tokens.error).text_color(tokens.accent_text))
+                            .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                                cx.stop_propagation();
+                                uninstall_handler(version, window, cx);
+                            })
+                    })
+                    .when(uninstalling, |this| {
+                        this.child(jre_spinner(
+                            ("jre-spinner-uninstall", version_index),
+                            tokens.error,
+                        ))
+                        .child("Desinstalando...")
+                    })
+                    .when(!uninstalling, |this| this.child("Desinstalar"));
+
+                let vendor_mismatch = vendor != "auto"
+                    && status
+                        .vendor
+                        .as_deref()
+                        .is_some_and(|installed| !installed.is_empty() && installed != vendor);
+
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_size(px(12.8))
+                                    .text_color(tokens.success)
+                                    .child(version_text),
+                            )
+                            .child(uninstall_button),
+                    )
+                    .when(status.vulnerable, |this| {
+                        this.child(
+                            div()
+                                .mt(px(6.0))
+                                .text_size(px(12.0))
+                                .text_color(tokens.error)
+                                .child("Afectado por CVE-2026-114938. Desinstala y vuelve a instalar para obtener un build corregido."),
+                        )
+                    })
+                    .when(vendor_mismatch, |this| {
+                        this.child(
+                            div()
+                                .mt(px(6.0))
+                                .text_size(px(12.0))
+                                .text_color(tokens.text_muted)
+                                .child(format!(
+                                    "Desinstala y vuelve a instalar para usar {}.",
+                                    vendor_label(vendor)
+                                )),
+                        )
+                    })
+                    .into_any_element()
+            }
+            Some(_) => {
+                let installing = state.action == Some(JreAction::Installing);
+                let install_handler = handlers.on_jre_install.clone();
+                let install_button = div()
+                    .id(("jre-install", version_index))
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(6.0))
+                    .whitespace_nowrap()
+                    .px(px(14.0))
+                    .py(px(5.0))
+                    .rounded(tokens.radius_sm)
+                    .bg(tokens.accent)
+                    .text_size(px(12.0))
+                    .font(tokens.font(gpui::FontWeight(600.0)))
+                    .text_color(tokens.accent_text)
+                    .when(installing, |this| {
+                        this.opacity(0.5).cursor_not_allowed()
+                    })
+                    .when(!installing, |this| {
+                        this.cursor_pointer()
+                            .hover(|style| style.opacity(0.85))
+                            .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                                cx.stop_propagation();
+                                install_handler(version, window, cx);
+                            })
+                    })
+                    .when(installing, |this| {
+                        this.child(jre_spinner(
+                            ("jre-spinner-install", version_index),
+                            tokens.accent_text,
+                        ))
+                        .child("Instalando...")
+                    })
+                    .when(!installing, |this| this.child("Instalar"));
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(px(12.0))
-                            .font(tokens.font(gpui::FontWeight(600.0)))
-                            .text_color(tokens.text_primary)
-                            .child(format!("Java {major}")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(tokens.text_muted)
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(12.8))
+                            .text_color(tokens.text_secondary)
                             .child("No instalado"),
-                    ),
-            )
+                    )
+                    .child(install_button)
+                    .into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .pt(px(4.0))
             .child(
                 div()
-                    .text_size(px(10.5))
-                    .text_color(tokens.text_secondary)
-                    .child(format!("Ruta de Java {major}")),
+                    .w_full()
+                    .flex_shrink_0()
+                    .mb(px(10.0))
+                    .child(state.vendor.clone()),
             )
+            .child(status_area)
+            .into_any_element()
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .pt(px(4.0))
+            .child(
+                div()
+                    .mb(px(6.0))
+                    .text_size(px(12.8))
+                    .text_color(tokens.text_secondary)
+                    .child(format!("Ruta de Java {version}")),
+            )
+            .child(state.path.clone())
             .into_any_element()
     };
+
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .flex_shrink_0()
+        .p(px(12.0))
+        .mb(px(10.0))
+        .min_h(px(60.0))
+        .rounded(tokens.radius_sm)
+        .border_1()
+        .border_color(tokens.border)
+        .bg(tokens.bg_card)
+        .shadow(vec![tokens.shadow_sm.to_box_shadow()])
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(header)
+        .child(body)
+        .into_any_element()
+}
+
+fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers) -> AnyElement {
+    let cards = JRE_VERSIONS.into_iter().filter_map(|version| {
+        let card = state.jre_cards.get(&version)?;
+        let managed = state.jre_managed.get(&version).copied().unwrap_or(true);
+        let vendor = state
+            .jre_vendors
+            .borrow()
+            .get(&version)
+            .cloned()
+            .unwrap_or_else(|| "auto".to_string());
+        Some(jre_card(tokens, card, version, managed, &vendor, handlers))
+    });
+
+    let detect_handler = handlers.on_jre_detect.clone();
+    let detecting = state.jre_detecting;
 
     section_group(
         tokens,
@@ -1195,33 +1517,71 @@ fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers)
                 "Entornos Java (Runtimes)",
                 state.sections[13],
                 handlers,
-                420.0,
+                1100.0,
                 div()
                     .flex()
                     .flex_col()
-                    .child(runtime_card(8))
-                    .child(runtime_card(17))
-                    .child(runtime_card(21))
-                    .child(runtime_card(25))
+                    .children(cards)
                     .child(
                         div()
-                            .mt(px(4.0))
+                            .mt(px(12.0))
                             .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .px(px(12.0))
-                            .py(px(6.0))
-                            .rounded(tokens.radius_sm)
-                            .border_1()
-                            .border_color(tokens.border)
-                            .bg(tokens.bg_input)
+                            .child(
+                                div()
+                                    .id("jre-detect")
+                                    .flex()
+                                    .px(px(12.0))
+                                    .py(px(6.0))
+                                    .rounded(tokens.radius_sm)
+                                    .border_1()
+                                    .border_color(tokens.border)
+                                    .bg(tokens.bg_input)
+                                    .text_size(px(11.2))
+                                    .font(tokens.font(gpui::FontWeight(600.0)))
+                                    .text_color(tokens.text_secondary)
+                                    .when(detecting, |this| {
+                                        this.opacity(0.5).cursor_not_allowed()
+                                    })
+                                    .when(!detecting, |this| {
+                                        this.cursor_pointer()
+                                            .hover(|style| {
+                                                style
+                                                    .text_color(tokens.text_primary)
+                                                    .border_color(tokens.text_muted)
+                                            })
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Left,
+                                                move |_event, window, cx| {
+                                                    cx.stop_propagation();
+                                                    detect_handler(window, cx);
+                                                },
+                                            )
+                                    })
+                                    .child("Detectar Rutas"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .mt(px(12.0))
+                            .w_full()
+                            .text_center()
                             .text_size(px(11.2))
-                            .font(tokens.font(gpui::FontWeight(600.0)))
+                            .text_color(tokens.text_muted)
+                            .opacity(0.7)
+                            .child("Runtimes de Java proporcionados por Azul, Eclipse Temurin, BellSoft y GraalVM mediante foojay."),
+                    )
+                    .child(
+                        div()
+                            .mt(px(8.0))
+                            .text_size(px(12.0))
                             .text_color(tokens.text_secondary)
                             .cursor_pointer()
                             .hover(|style| style.text_color(tokens.text_primary))
-                            .child("Detectar Rutas"),
+                            .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
+                                cx.stop_propagation();
+                                open_url("https://www.cubiclauncher.org/docs/java");
+                            })
+                            .child("No sabes que es Java? Revisa nuestra documentacion en https://cubiclauncher.org/docs/java"),
                     )
                     .into_any_element(),
             ),
@@ -1443,6 +1803,70 @@ impl SettingsView {
             .map(|id| id + 1)
             .unwrap_or(0);
 
+        let default_vendors: Vec<String> = DEFAULT_JRE_VENDORS
+            .iter()
+            .map(|vendor| vendor.to_string())
+            .collect();
+        let mut jre_managed = HashMap::new();
+        let jre_vendors: Rc<RefCell<HashMap<u8, String>>> = Rc::new(RefCell::new(HashMap::new()));
+        let mut jre_cards = HashMap::new();
+        for version in JRE_VERSIONS {
+            let managed = doc
+                .get(&format!("jre{version}_managed"))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
+            jre_managed.insert(version, managed);
+            let vendor_value = get_str(&format!("jre{version}_vendor"), "auto");
+            jre_vendors
+                .borrow_mut()
+                .insert(version, vendor_value.clone());
+            let path_key = format!("jre{version}_path");
+            let path_value = get_str(&path_key, "");
+            let path = cx.new(|cx| {
+                TextInput::new(
+                    cx,
+                    tokens.clone(),
+                    SharedString::from(format!("settings-jre-path-{version}")),
+                    "Ruta de Java",
+                    path_value,
+                )
+                .on_change(move |value, _window, _cx| {
+                    save_setting_value(&path_key, serde_json::Value::String(value.to_string()));
+                })
+            });
+            let vendor_key = format!("jre{version}_vendor");
+            let vendors_state = jre_vendors.clone();
+            let vendor = cx.new(|cx| {
+                Select::new(
+                    cx,
+                    tokens.clone(),
+                    SharedString::from(format!("settings-jre-vendor-{version}")),
+                    vendor_value,
+                    jre_vendor_options(&default_vendors),
+                )
+                .label("Proveedor de Java")
+                .compact(true)
+                .on_change(move |value, _window, _cx| {
+                    let value = value.to_string();
+                    vendors_state.borrow_mut().insert(version, value.clone());
+                    save_setting_value(
+                        &vendor_key,
+                        serde_json::Value::String(value.clone()),
+                    );
+                })
+            });
+            jre_cards.insert(
+                version,
+                JreCardState {
+                    version,
+                    path,
+                    vendor,
+                    status: None,
+                    action: None,
+                },
+            );
+        }
+
         let state = SettingsState::new(
             bools,
             language,
@@ -1455,6 +1879,9 @@ impl SettingsView {
             env_map,
             env_rows,
             env_next_id,
+            jre_managed,
+            jre_vendors,
+            jre_cards,
         );
         Self {
             tokens,
@@ -1466,6 +1893,90 @@ impl SettingsView {
 
     pub fn set_on_close(&mut self, handler: Rc<dyn Fn(&mut Window, &mut App)>) {
         self.on_close = Some(handler);
+    }
+
+    fn refresh_jre_statuses(&mut self, cx: &mut gpui::Context<Self>) {
+        let handle = tasks::spawn_blocking(java::detect_statuses);
+        cx.spawn(async move |this, cx| {
+            let statuses = handle.await.unwrap_or_default();
+            this.update(cx, |view, cx| {
+                for status in statuses {
+                    if let Some(card) = view.state.jre_cards.get_mut(&status.version) {
+                        card.status = Some(status);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn load_jre_vendors(&mut self, cx: &mut gpui::Context<Self>) {
+        let handle = tasks::spawn(async { java::available_vendors().await });
+        cx.spawn(async move |this, cx| {
+            let vendors = handle.await.unwrap_or_default();
+            this.update(cx, |view, cx| {
+                for version in JRE_VERSIONS {
+                    let defaults: Vec<String> = DEFAULT_JRE_VENDORS
+                        .iter()
+                        .map(|vendor| vendor.to_string())
+                        .collect();
+                    let available = vendors
+                        .get(&version)
+                        .filter(|list| !list.is_empty())
+                        .cloned()
+                        .unwrap_or(defaults);
+                    let selected = view
+                        .state
+                        .jre_vendors
+                        .borrow()
+                        .get(&version)
+                        .cloned()
+                        .unwrap_or_else(|| "auto".to_string());
+                    if let Some(card) = view.state.jre_cards.get_mut(&version) {
+                        card.vendor.update(cx, |select, cx| {
+                            select.set_options(jre_vendor_options(&available), cx);
+                            if selected != "auto" {
+                                select.set_value(selected, cx);
+                            }
+                        });
+                    }
+                }
+                view.state.jre_vendors_loaded = true;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn detect_jre_paths(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.state.jre_detecting {
+            return;
+        }
+        self.state.jre_detecting = true;
+        let handle = tasks::spawn_blocking(java::detect_system_paths);
+        cx.spawn(async move |this, cx| {
+            let paths = handle.await.unwrap_or_default();
+            this.update(cx, |view, cx| {
+                view.state.jre_detecting = false;
+                for (version, path) in paths {
+                    if let Some(card) = view.state.jre_cards.get_mut(&version) {
+                        card.path.update(cx, |input, cx| {
+                            input.set_value(path.clone(), cx);
+                        });
+                        save_setting_value(
+                            &format!("jre{version}_path"),
+                            serde_json::Value::String(path),
+                        );
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 
@@ -1487,6 +1998,15 @@ impl gpui::Render for SettingsView {
                 Rc::new(move |index, _event, _window, cx| {
                     entity.update(cx, |view, cx| {
                         view.state.tab = index;
+                        if index == 3 {
+                            if !view.state.jre_status_loaded {
+                                view.state.jre_status_loaded = true;
+                                view.refresh_jre_statuses(cx);
+                            }
+                            if !view.state.jre_vendors_loaded {
+                                view.load_jre_vendors(cx);
+                            }
+                        }
                         cx.notify();
                     });
                 })
@@ -1588,6 +2108,96 @@ impl gpui::Render for SettingsView {
                         });
                     })
                     .detach();
+                })
+            },
+            on_jre_managed: {
+                let entity = entity.clone();
+                Rc::new(move |version, managed, _window, cx| {
+                    entity.update(cx, |view, cx| {
+                        view.state.jre_managed.insert(version, managed);
+                        save_setting_bool(&format!("jre{version}_managed"), managed);
+                        cx.notify();
+                    });
+                })
+            },
+            on_jre_install: {
+                let entity = entity.clone();
+                Rc::new(move |version, _window, cx| {
+                    entity.update(cx, |view, cx| {
+                        let Some(card) = view.state.jre_cards.get_mut(&version) else {
+                            return;
+                        };
+                        if card.action.is_some() {
+                            return;
+                        }
+                        card.action = Some(JreAction::Installing);
+                        let vendor = view
+                            .state
+                            .jre_vendors
+                            .borrow()
+                            .get(&version)
+                            .cloned()
+                            .unwrap_or_else(|| "auto".to_string());
+                        cx.notify();
+                        let handle = tasks::spawn(async move {
+                            let preferred = (vendor != "auto").then_some(vendor);
+                            java::install(version, preferred).await
+                        });
+                        cx.spawn(async move |this, cx| {
+                            let result = handle.await;
+                            if let Ok(Err(error)) = &result {
+                                eprintln!("Error instalando Java {version}: {error}");
+                            }
+                            this.update(cx, |view, cx| {
+                                if let Some(card) = view.state.jre_cards.get_mut(&version) {
+                                    card.action = None;
+                                }
+                                view.refresh_jre_statuses(cx);
+                                cx.notify();
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    });
+                })
+            },
+            on_jre_uninstall: {
+                let entity = entity.clone();
+                Rc::new(move |version, _window, cx| {
+                    entity.update(cx, |view, cx| {
+                        let Some(card) = view.state.jre_cards.get_mut(&version) else {
+                            return;
+                        };
+                        if card.action.is_some() {
+                            return;
+                        }
+                        card.action = Some(JreAction::Uninstalling);
+                        cx.notify();
+                        let handle = tasks::spawn(async move { java::uninstall(version).await });
+                        cx.spawn(async move |this, cx| {
+                            let result = handle.await;
+                            if let Ok(Err(error)) = &result {
+                                eprintln!("Error desinstalando Java {version}: {error}");
+                            }
+                            this.update(cx, |view, cx| {
+                                if let Some(card) = view.state.jre_cards.get_mut(&version) {
+                                    card.action = None;
+                                }
+                                view.refresh_jre_statuses(cx);
+                                cx.notify();
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    });
+                })
+            },
+            on_jre_detect: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |view, cx| {
+                        view.detect_jre_paths(cx);
+                    });
                 })
             },
         };

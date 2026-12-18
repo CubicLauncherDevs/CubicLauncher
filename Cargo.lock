@@ -1629,6 +1629,7 @@ dependencies = [
  "image",
  "launchwerk",
  "open",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",

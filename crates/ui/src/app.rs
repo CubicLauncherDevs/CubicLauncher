@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -14,6 +15,9 @@ use crate::assets::Assets;
 use crate::components::drawer::{
     DrawerDirection, DrawerHandlers, DrawerState, render as render_drawer,
 };
+use crate::components::input::TextInput;
+use crate::components::select::{Select, SelectOption};
+use crate::services::versions::{self, McVersion};
 use crate::layouts::View;
 use crate::layouts::main_layout;
 use crate::layouts::sidebar::{
@@ -48,6 +52,25 @@ pub struct CubicApp {
     drawer: DrawerState,
     settings_view: Entity<SettingsView>,
     version: String,
+    create_modal_open: bool,
+    create_name: Entity<TextInput>,
+    create_mc_select: Entity<Select>,
+    create_loader_select: Entity<Select>,
+    create_loader: String,
+    create_mc: Option<String>,
+    create_loader_version: Option<String>,
+    create_versions: Vec<McVersion>,
+    create_show_snapshots: bool,
+    create_show_alpha: bool,
+    create_versions_loading: bool,
+    create_versions_loaded: bool,
+    create_loader_versions_loading: bool,
+    create_loader_versions_key: String,
+    create_busy: bool,
+    create_error: Option<String>,
+    delete_target: Option<(String, String, String)>,
+    delete_busy: bool,
+    delete_error: Option<String>,
 }
 
 impl CubicApp {
@@ -121,13 +144,394 @@ impl CubicApp {
         }
     }
 
-    fn open_settings(&mut self, cx: &mut Context<Self>) {
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.drawer.open {
             return;
         }
         self.drawer.open_drawer(DrawerDirection::Right, true);
+        let entity = cx.entity();
+        window.on_next_frame(move |_window, cx| {
+            entity.update(cx, |app, cx| {
+                app.drawer.start_open();
+                cx.notify();
+            });
+        });
         self.animate_drawer(cx);
         cx.notify();
+    }
+
+    fn open_create_modal(&mut self, cx: &mut Context<Self>) {
+        self.create_modal_open = true;
+        self.create_loader = "vanilla".to_string();
+        self.create_mc = None;
+        self.create_loader_version = None;
+        self.create_loader_versions_key.clear();
+        self.create_loader_versions_loading = false;
+        self.create_busy = false;
+        self.create_error = None;
+        self.create_name
+            .update(cx, |input, cx| input.set_value("", cx));
+        let saved = crate::services::instances::load_saved_settings();
+        self.create_show_snapshots = saved.get("show_snapshots").copied().unwrap_or(false);
+        self.create_show_alpha = saved.get("show_alpha").copied().unwrap_or(false);
+        self.create_loader_select.update(cx, |select, cx| {
+            select.set_value("", cx);
+            select.set_options(Vec::new(), cx);
+            select.set_loading(false, cx);
+            select.set_disabled(true, cx);
+            select.set_placeholder("No se necesita loader", cx);
+        });
+        if self.create_versions_loaded {
+            let versions = self.create_versions.clone();
+            self.apply_create_mc_options(versions, cx);
+        } else if !self.create_versions_loading {
+            self.load_create_versions(cx);
+        }
+        cx.notify();
+    }
+
+    fn close_create_modal(&mut self, cx: &mut Context<Self>) {
+        if self.create_busy {
+            return;
+        }
+        self.create_modal_open = false;
+        self.create_error = None;
+        cx.notify();
+    }
+
+    fn apply_create_mc_options(&mut self, versions: Vec<McVersion>, cx: &mut Context<Self>) {
+        self.create_versions = versions;
+        let filtered: Vec<&McVersion> = self
+            .create_versions
+            .iter()
+            .filter(|version| match version.version_type.as_str() {
+                "snapshot" => self.create_show_snapshots,
+                "old_alpha" | "old_beta" => self.create_show_alpha,
+                _ => true,
+            })
+            .collect();
+        let options: Vec<SelectOption> = filtered
+            .iter()
+            .map(|version| SelectOption::new(version.id.clone(), version.id.clone()))
+            .collect();
+        let first = filtered.first().map(|version| version.id.clone());
+        self.create_mc = first.clone();
+        self.create_loader_version = None;
+        self.create_mc_select.update(cx, |select, cx| {
+            select.set_loading(false, cx);
+            select.set_options(options, cx);
+            match first {
+                Some(id) => {
+                    select.set_disabled(false, cx);
+                    select.set_value(id, cx);
+                }
+                None => {
+                    select.set_disabled(true, cx);
+                    select.set_placeholder("No se encontraron versiones", cx);
+                }
+            }
+        });
+        self.load_create_loader_versions(cx);
+    }
+
+    fn load_create_versions(&mut self, cx: &mut Context<Self>) {
+        self.create_versions_loading = true;
+        self.create_error = None;
+        self.create_mc_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+            select.set_loading(true, cx);
+        });
+        let handle = crate::services::tasks::spawn(versions::fetch_vanilla_versions());
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                app.create_versions_loading = false;
+                match result {
+                    Ok(Ok(versions)) => {
+                        app.create_versions_loaded = true;
+                        app.apply_create_mc_options(versions, cx);
+                    }
+                    Ok(Err(error)) => {
+                        app.create_error = Some(error);
+                        app.create_mc_select.update(cx, |select, cx| {
+                            select.set_loading(false, cx);
+                            select.set_disabled(true, cx);
+                            select.set_placeholder("No se encontraron versiones", cx);
+                        });
+                    }
+                    Err(error) => {
+                        app.create_error = Some(error.to_string());
+                        app.create_mc_select.update(cx, |select, cx| {
+                            select.set_loading(false, cx);
+                            select.set_disabled(true, cx);
+                        });
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn select_create_loader(&mut self, loader: String, cx: &mut Context<Self>) {
+        if self.create_loader == loader {
+            return;
+        }
+        self.create_loader = loader.clone();
+        self.create_loader_version = None;
+        self.create_loader_versions_key.clear();
+        self.create_loader_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+            if loader == "vanilla" {
+                select.set_loading(false, cx);
+                select.set_disabled(true, cx);
+                select.set_placeholder("No se necesita loader", cx);
+            } else {
+                select.set_disabled(false, cx);
+                select.set_placeholder("Seleccionar versión del loader", cx);
+            }
+        });
+        self.load_create_loader_versions(cx);
+        cx.notify();
+    }
+
+    fn select_create_mc(&mut self, mc: String, cx: &mut Context<Self>) {
+        self.create_mc = Some(mc);
+        self.create_loader_version = None;
+        self.create_loader_versions_key.clear();
+        self.create_loader_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+        });
+        self.load_create_loader_versions(cx);
+        cx.notify();
+    }
+
+    fn load_create_loader_versions(&mut self, cx: &mut Context<Self>) {
+        if self.create_loader == "vanilla" {
+            return;
+        }
+        let Some(mc) = self.create_mc.clone() else {
+            return;
+        };
+        let loader = self.create_loader.clone();
+        let key = format!("{loader}:{mc}");
+        if self.create_loader_versions_key == key && self.create_loader_versions_loading {
+            return;
+        }
+        self.create_loader_versions_key = key.clone();
+        self.create_loader_versions_loading = true;
+        self.create_loader_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+            select.set_disabled(false, cx);
+            select.set_loading(true, cx);
+        });
+        let handle = crate::services::tasks::spawn(async move {
+            versions::fetch_loader_versions(&loader, &mc).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                if !app.create_modal_open || app.create_loader_versions_key != key {
+                    return;
+                }
+                app.create_loader_versions_loading = false;
+                match result {
+                    Ok(Ok(versions)) => {
+                        let first = versions.first().cloned();
+                        app.create_loader_version = first.clone();
+                        let options: Vec<SelectOption> = versions
+                            .into_iter()
+                            .map(|version| {
+                                SelectOption::new(version.clone(), version)
+                            })
+                            .collect();
+                        app.create_loader_select.update(cx, |select, cx| {
+                            select.set_loading(false, cx);
+                            select.set_options(options, cx);
+                            match first {
+                                Some(version) => {
+                                    select.set_disabled(false, cx);
+                                    select.set_value(version, cx);
+                                }
+                                None => {
+                                    select.set_disabled(true, cx);
+                                    select.set_placeholder("No se encontraron versiones", cx);
+                                }
+                            }
+                        });
+                    }
+                    Ok(Err(error)) => {
+                        app.create_error = Some(error);
+                        app.create_loader_select.update(cx, |select, cx| {
+                            select.set_loading(false, cx);
+                            select.set_disabled(true, cx);
+                        });
+                    }
+                    Err(error) => {
+                        app.create_error = Some(error.to_string());
+                        app.create_loader_select.update(cx, |select, cx| {
+                            select.set_loading(false, cx);
+                            select.set_disabled(true, cx);
+                        });
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn open_delete_modal(&mut self, uuid: String, cx: &mut Context<Self>) {
+        let Some(instance) = self.instances.iter().find(|instance| instance.uuid == uuid) else {
+            return;
+        };
+        self.delete_target = Some((
+            instance.uuid.clone(),
+            instance.name.clone(),
+            instance.path.clone(),
+        ));
+        self.delete_busy = false;
+        self.delete_error = None;
+        cx.notify();
+    }
+
+    fn close_delete_modal(&mut self, cx: &mut Context<Self>) {
+        if self.delete_busy {
+            return;
+        }
+        self.delete_target = None;
+        self.delete_error = None;
+        cx.notify();
+    }
+
+    fn confirm_delete_instance(&mut self, cx: &mut Context<Self>) {
+        if self.delete_busy {
+            return;
+        }
+        let Some((uuid, _, path)) = self.delete_target.clone() else {
+            return;
+        };
+        if self.selected_instance.as_deref() == Some(uuid.as_str())
+            && matches!(
+                self.launch_state,
+                LaunchStatus::Starting | LaunchStatus::Started
+            )
+        {
+            self.delete_error =
+                Some("No se puede eliminar una instancia mientras está en ejecución".to_string());
+            cx.notify();
+            return;
+        }
+        self.delete_busy = true;
+        self.delete_error = None;
+        cx.notify();
+        let handle = crate::services::tasks::spawn(
+            crate::services::instances::delete_instance(path),
+        );
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                app.delete_busy = false;
+                match result {
+                    Ok(Ok(())) => {
+                        app.instances.retain(|instance| instance.uuid != uuid);
+                        if app.selected_instance.as_deref() == Some(uuid.as_str()) {
+                            app.selected_instance = None;
+                            app.launch_state = LaunchStatus::Idle;
+                            app.kill_tx = None;
+                            app.last_log = None;
+                        }
+                        app.delete_target = None;
+                        app.delete_error = None;
+                    }
+                    Ok(Err(error)) => app.delete_error = Some(error),
+                    Err(error) => app.delete_error = Some(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn submit_create_instance(&mut self, cx: &mut Context<Self>) {
+        if self.create_busy {
+            return;
+        }
+        let name = self.create_name.read(cx).value().trim().to_string();
+        if let Err(message) = versions::validate_instance_name(&name) {
+            self.create_error = Some(message.to_string());
+            cx.notify();
+            return;
+        }
+        let Some(mc_version) = self.create_mc.clone() else {
+            self.create_error = Some("Selecciona una versión de Minecraft".to_string());
+            cx.notify();
+            return;
+        };
+        let loader = self.create_loader.clone();
+        let loader_version = self.create_loader_version.clone();
+        if loader != "vanilla" && loader_version.is_none() {
+            self.create_error = Some("Selecciona una versión del loader".to_string());
+            cx.notify();
+            return;
+        }
+        let version_id =
+            versions::final_version_id(&loader, &mc_version, loader_version.as_deref());
+        self.create_busy = true;
+        self.create_error = None;
+        cx.notify();
+        let handle = crate::services::tasks::spawn(versions::create_instance(name, version_id));
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            let created = match result {
+                Ok(Ok(instance)) => instance,
+                Ok(Err(error)) => {
+                    this.update(cx, |app, cx| {
+                        app.create_busy = false;
+                        app.create_error = Some(error);
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+                Err(error) => {
+                    this.update(cx, |app, cx| {
+                        app.create_busy = false;
+                        app.create_error = Some(error.to_string());
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+            };
+            this.update(cx, |app, cx| {
+                app.instances.push(created);
+                app.instances.sort_by(|a, b| {
+                    b.pinned
+                        .cmp(&a.pinned)
+                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                });
+                app.create_busy = false;
+                app.create_modal_open = false;
+                app.create_error = None;
+                cx.notify();
+            })
+            .ok();
+            crate::services::tasks::spawn(versions::install_version(
+                loader,
+                mc_version,
+                loader_version,
+            ));
+        })
+        .detach();
     }
 
     fn close_drawer(&mut self, cx: &mut Context<Self>) {
@@ -187,18 +591,16 @@ impl Render for CubicApp {
             this.select(View::Home, cx);
         });
 
-        let make_click = |view: View| {
-            let entity = entity.clone();
-            Rc::new(move |_event: &MouseDownEvent, _window: &mut Window, cx: &mut App| {
-                entity.update(cx, |app, cx| app.select(view, cx));
-            }) as sidebar::ClickHandler
-        };
-        let on_create = make_click(View::CreateInstance);
-        let on_versions = make_click(View::Versions);
-        let on_settings: sidebar::ClickHandler = {
+        let on_create: sidebar::ClickHandler = {
             let entity = entity.clone();
             Rc::new(move |_event: &MouseDownEvent, _window, cx| {
-                entity.update(cx, |app, cx| app.open_settings(cx));
+                entity.update(cx, |app, cx| app.open_create_modal(cx));
+            })
+        };
+        let on_settings: sidebar::ClickHandler = {
+            let entity = entity.clone();
+            Rc::new(move |_event: &MouseDownEvent, window, cx| {
+                entity.update(cx, |app, cx| app.open_settings(window, cx));
             })
         };
 
@@ -268,18 +670,25 @@ impl Render for CubicApp {
 
         let toggle_compact = on_toggle_compact.clone();
         let resize_start = on_resize_start.clone();
+        let on_delete_instance: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+            let entity = entity.clone();
+            Rc::new(move |uuid, _window, cx| {
+                entity.update(cx, |app, cx| app.open_delete_modal(uuid, cx));
+            })
+        };
         let handlers = SidebarHandlers {
             on_select,
             on_hover,
             on_create,
-            on_versions,
             on_settings,
+            on_delete: on_delete_instance,
             on_toggle_tools,
             on_toggle_downloads,
             on_toggle_compact,
             on_resize_start,
         };
 
+        let downloads = crate::services::downloads::snapshot();
         let sidebar_element = sidebar::render(
             &self.tokens,
             &self.sidebar,
@@ -288,6 +697,7 @@ impl Render for CubicApp {
             self.selected_instance.as_deref(),
             self.hovered_instance.as_deref(),
             &self.user,
+            &downloads,
             &handlers,
         );
 
@@ -318,12 +728,7 @@ impl Render for CubicApp {
             Rc::new(move |index, hovered, _window, cx| {
                 entity.update(cx, |app, cx| {
                     let next = if hovered { Some(index) } else { None };
-                    let current_matches = match (app.instance_action_hovered, next) {
-                        (Some(a), Some(b)) => a == b,
-                        (None, None) => true,
-                        _ => false,
-                    };
-                    if !current_matches {
+                    if app.instance_action_hovered != next {
                         app.instance_action_hovered = next;
                         cx.notify();
                     }
@@ -365,17 +770,35 @@ impl Render for CubicApp {
                 .and_then(|uuid| self.instances.iter().find(|inst| inst.uuid == uuid))
                 .map(|inst| inst.path.clone());
             Rc::new(move |sub_dir, _window, _cx| {
-                if let Some(path) = path.as_deref() {
-                    crate::services::instances::open_instance_dir(path, sub_dir);
+                if let Some(path) = path.clone() {
+                    crate::services::tasks::spawn_blocking(move || {
+                        crate::services::instances::open_instance_dir(&path, sub_dir);
+                    });
                 }
             })
         };
+        let download_progress = self
+            .selected_instance
+            .as_deref()
+            .and_then(|uuid| self.instances.iter().find(|inst| inst.uuid == uuid))
+            .and_then(|instance| {
+                let modpack_key = format!("modpack-{}", instance.uuid);
+                downloads
+                    .iter()
+                    .find(|item| {
+                        (item.key == instance.version || item.key == modpack_key)
+                            && !item.done
+                            && item.error.is_none()
+                    })
+                    .map(|item| item.progress)
+            });
         let view_state = crate::views::instance_view::InstanceViewState {
             nav_hovered: self.instance_nav_hovered,
             status_hovered: self.instance_status_hovered,
             action_hovered: self.instance_action_hovered,
             play_hovered: self.instance_play_hovered,
             play_pressed: self.instance_play_pressed,
+            download_progress,
             launch: self.launch_state.clone(),
             last_log: self.last_log.clone(),
         };
@@ -466,6 +889,72 @@ impl Render for CubicApp {
                 settings_element,
             )
         };
+
+        let create_modal = if self.create_modal_open {
+            let state = crate::views::create_instance::CreateInstanceState {
+                name: &self.create_name,
+                loader: &self.create_loader,
+                mc_select: &self.create_mc_select,
+                loader_select: &self.create_loader_select,
+                busy: self.create_busy,
+                error: self.create_error.as_deref(),
+            };
+            let handlers = crate::views::create_instance::CreateInstanceHandlers {
+                on_close: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |app, cx| app.close_create_modal(cx));
+                    })
+                },
+                on_select_loader: {
+                    let entity = entity.clone();
+                    Rc::new(move |loader, _window, cx| {
+                        entity.update(cx, |app, cx| app.select_create_loader(loader, cx));
+                    })
+                },
+                on_create: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |app, cx| app.submit_create_instance(cx));
+                    })
+                },
+            };
+            Some(crate::views::create_instance::render(
+                &self.tokens,
+                &state,
+                &handlers,
+                window.viewport_size(),
+            ))
+        } else {
+            None
+        };
+
+        let delete_modal = self
+            .delete_target
+            .as_ref()
+            .map(|(_, name, _)| {
+                let handlers = crate::views::delete_instance::DeleteInstanceHandlers {
+                    on_cancel: {
+                        let entity = entity.clone();
+                        Rc::new(move |_window, cx| {
+                            entity.update(cx, |app, cx| app.close_delete_modal(cx));
+                        })
+                    },
+                    on_confirm: {
+                        let entity = entity.clone();
+                        Rc::new(move |_window, cx| {
+                            entity.update(cx, |app, cx| app.confirm_delete_instance(cx));
+                        })
+                    },
+                };
+                crate::views::delete_instance::render(
+                    &self.tokens,
+                    name,
+                    self.delete_busy,
+                    self.delete_error.as_deref(),
+                    &handlers,
+                )
+            });
 
         div()
             .id("app-root")
@@ -564,6 +1053,8 @@ impl Render for CubicApp {
                 toggle_compact,
             ))
             .when_some(drawer_element, |this, drawer| this.child(drawer))
+            .when_some(create_modal, |this, modal| this.child(modal))
+            .when_some(delete_modal, |this, modal| this.child(modal))
     }
 }
 
@@ -635,6 +1126,61 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             saved_settings,
                         )
                     });
+                    let create_name = cx.new(|cx| {
+                        TextInput::new(
+                            cx,
+                            tokens.clone(),
+                            "create-instance-name",
+                            "Mi instancia",
+                            "",
+                        )
+                    });
+                    let mc_change: Rc<
+                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
+                    > = Rc::new(RefCell::new(None));
+                    let loader_change: Rc<
+                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
+                    > = Rc::new(RefCell::new(None));
+                    let create_mc_select = {
+                        let callback = mc_change.clone();
+                        cx.new(|cx| {
+                            Select::new(
+                                cx,
+                                tokens.clone(),
+                                "create-instance-mc",
+                                "",
+                                Vec::new(),
+                            )
+                            .placeholder("Seleccionar versión de Minecraft")
+                            .loading_placeholder("Cargando...")
+                            .disabled(true)
+                            .on_change(move |value, window, cx| {
+                                if let Some(handler) = callback.borrow().as_ref() {
+                                    handler(value.to_string(), window, cx);
+                                }
+                            })
+                        })
+                    };
+                    let create_loader_select = {
+                        let callback = loader_change.clone();
+                        cx.new(|cx| {
+                            Select::new(
+                                cx,
+                                tokens.clone(),
+                                "create-instance-loader-version",
+                                "",
+                                Vec::new(),
+                            )
+                            .placeholder("Seleccionar versión del loader")
+                            .loading_placeholder("Cargando...")
+                            .disabled(true)
+                            .on_change(move |value, window, cx| {
+                                if let Some(handler) = callback.borrow().as_ref() {
+                                    handler(value.to_string(), window, cx);
+                                }
+                            })
+                        })
+                    };
                     let view = cx.new(|_| CubicApp {
                         view: View::Home,
                         tokens,
@@ -655,8 +1201,48 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         drawer: DrawerState::default(),
                         settings_view: settings_view.clone(),
                         version,
+                        create_modal_open: false,
+                        create_name,
+                        create_mc_select,
+                        create_loader_select,
+                        create_loader: "vanilla".to_string(),
+                        create_mc: None,
+                        create_loader_version: None,
+                        create_versions: Vec::new(),
+                        create_show_snapshots: false,
+                        create_show_alpha: false,
+                        create_versions_loading: false,
+                        create_versions_loaded: false,
+                        create_loader_versions_loading: false,
+                        create_loader_versions_key: String::new(),
+                        create_busy: false,
+                        create_error: None,
+                        delete_target: None,
+                        delete_busy: false,
+                        delete_error: None,
                     });
                     let weak_view = view.downgrade();
+                    {
+                        let weak = weak_view.clone();
+                        *mc_change.borrow_mut() =
+                            Some(Rc::new(move |value, _window, cx| {
+                                if let Some(app) = weak.upgrade() {
+                                    app.update(cx, |app, cx| app.select_create_mc(value, cx));
+                                }
+                            }));
+                    }
+                    {
+                        let weak = weak_view.clone();
+                        *loader_change.borrow_mut() =
+                            Some(Rc::new(move |value, _window, cx| {
+                                if let Some(app) = weak.upgrade() {
+                                    app.update(cx, |app, cx| {
+                                        app.create_loader_version = Some(value);
+                                        cx.notify();
+                                    });
+                                }
+                            }));
+                    }
                     settings_view.update(cx, |settings, cx| {
                         settings.set_on_close(Rc::new(move |_window, cx| {
                             if let Some(app) = weak_view.upgrade() {
@@ -668,6 +1254,20 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                     view.update(cx, |_, cx| {
                         cx.observe_window_bounds(window, |_, _, cx| cx.notify())
                             .detach();
+                        let mut downloads = crate::services::downloads::subscribe();
+                        cx.spawn(async move |this, cx| {
+                            while downloads.changed().await.is_ok() {
+                                let active = crate::services::downloads::active_count() > 0;
+                                this.update(cx, |app, cx| {
+                                    if active && !app.sidebar.downloads_open {
+                                        app.sidebar.downloads_open = true;
+                                    }
+                                    cx.notify();
+                                })
+                                .ok();
+                            }
+                        })
+                        .detach();
                     });
                     view
                 },

@@ -79,6 +79,7 @@ pub struct Select {
     menu_animation_id: u64,
     close_started: Option<Instant>,
     close_progress: f32,
+    menu_scroll: gpui::Pixels,
     toggle_lock: Option<Instant>,
     active_index: usize,
     focus_handle: FocusHandle,
@@ -110,6 +111,7 @@ impl Select {
             menu_animation_id: 0,
             close_started: None,
             close_progress: 0.0,
+            menu_scroll: px(0.0),
             toggle_lock: None,
             active_index: 0,
             focus_handle: cx.focus_handle(),
@@ -162,11 +164,27 @@ impl Select {
     pub fn set_options(&mut self, options: Vec<SelectOption>, cx: &mut Context<Self>) {
         self.options = options;
         self.active_index = self.active_index.min(self.options.len().saturating_sub(1));
+        self.menu_scroll = px(0.0);
         cx.notify();
     }
 
     pub fn set_value(&mut self, value: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.value = value.into();
+        cx.notify();
+    }
+
+    pub fn set_loading(&mut self, loading: bool, cx: &mut Context<Self>) {
+        self.loading = loading;
+        cx.notify();
+    }
+
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        self.disabled = disabled;
+        cx.notify();
+    }
+
+    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.placeholder = placeholder.into();
         cx.notify();
     }
 
@@ -187,6 +205,7 @@ impl Select {
         self.menu_mounted = true;
         self.menu_closing = false;
         self.close_started = None;
+        self.menu_scroll = px(0.0);
         self.menu_animation_id = self.menu_animation_id.wrapping_add(1);
         cx.notify();
     }
@@ -620,8 +639,7 @@ impl Render for Select {
             .flex()
             .flex_col()
             .gap(tokens.input_group_gap)
-            .w_full()
-            .when(self.compact, |this| this.w(px(240.0)));
+            .w_full();
 
         if let Some(label) = self.label.clone() {
             container = container.child(
@@ -666,32 +684,107 @@ impl Render for Select {
 
         if self.menu_mounted {
             let closing = self.menu_closing;
-            let menu = div()
-                .id(list_id)
-                .flex()
-                .flex_col()
-                .w_full()
-                .min_w(px(240.0))
-                .max_h(tokens.select_max_height)
-                .overflow_y_scroll()
-                .p(tokens.select_menu_padding)
-                .bg(tokens.surface_dropdown)
-                .border_1()
-                .border_color(tokens.border)
-                .rounded(tokens.radius_sm)
-                .shadow(vec![tokens.shadow_floating.to_box_shadow()])
-                .mt(px(8.0))
-                .occlude()
-                .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
-                    cx.stop_propagation();
-                })
-                .children(
-                    self.options
-                        .iter()
-                        .enumerate()
-                        .map(|(index, option)| self.render_option(index, option, cx))
-                        .collect::<Vec<_>>(),
-                );
+            let virtualized = self.options.len() > 40
+                && self.options.iter().all(|option| {
+                    option.subtitle.is_none()
+                        && option.badge.is_none()
+                        && option.icon.is_none()
+                        && option.status.is_none()
+                });
+            let menu = if virtualized {
+                let row_height = f32::from(tokens.select_padding_y) * 2.0 + 22.0;
+                let padding = f32::from(tokens.select_menu_padding);
+                let content_height = self.options.len() as f32 * row_height;
+                let max_height = f32::from(tokens.select_max_height);
+                let viewport_height = (content_height + padding * 2.0).min(max_height);
+                let visible_height = (viewport_height - padding * 2.0).max(row_height);
+                let max_scroll = (content_height - visible_height).max(0.0);
+                let scroll = f32::from(self.menu_scroll).clamp(0.0, max_scroll);
+                let first = (scroll / row_height).floor() as usize;
+                let count = (visible_height / row_height).ceil() as usize + 1;
+                let last = (first + count).min(self.options.len());
+                let rows = (first..last)
+                    .map(|index| {
+                        let option = &self.options[index];
+                        div()
+                            .absolute()
+                            .top(px(index as f32 * row_height - scroll))
+                            .left(px(0.0))
+                            .w_full()
+                            .h(px(row_height))
+                            .overflow_hidden()
+                            .child(self.render_option(index, option, cx))
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>();
+                div()
+                    .id(list_id)
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w(px(240.0))
+                    .h(px(viewport_height))
+                    .overflow_hidden()
+                    .p(tokens.select_menu_padding)
+                    .bg(tokens.surface_dropdown)
+                    .border_1()
+                    .border_color(tokens.border)
+                    .rounded(tokens.radius_sm)
+                    .shadow(vec![tokens.shadow_floating.to_box_shadow()])
+                    .mt(px(8.0))
+                    .occlude()
+                    .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_scroll(cx.listener(
+                        move |this, event: &gpui::ScrollEvent, _window, cx| {
+                            let delta = match event.delta {
+                                gpui::ScrollDelta::Pixels(delta) => f32::from(delta.y),
+                                gpui::ScrollDelta::Lines(delta) => delta.y * row_height,
+                            };
+                            let next = (f32::from(this.menu_scroll) - delta)
+                                .clamp(0.0, max_scroll);
+                            if next != f32::from(this.menu_scroll) {
+                                this.menu_scroll = px(next);
+                                cx.notify();
+                            }
+                        },
+                    ))
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(content_height))
+                            .children(rows),
+                    )
+            } else {
+                div()
+                    .id(list_id)
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w(px(240.0))
+                    .max_h(tokens.select_max_height)
+                    .overflow_y_scroll()
+                    .p(tokens.select_menu_padding)
+                    .bg(tokens.surface_dropdown)
+                    .border_1()
+                    .border_color(tokens.border)
+                    .rounded(tokens.radius_sm)
+                    .shadow(vec![tokens.shadow_floating.to_box_shadow()])
+                    .mt(px(8.0))
+                    .occlude()
+                    .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
+                        cx.stop_propagation();
+                    })
+                    .children(
+                        self.options
+                            .iter()
+                            .enumerate()
+                            .map(|(index, option)| self.render_option(index, option, cx))
+                            .collect::<Vec<_>>(),
+                    )
+            };
             // TODO: el cierre del menú todavía se percibe instantáneo en la UI nativa; revisar por qué no se ven los frames.
             let animated_menu = if closing {
                 let progress = cubic_bezier(self.close_progress, 0.4, 0.0, 0.2, 1.0);

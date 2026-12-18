@@ -19,9 +19,11 @@ pub fn render(
     hovered: bool,
     on_select: Rc<dyn Fn(String, &mut gpui::Window, &mut gpui::App)>,
     on_hover: HoverHandler,
+    on_delete: Rc<dyn Fn(String, &mut gpui::Window, &mut gpui::App)>,
 ) -> AnyElement {
     let uuid_for_select = instance.uuid.clone();
     let uuid_for_hover = instance.uuid.clone();
+    let uuid_for_delete = instance.uuid.clone();
     let show_actions = selected || hovered;
 
     let item_bg = if selected {
@@ -80,12 +82,17 @@ pub fn render(
         .opacity(if show_actions { 1.0 } else { 0.0 })
         .child(
             div()
+                .id(SharedString::from(format!("instance-edit-{}", instance.uuid)))
                 .flex()
                 .items_center()
                 .justify_center()
                 .size(px(22.0))
                 .rounded(tokens.radius_sm)
+                .cursor_pointer()
                 .hover(|style| style.bg(tokens.surface_hover))
+                .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
+                    cx.stop_propagation();
+                })
                 .child(
                     svg()
                         .path("icons/nav/edit.svg")
@@ -95,12 +102,18 @@ pub fn render(
         )
         .child(
             div()
+                .id(SharedString::from(format!("instance-delete-{}", instance.uuid)))
                 .flex()
                 .items_center()
                 .justify_center()
                 .size(px(22.0))
                 .rounded(tokens.radius_sm)
+                .cursor_pointer()
                 .hover(|style| style.bg(tokens.error_rgb.with_alpha(0.12)))
+                .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                    cx.stop_propagation();
+                    on_delete(uuid_for_delete.clone(), window, cx);
+                })
                 .child(
                     svg()
                         .path("icons/ui/trash.svg")

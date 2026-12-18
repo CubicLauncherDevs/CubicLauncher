@@ -152,18 +152,7 @@ pub fn load_settings_document() -> serde_json::Value {
 }
 
 pub fn save_setting_value(key: &str, setting: serde_json::Value) {
-    let path = cubic_home().join("settings").join("settings.cub");
-    let mut value = load_settings_document();
-    let Some(object) = value.as_object_mut() else {
-        return;
-    };
-    object.insert(key.to_string(), setting);
-    if let Ok(serialized) = serde_json::to_string_pretty(&value) {
-        let temp = path.with_extension("cub.tmp");
-        if std::fs::write(&temp, serialized).is_ok() {
-            let _ = std::fs::rename(temp, path);
-        }
-    }
+    crate::services::tasks::queue_setting(key.to_string(), setting);
 }
 
 pub fn save_setting_bool(key: &str, flag: bool) {
@@ -171,16 +160,19 @@ pub fn save_setting_bool(key: &str, flag: bool) {
 }
 
 pub fn save_sidebar_prefs(prefs: &SidebarPrefs) {
+    let Ok(serialized) = serde_json::to_string_pretty(prefs) else {
+        return;
+    };
     let path = cubic_home().join("settings").join("ui-state.json");
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(serialized) = serde_json::to_string_pretty(prefs) {
+    crate::services::tasks::spawn_blocking(move || {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         let temp = path.with_extension("json.tmp");
         if std::fs::write(&temp, serialized).is_ok() {
             let _ = std::fs::rename(temp, path);
         }
-    }
+    });
 }
 
 fn active_user_from_settings(value: &serde_json::Value) -> ActiveUser {
@@ -285,7 +277,17 @@ pub fn open_instance_dir(instance_path: &str, sub_dir: Option<&str>) {
         eprintln!("No se pudo crear el directorio {}: {error}", path.display());
         return;
     }
-    if let Err(error) = open::that(&path) {
+    if let Err(error) = open::that_detached(&path) {
         eprintln!("No se pudo abrir el directorio {}: {error}", path.display());
     }
+}
+
+pub async fn delete_instance(path: String) -> Result<(), String> {
+    let dir = PathBuf::from(path);
+    if dir.exists() {
+        tokio::fs::remove_dir_all(&dir)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }

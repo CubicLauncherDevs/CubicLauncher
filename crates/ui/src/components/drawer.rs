@@ -102,8 +102,7 @@ impl DrawerState {
         if self.open && !self.dismissed {
             return;
         }
-        let was_dismissed = self.dismissed;
-        let current = self.current_pct();
+        let closed = direction.closed_translate();
         self.direction = direction;
         self.resizable = resizable;
         self.dismissible = true;
@@ -111,15 +110,23 @@ impl DrawerState {
         self.dismissed = false;
         self.dragging = false;
         self.resizing = false;
-        self.translate_pct = 0.0;
+        self.translate_pct = closed;
         self.animation_id = self.animation_id.wrapping_add(1);
-        self.animation_from = if was_dismissed {
-            direction.closed_translate()
-        } else {
-            current
-        };
+        self.animation_from = closed;
+        self.animation_to = closed;
+        self.animation_duration = 0.001;
+        self.animation_started = Instant::now();
+    }
+
+    pub fn start_open(&mut self) {
+        if !self.open {
+            return;
+        }
+        let from = self.current_pct();
+        self.animation_id = self.animation_id.wrapping_add(1);
+        self.animation_from = from;
         self.animation_to = 0.0;
-        self.animation_duration = 0.30;
+        self.animation_duration = 0.35;
         self.animation_started = Instant::now();
     }
 
@@ -134,7 +141,7 @@ impl DrawerState {
         self.animation_id = self.animation_id.wrapping_add(1);
         self.animation_from = from;
         self.animation_to = self.direction.closed_translate();
-        self.animation_duration = 0.21;
+        self.animation_duration = 0.25;
         self.animation_started = Instant::now();
     }
 
@@ -327,8 +334,9 @@ pub fn render(
         overlay
             .with_animation(
                 ("drawer-overlay-anim", state.animation_id as usize),
-                Animation::new(Duration::from_secs_f32(duration))
-                    .with_easing(|t| cubic_bezier(t, 0.32, 0.72, 0.0, 1.0)),
+                Animation::new(Duration::from_secs_f32(duration.min(0.25))).with_easing(|t| {
+                    cubic_bezier(t, 0.25, 0.1, 0.25, 1.0)
+                }),
                 move |this, progress| {
                     let pct = from + (to - from) * progress;
                     let opacity = (1.0 - pct.abs() / 100.0).max(0.0);

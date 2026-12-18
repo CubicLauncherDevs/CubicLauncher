@@ -14,7 +14,6 @@ pub struct CompactHandlers {
     pub on_select: Rc<dyn Fn(String, &mut Window, &mut App)>,
     pub on_hover: HoverHandler,
     pub on_create: ClickHandler,
-    pub on_versions: ClickHandler,
     pub on_settings: ClickHandler,
 }
 
@@ -183,11 +182,6 @@ pub fn render(
             tokens,
             "icons/nav/create.svg",
             handlers.on_create,
-        ))
-        .child(icon_button(
-            tokens,
-            "icons/ui/download.svg",
-            handlers.on_versions,
         ))
         .child(icon_button(
             tokens,

@@ -41,12 +41,20 @@ struct RawSettings {
     env_vars: HashMap<String, String>,
     #[serde(default)]
     jre8_path: String,
+    #[serde(default = "default_true")]
+    jre8_managed: bool,
     #[serde(default)]
     jre17_path: String,
+    #[serde(default = "default_true")]
+    jre17_managed: bool,
     #[serde(default)]
     jre21_path: String,
+    #[serde(default = "default_true")]
+    jre21_managed: bool,
     #[serde(default)]
     jre25_path: String,
+    #[serde(default = "default_true")]
+    jre25_managed: bool,
     #[serde(default)]
     custom_shared_dir: String,
     #[serde(default)]
@@ -63,14 +71,22 @@ impl Default for RawSettings {
             jvm_args: String::new(),
             env_vars: HashMap::new(),
             jre8_path: String::new(),
+            jre8_managed: true,
             jre17_path: String::new(),
+            jre17_managed: true,
             jre21_path: String::new(),
+            jre21_managed: true,
             jre25_path: String::new(),
+            jre25_managed: true,
             custom_shared_dir: String::new(),
             user: Vec::new(),
             active_user_idx: 0,
         }
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_min_memory() -> u32 {
@@ -126,23 +142,12 @@ pub fn start_launch(
     let (event_tx, event_rx) = mpsc::unbounded_channel();
     let (kill_tx, kill_rx) = oneshot::channel();
     let instance_path = instance_dir.clone();
-    std::thread::spawn(move || {
-        let runtime = match tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                let _ = event_tx.send(LaunchEvent::Failed(error.to_string()));
-                return;
-            }
-        };
-        runtime.block_on(async move {
-            let result = launch_async(instance_name, instance_path, event_tx.clone(), Some(kill_rx)).await;
-            if let Err(message) = result {
-                let _ = event_tx.send(LaunchEvent::Failed(message));
-            }
-        });
+    crate::services::tasks::spawn(async move {
+        let result =
+            launch_async(instance_name, instance_path, event_tx.clone(), Some(kill_rx)).await;
+        if let Err(message) = result {
+            let _ = event_tx.send(LaunchEvent::Failed(message));
+        }
     });
     Ok(LaunchHandle {
         events: event_rx,
@@ -430,10 +435,17 @@ fn resolve_java(shared: &Path, settings: &RawSettings, major: u8) -> PathBuf {
         }
     };
 
-    if runtime_bin(major).is_file() {
+    let managed = match major {
+        8 => settings.jre8_managed,
+        17 => settings.jre17_managed,
+        21 => settings.jre21_managed,
+        25 => settings.jre25_managed,
+        _ => true,
+    };
+    if managed && runtime_bin(major).is_file() {
         return runtime_bin(major);
     }
-    if settings_bin(major).is_file() {
+    if !managed && settings_bin(major).is_file() {
         return settings_bin(major);
     }
     for version in [25u8, 21, 17, 8] {

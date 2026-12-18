@@ -2,15 +2,17 @@ mod compact;
 mod item;
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnimationExt, AnyElement, App, InteractiveElement, IntoElement, MouseDownEvent,
     ParentElement, Pixels, SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled,
-    Window, div, px, svg,
+    Animation, Window, div, percentage, px, svg,
 };
 
 use super::View;
+use crate::services::downloads::DownloadItem;
 use crate::services::instances::{ActiveUser, Instance, SidebarPrefs};
 use crate::theme::Tokens;
 
@@ -31,8 +33,8 @@ pub struct SidebarHandlers {
     pub on_select: Rc<dyn Fn(String, &mut Window, &mut App)>,
     pub on_hover: Rc<dyn Fn(Option<String>, bool, &mut Window, &mut App)>,
     pub on_create: ClickHandler,
-    pub on_versions: ClickHandler,
     pub on_settings: ClickHandler,
+    pub on_delete: Rc<dyn Fn(String, &mut Window, &mut App)>,
     pub on_toggle_tools: ToggleHandler,
     pub on_toggle_downloads: ToggleHandler,
     pub on_toggle_compact: ToggleHandler,
@@ -116,6 +118,156 @@ pub fn clamp_expanded_width(width: f32) -> f32 {
     width.clamp(SIDEBAR_COMPACT_WIDTH + 1.0, SIDEBAR_MAX_WIDTH)
 }
 
+fn spinning_loader(id: impl Into<gpui::ElementId> + 'static, size: f32, color: gpui::Hsla) -> AnyElement {
+    svg()
+        .path("icons/ui/loader.svg")
+        .size(px(size))
+        .text_color(color)
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(700)).repeat_synced(),
+            |svg, delta| svg.with_transformation(gpui::Transformation::rotate(percentage(delta))),
+        )
+        .into_any_element()
+}
+
+fn download_item(tokens: &Tokens, item: &DownloadItem, index: usize) -> AnyElement {
+    let has_error = item.error.is_some();
+    let percent = item.progress.round().clamp(0.0, 100.0) as i32;
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .flex_1()
+                .min_w(px(0.0))
+                .when(has_error, |this| {
+                    this.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(10.0))
+                            .rounded_full()
+                            .bg(tokens.error)
+                            .text_size(px(7.0))
+                            .text_color(tokens.on_error)
+                            .child("!"),
+                    )
+                })
+                .when(!has_error && item.done, |this| {
+                    this.child(
+                        svg()
+                            .path("icons/ui/check.svg")
+                            .size(px(10.0))
+                            .text_color(tokens.success),
+                    )
+                })
+                .when(!has_error && !item.done, |this| {
+                    this.child(spinning_loader(
+                        ("download-item-loader", index),
+                        10.0,
+                        tokens.text_muted,
+                    ))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .font(tokens.font(tokens.font_weight_bold))
+                                .text_color(tokens.text_primary)
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(item.label.clone()),
+                        )
+                        .when_some(
+                            item.status.clone().filter(|_| !item.done && !has_error),
+                            |this, status| {
+                                this.child(
+                                    div()
+                                        .text_size(px(9.6))
+                                        .text_color(tokens.text_muted)
+                                        .whitespace_nowrap()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(status),
+                                )
+                            },
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(px(10.4))
+                .font(tokens.font(tokens.font_weight_bold))
+                .text_color(if has_error {
+                    tokens.error
+                } else if item.done {
+                    tokens.success
+                } else {
+                    tokens.text_muted
+                })
+                .child(if has_error {
+                    "error".to_string()
+                } else {
+                    format!("{percent}%")
+                }),
+        );
+
+    let mut container = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .w_full()
+        .px(px(10.0))
+        .py(px(8.0))
+        .border_b_1()
+        .border_color(tokens.border)
+        .when(has_error, |this| this.bg(tokens.error_rgb.with_alpha(0.05)))
+        .child(header);
+    if let Some(error) = item.error.as_ref() {
+        container = container.child(
+            div()
+                .text_size(px(10.4))
+                .text_color(tokens.error)
+                .child(error.clone()),
+        );
+    } else {
+        container = container.child(
+            div()
+                .w_full()
+                .h(px(3.0))
+                .rounded(px(2.0))
+                .bg(tokens.bg_input)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .h_full()
+                        .w(gpui::relative(percent as f32 / 100.0))
+                        .bg(if item.done {
+                            tokens.success
+                        } else {
+                            tokens.accent
+                        }),
+                ),
+        );
+    }
+    container.into_any_element()
+}
+
 pub fn render(
     tokens: &Tokens,
     state: &SidebarState,
@@ -124,6 +276,7 @@ pub fn render(
     selected: Option<&str>,
     hovered: Option<&str>,
     user: &ActiveUser,
+    downloads: &[DownloadItem],
     handlers: &SidebarHandlers,
 ) -> AnyElement {
     let compact = state.is_compact();
@@ -164,7 +317,6 @@ pub fn render(
                 on_select: handlers.on_select.clone(),
                 on_hover: handlers.on_hover.clone(),
                 on_create: handlers.on_create.clone(),
-                on_versions: handlers.on_versions.clone(),
                 on_settings: handlers.on_settings.clone(),
             },
         )
@@ -177,6 +329,7 @@ pub fn render(
             selected,
             hovered,
             user,
+            downloads,
             handlers,
         )
     };
@@ -290,11 +443,12 @@ fn render_normal(
     selected: Option<&str>,
     hovered: Option<&str>,
     user: &ActiveUser,
+    downloads: &[DownloadItem],
     handlers: &SidebarHandlers,
 ) -> AnyElement {
     let on_create = handlers.on_create.clone();
-    let on_versions = handlers.on_versions.clone();
     let on_settings = handlers.on_settings.clone();
+    let on_delete = handlers.on_delete.clone();
     let toggle_tools = handlers.on_toggle_tools.clone();
     let toggle_downloads = handlers.on_toggle_downloads.clone();
 
@@ -377,8 +531,25 @@ fn render_normal(
                 hovered == Some(instance.uuid.as_str()),
                 handlers.on_select.clone(),
                 handlers.on_hover.clone(),
+                on_delete.clone(),
             )
         }));
+
+    let active_downloads = downloads
+        .iter()
+        .filter(|item| !item.done && item.error.is_none())
+        .count();
+    let done_downloads = downloads
+        .iter()
+        .filter(|item| item.done && item.error.is_none())
+        .count();
+    let downloads_label = if active_downloads > 0 {
+        "DESCARGANDO".to_string()
+    } else if done_downloads > 0 {
+        format!("{done_downloads} COMPLETADAS")
+    } else {
+        "SIN DESCARGAS".to_string()
+    };
 
     let downloads_header = div()
         .id("downloads-header")
@@ -403,18 +574,27 @@ fn render_normal(
                 .gap(px(7.0))
                 .flex_1()
                 .min_w(px(0.0))
-                .child(
+                .child(if active_downloads > 0 {
+                    spinning_loader("downloads-header-loader", 18.0, tokens.text_primary)
+                } else if done_downloads > 0 {
+                    svg()
+                        .path("icons/ui/check-circle.svg")
+                        .size(px(18.0))
+                        .text_color(tokens.success)
+                        .into_any_element()
+                } else {
                     svg()
                         .path("icons/ui/download.svg")
                         .size(px(18.0))
-                        .text_color(tokens.text_primary),
-                )
+                        .text_color(tokens.text_primary)
+                        .into_any_element()
+                })
                 .child(
                     div()
                         .text_size(px(12.0))
                         .font(tokens.font(tokens.font_weight_bold))
                         .text_color(tokens.text_primary)
-                        .child("SIN DESCARGAS"),
+                        .child(downloads_label),
                 ),
         )
         .child(
@@ -428,20 +608,40 @@ fn render_normal(
                 .text_color(tokens.accent),
         );
 
-    let downloads_content = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .w_full()
-        .h(px(130.0))
-        .p(px(16.0))
-        .text_size(px(10.9))
-        .text_color(tokens.text_muted)
-        .child("Las versiones descargadas aparecerán aquí");
+    let downloads_content: AnyElement = if downloads.is_empty() {
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w_full()
+            .h(px(130.0))
+            .p(px(16.0))
+            .text_size(px(10.9))
+            .text_color(tokens.text_muted)
+            .child("Las versiones descargadas aparecerán aquí")
+            .into_any_element()
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .children(
+                downloads
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| download_item(tokens, item, index)),
+            )
+            .into_any_element()
+    };
 
     let downloads_body = {
         let open = state.downloads_open;
-        let target = if open { 130.0 } else { 0.0 };
+        let content_height = if downloads.is_empty() {
+            130.0
+        } else {
+            (downloads.len() as f32 * 68.0).clamp(60.0, 340.0)
+        };
+        let target = if open { content_height } else { 0.0 };
         div()
             .w_full()
             .overflow_hidden()
@@ -451,7 +651,7 @@ fn render_normal(
                 SpringAnimation::new(SpringConfig::new(520.0, 45.0, 1.0))
                     .to(target)
                     .from(target),
-                move |this, height| this.h(px(height.clamp(0.0, 130.0))),
+                move |this, height| this.h(px(height.clamp(0.0, 340.0))),
             )
             .into_any_element()
     };
@@ -468,15 +668,8 @@ fn render_normal(
             tokens,
             "icons/nav/create.svg",
             "Crear Instancia",
-            view == View::CreateInstance,
+            false,
             on_create,
-        ))
-        .child(tool_button(
-            tokens,
-            "icons/ui/download.svg",
-            "Descargar versiones",
-            view == View::Versions,
-            on_versions,
         ))
         .child(tool_button(
             tokens,
@@ -493,9 +686,9 @@ fn render_normal(
         .with_spring(
             "sidebar-tools-height",
             SpringAnimation::new(SpringConfig::new(600.0, 49.0, 1.0))
-                .to(if state.tools_open { 108.0 } else { 0.0 })
-                .from(if state.tools_open { 108.0 } else { 0.0 }),
-            move |this, height| this.h(px(height.clamp(0.0, 108.0))),
+                .to(if state.tools_open { 78.0 } else { 0.0 })
+                .from(if state.tools_open { 78.0 } else { 0.0 }),
+            move |this, height| this.h(px(height.clamp(0.0, 78.0))),
         )
         .into_any_element();
 

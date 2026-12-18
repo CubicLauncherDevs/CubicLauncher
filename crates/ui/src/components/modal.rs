@@ -84,6 +84,7 @@ impl Modal {
 
         let overlay = div()
             .id(overlay_id)
+            .occlude()
             .absolute()
             .top(px(0.0))
             .left(px(0.0))

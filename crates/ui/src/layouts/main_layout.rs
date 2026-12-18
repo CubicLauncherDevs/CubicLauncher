@@ -237,14 +237,6 @@ fn view_content(
 
     let (title, subtitle) = match view {
         View::Home => unreachable!(),
-        View::CreateInstance => (
-            "Crear instancia",
-            "Acá va el asistente de creación de instancias",
-        ),
-        View::Versions => (
-            "Descargar versiones",
-            "Acá va el selector de versiones y modloaders",
-        ),
         View::Settings => ("Configuración", "Acá van las preferencias del launcher"),
     };
 

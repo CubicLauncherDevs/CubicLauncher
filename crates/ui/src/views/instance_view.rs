@@ -1,10 +1,12 @@
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnimationExt, AnyElement, App, ElementId, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, SharedString, SpringAnimation, SpringConfig, StatefulInteractiveElement,
-    Styled, StyledImage, Window, div, img, px, svg,
+    Animation, AnimationExt, AnyElement, App, ElementId, InteractiveElement, IntoElement,
+    ObjectFit, ParentElement, SharedString, SpringAnimation, SpringConfig,
+    StatefulInteractiveElement, Styled, StyledImage, Transformation, Window, canvas, div, img,
+    percentage, point, px, svg,
 };
 
 use crate::services::instances::{Instance, InstanceIcon};
@@ -21,6 +23,7 @@ pub struct InstanceViewState {
     pub action_hovered: Option<usize>,
     pub play_hovered: bool,
     pub play_pressed: bool,
+    pub download_progress: Option<f32>,
     pub launch: LaunchStatus,
     pub last_log: Option<String>,
 }
@@ -109,6 +112,82 @@ fn format_playtime(seconds: u64) -> String {
         parts.push(format!("{minutes} min"));
     }
     parts.join(" ")
+}
+
+fn progress_border(progress: f32, color: gpui::Hsla, radius: f32) -> AnyElement {
+    let progress = progress.clamp(0.0, 1.0);
+    canvas(
+        move |_bounds, _window, _cx| progress,
+        move |bounds, progress, window, _cx| {
+            let width = f32::from(bounds.size.width);
+            let height = f32::from(bounds.size.height);
+            if width <= 0.0 || height <= 0.0 || progress <= 0.0 {
+                return;
+            }
+            let inset = 1.0;
+            let left = f32::from(bounds.left()) + inset;
+            let top = f32::from(bounds.top()) + inset;
+            let right = left + width - inset * 2.0;
+            let bottom = top + height - inset * 2.0;
+            let inner_width = right - left;
+            let inner_height = bottom - top;
+            let radius = radius
+                .min(inner_width / 2.0)
+                .min(inner_height / 2.0)
+                .max(0.0);
+            let perimeter = 2.0 * (inner_width - 2.0 * radius)
+                + 2.0 * (inner_height - 2.0 * radius)
+                + 2.0 * std::f32::consts::PI * radius;
+            let dash = perimeter * progress;
+            if dash <= 0.01 {
+                return;
+            }
+            let mut builder = gpui::PathBuilder::stroke(px(2.0))
+                .dash_array(&[px(dash), px(perimeter + 4.0)]);
+            builder.move_to(point(px(left + radius), px(top)));
+            builder.line_to(point(px(right - radius), px(top)));
+            builder.arc_to(
+                point(px(radius), px(radius)),
+                px(0.0),
+                false,
+                true,
+                point(px(right), px(top + radius)),
+            );
+            builder.line_to(point(px(right), px(bottom - radius)));
+            builder.arc_to(
+                point(px(radius), px(radius)),
+                px(0.0),
+                false,
+                true,
+                point(px(right - radius), px(bottom)),
+            );
+            builder.line_to(point(px(left + radius), px(bottom)));
+            builder.arc_to(
+                point(px(radius), px(radius)),
+                px(0.0),
+                false,
+                true,
+                point(px(left), px(bottom - radius)),
+            );
+            builder.line_to(point(px(left), px(top + radius)));
+            builder.arc_to(
+                point(px(radius), px(radius)),
+                px(0.0),
+                false,
+                true,
+                point(px(left + radius), px(top)),
+            );
+            builder.close();
+            if let Ok(path) = builder.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .absolute()
+    .top(px(0.0))
+    .left(px(0.0))
+    .size_full()
+    .into_any_element()
 }
 
 fn lerp_hsla(a: gpui::Hsla, b: gpui::Hsla, t: f32) -> gpui::Hsla {
@@ -342,9 +421,14 @@ fn header(
         .or_else(|| state.last_log.clone())
         .unwrap_or_else(|| "nada por aqui ^_^".to_string());
 
+    let downloading = state.download_progress.is_some()
+        && matches!(state.launch, LaunchStatus::Idle | LaunchStatus::Error(_));
     let (button_label, show_play, button_disabled) = match &state.launch {
         LaunchStatus::Starting => ("INICIANDO...", false, true),
         LaunchStatus::Started => ("FORZAR CIERRE", false, false),
+        LaunchStatus::Idle | LaunchStatus::Error(_) if downloading => {
+            ("DESCARGANDO VERSIÓN", false, true)
+        }
         LaunchStatus::Idle | LaunchStatus::Error(_) => ("JUGAR", true, false),
     };
     let play_handler = handlers.on_play.clone();
@@ -366,7 +450,7 @@ fn header(
         } else {
             gpui::hsla(0.0, 0.0, 0.0, 0.0)
         })
-        .text_size(px(11.2))
+        .text_size(px(12.8))
         .font(gpui::Font {
             family: tokens.font_family.clone(),
             weight: gpui::FontWeight(800.0),
@@ -385,12 +469,37 @@ fn header(
                 .text_color(tokens.accent_text),
         );
     }
-    base_button = base_button.child(button_label);
+    if downloading {
+        base_button = base_button
+            .child(
+                svg()
+                    .path("icons/ui/loader.svg")
+                    .size(px(16.0))
+                    .text_color(tokens.text_secondary)
+                    .with_animation(
+                        ("instance-launch-spinner", 0usize),
+                        Animation::new(Duration::from_millis(900)).repeat_synced(),
+                        |svg, delta| {
+                            svg.with_transformation(Transformation::rotate(percentage(delta)))
+                        },
+                    ),
+            )
+            .child(button_label)
+            .child(format!(
+                "{}%",
+                state.download_progress.unwrap_or(0.0).round().clamp(0.0, 100.0) as i32
+            ));
+    } else {
+        base_button = base_button.child(button_label);
+    }
     let launch_button = if button_disabled {
-        base_button
+        let mut disabled = base_button
             .bg(tokens.surface_hover)
-            .cursor_not_allowed()
-            .into_any_element()
+            .cursor_not_allowed();
+        if downloading {
+            disabled = disabled.px(px(16.0)).text_color(tokens.text_secondary);
+        }
+        disabled.into_any_element()
     } else {
         let shadow_sm = tokens.shadow_sm;
         let shadow_md = tokens.shadow_md;
@@ -439,6 +548,36 @@ fn header(
                 },
             )
             .into_any_element()
+    };
+    let launch_button = if downloading {
+        let target = state.download_progress.unwrap_or(0.0).clamp(0.0, 100.0) / 100.0;
+        let accent = tokens.accent;
+        let border_radius = f32::from(tokens.radius_sm);
+        div()
+            .relative()
+            .flex()
+            .child(launch_button)
+            .child(
+                div()
+                    .with_spring(
+                        ("instance-download-progress", 0usize),
+                        SpringAnimation::new(SpringConfig::new(300.0, 30.0, 1.0))
+                            .to(target)
+                            .from(target),
+                        move |_this, progress| {
+                            div()
+                                .absolute()
+                                .top(px(0.0))
+                                .left(px(0.0))
+                                .size_full()
+                                .child(progress_border(progress, accent, border_radius))
+                        },
+                    )
+                    .into_any_element(),
+            )
+            .into_any_element()
+    } else {
+        launch_button
     };
 
     let meta_chip = div()

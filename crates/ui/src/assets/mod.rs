@@ -40,20 +40,37 @@ impl AssetSource for Assets {
     }
 }
 
+const MAX_BACKGROUND_DIMENSION: u32 = 1600;
+
 pub fn load_background(path: &Path, blur: f32, brightness: f32) -> Option<Arc<RenderImage>> {
-    let bytes = std::fs::read(path).ok()?;
-    let decoded = image::load_from_memory(&bytes).ok()?.to_rgba8();
-    let blurred = if blur > 0.0 {
-        image::imageops::fast_blur(&decoded, blur)
-    } else {
-        decoded
+    let decoded = {
+        let bytes = std::fs::read(path).ok()?;
+        image::load_from_memory(&bytes).ok()?.into_rgba8()
     };
-    let mut processed = blurred;
+    let (width, height) = decoded.dimensions();
+    let max_dimension = width.max(height);
+    let (mut processed, blur_scale) = if max_dimension > MAX_BACKGROUND_DIMENSION {
+        let scale = MAX_BACKGROUND_DIMENSION as f32 / max_dimension as f32;
+        let target_width = ((width as f32 * scale).round() as u32).max(1);
+        let target_height = ((height as f32 * scale).round() as u32).max(1);
+        let resized = image::imageops::resize(
+            &decoded,
+            target_width,
+            target_height,
+            image::imageops::FilterType::Triangle,
+        );
+        (resized, scale)
+    } else {
+        (decoded, 1.0)
+    };
+    if blur > 0.0 {
+        processed = image::imageops::fast_blur(&processed, blur * blur_scale);
+    }
     if (brightness - 1.0).abs() > f32::EPSILON {
-        for pixel in processed.pixels_mut() {
-            pixel.0[0] = (pixel.0[0] as f32 * brightness).round().clamp(0.0, 255.0) as u8;
-            pixel.0[1] = (pixel.0[1] as f32 * brightness).round().clamp(0.0, 255.0) as u8;
-            pixel.0[2] = (pixel.0[2] as f32 * brightness).round().clamp(0.0, 255.0) as u8;
+        for pixel in processed.chunks_exact_mut(4) {
+            pixel[0] = (pixel[0] as f32 * brightness).round().clamp(0.0, 255.0) as u8;
+            pixel[1] = (pixel[1] as f32 * brightness).round().clamp(0.0, 255.0) as u8;
+            pixel[2] = (pixel[2] as f32 * brightness).round().clamp(0.0, 255.0) as u8;
         }
     }
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(processed)])))
