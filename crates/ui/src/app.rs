@@ -25,6 +25,7 @@ use crate::layouts::sidebar::{
     self, SIDEBAR_COMPACT_WIDTH, SIDEBAR_MIN_WIDTH, SidebarHandlers, SidebarState,
     clamp_expanded_width, clamp_sidebar_width,
 };
+use crate::services::accounts;
 use crate::services::curseforge::{self, CurseForgeFile, CurseForgeProject};
 use crate::services::instances::{
     ActiveUser, Instance, LauncherState, load_launcher_state, load_saved_settings,
@@ -48,6 +49,7 @@ use crate::views::create_instance::{
     InstanceImportData, LocalPackInfo, MigrationProgress, MigrationResultItem, MigrationRow,
 };
 use crate::views::market::state::{MarketState, MarketView, QuickInstallState, QuickStatus};
+use crate::views::profile::ProfileView;
 use crate::views::servers::ServersView;
 use crate::views::settings::SettingsView;
 use crate::views::worlds::WorldsView;
@@ -60,6 +62,8 @@ pub struct CubicApp {
     selected_instance: Option<String>,
     hovered_instance: Option<String>,
     user: ActiveUser,
+    user_avatar: Option<Arc<RenderImage>>,
+    user_avatar_uuid: String,
     sidebar: SidebarState,
     instance_nav_hovered: bool,
     instance_status_hovered: bool,
@@ -73,6 +77,7 @@ pub struct CubicApp {
     settings_view: Entity<SettingsView>,
     servers_view: Entity<ServersView>,
     worlds_view: Entity<WorldsView>,
+    profile_view: Option<Entity<ProfileView>>,
     create_modal_open: bool,
     create_mode: String,
     create_name: Entity<TextInput>,
@@ -927,11 +932,83 @@ impl CubicApp {
         .detach();
     }
 
+    fn open_profile(&mut self, cx: &mut Context<Self>) {
+        if self.profile_view.is_some() {
+            return;
+        }
+        let weak_close = cx.weak_entity();
+        let on_close: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_window, cx| {
+            if let Some(app) = weak_close.upgrade() {
+                app.update(cx, |app, cx| {
+                    app.profile_view = None;
+                    cx.notify();
+                });
+            }
+        });
+        let weak_changed = cx.weak_entity();
+        let on_accounts_changed: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_window, cx| {
+            if let Some(app) = weak_changed.upgrade() {
+                app.update(cx, |app, cx| {
+                    app.refresh_active_user(cx);
+                    cx.notify();
+                });
+            }
+        });
+        let tokens = self.tokens.clone();
+        self.profile_view =
+            Some(cx.new(|cx| ProfileView::new(cx, tokens, on_close, on_accounts_changed)));
+        cx.notify();
+    }
+
+    fn refresh_active_user(&mut self, cx: &mut Context<Self>) {
+        let snapshot = accounts::snapshot();
+        let Some(account) = snapshot.active() else {
+            return;
+        };
+        let (status, premium) = match account.user_type.as_str() {
+            "Microsoft" => ("Cuenta Premium".to_string(), true),
+            "Yggdrasil" => ("Ely.by y más".to_string(), false),
+            _ => ("No Premium".to_string(), false),
+        };
+        self.user = ActiveUser {
+            username: account.username.clone(),
+            status,
+            premium,
+            user_type: account.user_type.clone(),
+        };
+        if account.user_type == "Cracked" || account.uuid.is_empty() {
+            self.user_avatar = None;
+            self.user_avatar_uuid.clear();
+            return;
+        }
+        if self.user_avatar_uuid == account.uuid && self.user_avatar.is_some() {
+            return;
+        }
+        let uuid = account.uuid.clone();
+        self.user_avatar_uuid = uuid.clone();
+        let avatar_uuid = uuid.clone();
+        let handle = crate::services::tasks::spawn(async move {
+            crate::services::profile::avatar_image(&avatar_uuid).await
+        });
+        cx.spawn(async move |this, cx| {
+            let image = handle.await.ok().flatten();
+            this.update(cx, |app, cx| {
+                if app.user_avatar_uuid == uuid {
+                    app.user_avatar = image;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn select_instance(&mut self, uuid: String, cx: &mut Context<Self>) {
         if self.session_started.is_some() {
             self.finish_playtime_session(cx);
         }
         self.leave_market(cx);
+        self.profile_view = None;
         if self.selected_instance.as_deref() == Some(uuid.as_str()) {
             self.selected_instance = None;
         } else {
@@ -2441,13 +2518,24 @@ impl CubicApp {
             .ok();
             let inspect_path = path.clone();
             let result = crate::services::tasks::spawn(async move {
-                modpack::inspect_archive(Path::new(&inspect_path)).await
+                let state = modpack::inspect_archive(Path::new(&inspect_path)).await?;
+                let meta_path = inspect_path.clone();
+                let curseforge = tokio::task::spawn_blocking(move || {
+                    crate::services::curseforge_modpack::parse_curseforge_modpack(Path::new(
+                        &meta_path,
+                    ))
+                    .ok()
+                })
+                .await
+                .ok()
+                .flatten();
+                Ok::<_, String>((state, curseforge))
             })
             .await;
             this.update(cx, |app, cx| {
                 app.local_pack_parsing = false;
                 match result {
-                    Ok(Ok(state)) => {
+                    Ok(Ok((state, curseforge))) => {
                         let game = zellkern::GameVersion::from_version_id(&state.game_version);
                         let (loader, loader_version) = match &game.loader {
                             zellkern::Loader::Fabric(version) => {
@@ -2468,16 +2556,29 @@ impl CubicApp {
                             zellkern::Loader::Vanilla => ("vanilla".to_string(), None),
                         };
                         let info = LocalPackInfo {
-                            name: state.name.clone(),
-                            version: state.version.clone(),
+                            name: curseforge
+                                .as_ref()
+                                .map(|meta| meta.name.clone())
+                                .unwrap_or_else(|| state.name.clone()),
+                            version: curseforge
+                                .as_ref()
+                                .map(|meta| meta.version.clone())
+                                .unwrap_or_else(|| state.version.clone()),
                             author: state.author.clone(),
-                            summary: None,
+                            summary: curseforge.as_ref().and_then(|meta| meta.summary.clone()),
                             icon: state.icon_url.clone(),
                             minecraft_version: Some(game.mc_version.clone()),
                             loader: Some(loader),
                             loader_version,
-                            format: "modrinth".to_string(),
-                            file_count: state.files.len(),
+                            format: if curseforge.is_some() {
+                                "curseforge".to_string()
+                            } else {
+                                "modrinth".to_string()
+                            },
+                            file_count: curseforge
+                                .as_ref()
+                                .map(|meta| meta.file_count)
+                                .unwrap_or(state.files.len()),
                         };
                         app.local_pack_name_value = info.name.clone();
                         app.local_pack_name
@@ -2516,16 +2617,30 @@ impl CubicApp {
         self.create_busy = true;
         self.create_error = None;
         cx.notify();
-        let handle = crate::services::tasks::spawn(versions::import_mrpack_named(
-            path,
-            Some(name),
-            Some(versions::PackInstallMeta {
+        let format = self
+            .local_pack_info
+            .as_ref()
+            .map(|info| info.format.clone())
+            .unwrap_or_else(|| "modrinth".to_string());
+        let handle = crate::services::tasks::spawn(async move {
+            let meta = Some(versions::PackInstallMeta {
                 source: "local".to_string(),
                 project_id: None,
                 version_id: None,
                 icon_url: None,
-            }),
-        ));
+            });
+            if format == "curseforge" {
+                crate::services::curseforge_modpack::import_curseforge_modpack_named(
+                    path,
+                    Some(name),
+                    meta,
+                    None,
+                )
+                .await
+            } else {
+                versions::import_mrpack_named(path, Some(name), meta).await
+            }
+        });
         cx.spawn(async move |this, cx| {
             let result = handle.await;
             let instance = match result {
@@ -7427,6 +7542,12 @@ impl Render for CubicApp {
                 entity.update(cx, |app, cx| app.open_context_menu(uuid, x, y, cx));
             })
         };
+        let on_profile: sidebar::ToggleHandler = {
+            let entity = entity.clone();
+            Rc::new(move |_window, cx| {
+                entity.update(cx, |app, cx| app.open_profile(cx));
+            })
+        };
         let handlers = SidebarHandlers {
             on_select,
             on_hover,
@@ -7435,6 +7556,7 @@ impl Render for CubicApp {
             on_delete: on_delete_instance,
             on_edit: on_edit_instance,
             on_pin: on_pin_instance,
+            on_profile,
             on_toggle_tools,
             on_toggle_downloads,
             on_toggle_compact,
@@ -7451,6 +7573,7 @@ impl Render for CubicApp {
             self.selected_instance.as_deref(),
             self.hovered_instance.as_deref(),
             &self.user,
+            self.user_avatar.as_ref(),
             &downloads,
             &handlers,
         );
@@ -8389,6 +8512,11 @@ impl Render for CubicApp {
                 self.view,
                 sidebar_element,
                 instance_view,
+                self.profile_view.as_ref().map(|view| {
+                    view.clone()
+                        .cached(gpui::StyleRefinement::default().size_full())
+                        .into_any_element()
+                }),
                 on_home,
             ))
             .child(sidebar::render_resize_handle(
@@ -8975,6 +9103,8 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         selected_instance: None,
                         hovered_instance: None,
                         user,
+                        user_avatar: None,
+                        user_avatar_uuid: String::new(),
                         sidebar,
                         instance_nav_hovered: false,
                         instance_status_hovered: false,
@@ -8988,6 +9118,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         settings_view: settings_view.clone(),
                         servers_view: servers_view.clone(),
                         worlds_view: worlds_view.clone(),
+                        profile_view: None,
                         create_modal_open: false,
                         create_mode: "choose".to_string(),
                         create_name,
@@ -9229,8 +9360,10 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         *market_query_change.borrow_mut() =
                             Some(Rc::new(move |value, _window, cx| {
                                 if let Some(app) = weak.upgrade() {
-                                    app.update(cx, |app, cx| {
-                                        app.market_on_query_change(value, cx);
+                                    cx.defer(move |cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.market_on_query_change(value, cx);
+                                        });
                                     });
                                 }
                             }));
@@ -9435,7 +9568,8 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         }));
                         cx.notify();
                     });
-                    view.update(cx, |_, cx| {
+                    view.update(cx, |app, cx| {
+                        app.refresh_active_user(cx);
                         cx.observe_window_bounds(window, |_, _, cx| cx.notify())
                             .detach();
                         let mut instance_changes = crate::services::instances::watch_instances();

@@ -56,6 +56,7 @@ pub struct ActiveUser {
     pub username: String,
     pub status: String,
     pub premium: bool,
+    pub user_type: String,
 }
 
 impl Default for ActiveUser {
@@ -64,6 +65,7 @@ impl Default for ActiveUser {
             username: "Steve".to_string(),
             status: "No Premium".to_string(),
             premium: false,
+            user_type: "Cracked".to_string(),
         }
     }
 }
@@ -228,6 +230,7 @@ fn active_user_from_settings(value: &serde_json::Value) -> ActiveUser {
         username,
         status,
         premium,
+        user_type: user_type.to_string(),
     }
 }
 

@@ -1,4 +1,6 @@
+pub mod accounts;
 pub mod curseforge;
+pub mod curseforge_modpack;
 pub mod downloads;
 pub mod instances;
 pub mod java;
@@ -13,7 +15,9 @@ pub mod modpack;
 pub mod modpack_icons;
 pub mod modpack_update;
 pub mod modrinth;
+pub mod mosaicary;
 pub mod options_profiles;
+pub mod profile;
 pub mod servers;
 pub mod tasks;
 pub mod versions;

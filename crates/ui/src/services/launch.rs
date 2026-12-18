@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use launchwerk::auth::MinecraftUser;
+use launchwerk::auth::microsoft::MicrosoftAuth;
+use launchwerk::auth::yggdrasil::YggdrasilAuth;
 use launchwerk::models::VersionManifest;
 use launchwerk::{LaunchConfig, Launchwerk};
 use serde::Deserialize;
@@ -108,6 +111,127 @@ struct RawUser {
     user_type: String,
     #[serde(default)]
     access_token: String,
+    #[serde(default)]
+    yggdrasil_server_url: Option<String>,
+}
+
+struct LaunchAccount {
+    username: String,
+    uuid: String,
+    access_token: String,
+    user_type: &'static str,
+    cracked: bool,
+}
+
+async fn resolve_launch_account(settings: &RawSettings) -> Result<LaunchAccount, String> {
+    let user = settings
+        .user
+        .get(settings.active_user_idx)
+        .or_else(|| settings.user.first());
+    let username = user
+        .map(|user| user.username.clone())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "Steve".to_string());
+    let uuid = user
+        .map(|user| user.uuid.clone())
+        .filter(|uuid| !uuid.is_empty())
+        .unwrap_or_else(|| "00000000-0000-0000-0000-000000000000".to_string());
+    let user_type = user
+        .map(|user| user.user_type.as_str())
+        .unwrap_or("Cracked");
+    let raw_token = user
+        .map(|user| user.access_token.clone())
+        .unwrap_or_default();
+    match user_type {
+        "Microsoft" => {
+            let mut account =
+                MinecraftUser::premium(username.clone(), uuid.clone(), raw_token.clone(), None);
+            let _ = account.load_tokens();
+            if account.access_token.is_empty() || !account.access_token_is_fresh(600) {
+                if let Some(refresh) = account.refresh_token.clone() {
+                    let refreshed = tokio::task::spawn_blocking(move || {
+                        MicrosoftAuth::default().refresh_token(&refresh)
+                    })
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .map_err(|error| error.to_string())?;
+                    let _ = refreshed.save_tokens();
+                    account = refreshed;
+                } else if account.access_token.is_empty() {
+                    return Err("La cuenta Microsoft no tiene sesión iniciada".to_string());
+                }
+            }
+            if account.access_token.is_empty() {
+                return Err("La cuenta Microsoft no tiene sesión iniciada".to_string());
+            }
+            Ok(LaunchAccount {
+                username: account.username,
+                uuid: account.uuid,
+                access_token: account.access_token,
+                user_type: "msa",
+                cracked: false,
+            })
+        }
+        "Yggdrasil" => {
+            let server_url = user
+                .and_then(|user| user.yggdrasil_server_url.clone())
+                .unwrap_or_default();
+            let mut account = MinecraftUser::yggdrasil(
+                username.clone(),
+                uuid.clone(),
+                raw_token,
+                String::new(),
+                server_url.clone(),
+            );
+            let _ = account.load_tokens();
+            if !server_url.trim().is_empty()
+                && let Ok(auth) = YggdrasilAuth::new()
+                && let Ok(api_root) = auth.resolve_api_url(&server_url).await
+            {
+                let client_token = account.client_token.clone().unwrap_or_default();
+                let valid = !account.access_token.is_empty()
+                    && auth
+                        .validate(&api_root, &account.access_token, &client_token)
+                        .await;
+                if !valid {
+                    let access_token = account.access_token.clone();
+                    let refreshed = auth
+                        .refresh(
+                            &api_root,
+                            &access_token,
+                            &client_token,
+                            &uuid,
+                            &username,
+                        )
+                        .await
+                        .map_err(|error| {
+                            format!(
+                                "El token Yggdrasil no es válido y no pudo refrescarse: {error}. Volvé a iniciar sesión."
+                            )
+                        })?;
+                    let _ = refreshed.save_tokens();
+                    account = refreshed;
+                }
+            }
+            if account.access_token.is_empty() {
+                return Err("La cuenta Yggdrasil no tiene sesión iniciada".to_string());
+            }
+            Ok(LaunchAccount {
+                username: account.username,
+                uuid: account.uuid,
+                access_token: account.access_token,
+                user_type: "mojang",
+                cracked: false,
+            })
+        }
+        _ => Ok(LaunchAccount {
+            username,
+            uuid,
+            access_token: String::new(),
+            user_type: "msa",
+            cracked: true,
+        }),
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -216,53 +340,19 @@ async fn launch_async(
         None => (settings.min_memory, settings.max_memory),
     };
 
-    let user = settings
-        .user
-        .get(settings.active_user_idx)
-        .or_else(|| settings.user.first());
-    let username = user
-        .map(|user| user.username.clone())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "Steve".to_string());
-    let user_uuid = user
-        .map(|user| user.uuid.clone())
-        .filter(|uuid| !uuid.is_empty())
-        .unwrap_or_else(|| "00000000-0000-0000-0000-000000000000".to_string());
-    let user_type = user
-        .map(|user| user.user_type.as_str())
-        .unwrap_or("Cracked");
-    let access_token = user
-        .map(|user| user.access_token.clone())
-        .unwrap_or_default();
-
+    let account = resolve_launch_account(&settings).await?;
     let mut builder = LaunchConfig::builder()
         .java_path(java_path)
-        .username(username)
-        .auth_uuid(user_uuid)
+        .username(account.username)
+        .auth_uuid(account.uuid)
         .ram(format!("{min_memory}M"), format!("{max_memory}M"));
-
-    match user_type {
-        "Microsoft" => {
-            if access_token.is_empty() {
-                return Err("La cuenta Microsoft no tiene sesión iniciada".to_string());
-            }
-            builder = builder
-                .cracked(false)
-                .access_token(access_token)
-                .user_type("msa");
-        }
-        "Yggdrasil" => {
-            if access_token.is_empty() {
-                return Err("La cuenta Yggdrasil no tiene sesión iniciada".to_string());
-            }
-            builder = builder
-                .cracked(false)
-                .access_token(access_token)
-                .user_type("mojang");
-        }
-        _ => {
-            builder = builder.cracked(true);
-        }
+    if account.cracked {
+        builder = builder.cracked(true);
+    } else {
+        builder = builder
+            .cracked(false)
+            .access_token(account.access_token)
+            .user_type(account.user_type);
     }
 
     let mut extra_args: Vec<String> = settings

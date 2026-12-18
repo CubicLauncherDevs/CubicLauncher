@@ -1,12 +1,14 @@
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
+use std::sync::Arc;
+
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ObjectFit, ParentElement,
+    AnyElement, App, InteractiveElement, IntoElement, ObjectFit, ParentElement, RenderImage,
     StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px, svg,
 };
 
-use super::{ClickHandler, HoverHandler};
+use super::{ClickHandler, HoverHandler, ToggleHandler};
 use crate::services::instances::{ActiveUser, Instance, InstanceIcon};
 use crate::theme::Tokens;
 
@@ -15,6 +17,7 @@ pub struct CompactHandlers {
     pub on_hover: HoverHandler,
     pub on_create: ClickHandler,
     pub on_settings: ClickHandler,
+    pub on_profile: ToggleHandler,
     pub on_context: super::ContextHandler,
 }
 
@@ -23,9 +26,27 @@ pub fn render(
     instances: &[Instance],
     selected: Option<&str>,
     hovered: Option<&str>,
-    _user: &ActiveUser,
+    user: &ActiveUser,
+    avatar: Option<&Arc<RenderImage>>,
     handlers: CompactHandlers,
 ) -> AnyElement {
+    let avatar_element: AnyElement = if user.user_type == "Cracked" {
+        img("images/offline-avatar.png")
+            .size_full()
+            .object_fit(ObjectFit::Fill)
+            .into_any_element()
+    } else if let Some(image) = avatar {
+        img(image.clone())
+            .size_full()
+            .object_fit(ObjectFit::Fill)
+            .into_any_element()
+    } else {
+        svg()
+            .path("icons/brand/cubic.svg")
+            .size(px(28.0))
+            .text_color(tokens.text_primary)
+            .into_any_element()
+    };
     let icon_button = |tokens: &Tokens, icon: &'static str, handler: ClickHandler| {
         div()
             .id(icon)
@@ -191,6 +212,8 @@ pub fn render(
             handlers.on_settings,
         ));
 
+    let on_profile = handlers.on_profile;
+
     div()
         .flex()
         .flex_col()
@@ -228,12 +251,19 @@ pub fn render(
         .child(tools)
         .child(
             div()
+                .id("compact-user-profile")
                 .flex()
                 .items_center()
                 .justify_center()
                 .w_full()
                 .py(px(8.0))
                 .bg(tokens.bg_item_active)
+                .cursor_pointer()
+                .hover(|style| style.bg(tokens.surface_hover))
+                .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                    cx.stop_propagation();
+                    on_profile(window, cx);
+                })
                 .child(
                     div()
                         .flex()
@@ -245,12 +275,7 @@ pub fn render(
                         .border_color(tokens.border)
                         .bg(tokens.bg_card)
                         .overflow_hidden()
-                        .child(
-                            svg()
-                                .path("icons/brand/cubic.svg")
-                                .size(px(28.0))
-                                .text_color(tokens.text_primary),
-                        ),
+                        .child(avatar_element),
                 ),
         )
         .into_any_element()

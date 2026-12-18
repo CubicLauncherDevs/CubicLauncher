@@ -15,17 +15,22 @@ pub fn render(
     view: View,
     sidebar: AnyElement,
     instance_view: Option<AnyElement>,
+    profile_view: Option<AnyElement>,
     on_home: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let content = match instance_view {
-        Some(instance_view) => div()
-            .flex()
-            .flex_1()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .child(instance_view)
-            .into_any_element(),
-        None => view_content(tokens, view, on_home),
+    let content = if let Some(profile_view) = profile_view {
+        profile_view
+    } else {
+        match instance_view {
+            Some(instance_view) => div()
+                .flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .child(instance_view)
+                .into_any_element(),
+            None => view_content(tokens, view, on_home),
+        }
     };
     div()
         .flex()

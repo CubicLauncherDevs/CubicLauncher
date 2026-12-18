@@ -1,11 +1,12 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Animation, AnimationExt, AnyElement, ElementId, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, div, ease_in_out,
-    img, px, svg,
+    ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage, div,
+    ease_in_out, img, px, svg,
 };
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::HoverHandler;
@@ -312,7 +313,30 @@ fn mix_surface_with_sidebar(tokens: &Tokens, fraction: f32) -> gpui::Hsla {
     .into()
 }
 
-pub fn user_profile(tokens: &Tokens, user: &ActiveUser, width: f32) -> AnyElement {
+pub fn user_profile(
+    tokens: &Tokens,
+    user: &ActiveUser,
+    avatar: Option<&Arc<RenderImage>>,
+    width: f32,
+    on_click: crate::layouts::sidebar::ToggleHandler,
+) -> AnyElement {
+    let avatar_element: AnyElement = if user.user_type == "Cracked" {
+        img("images/offline-avatar.png")
+            .size_full()
+            .object_fit(ObjectFit::Fill)
+            .into_any_element()
+    } else if let Some(image) = avatar {
+        img(image.clone())
+            .size_full()
+            .object_fit(ObjectFit::Fill)
+            .into_any_element()
+    } else {
+        svg()
+            .path("icons/brand/cubic.svg")
+            .size(px(28.0))
+            .text_color(tokens.text_primary)
+            .into_any_element()
+    };
     div()
         .id("sidebar-user-profile")
         .flex()
@@ -323,6 +347,11 @@ pub fn user_profile(tokens: &Tokens, user: &ActiveUser, width: f32) -> AnyElemen
         .ml(px(-12.0))
         .bg(tokens.bg_item_active)
         .cursor_pointer()
+        .hover(|style| style.bg(tokens.surface_hover))
+        .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+            cx.stop_propagation();
+            on_click(window, cx);
+        })
         .child(
             div()
                 .flex()
@@ -335,12 +364,7 @@ pub fn user_profile(tokens: &Tokens, user: &ActiveUser, width: f32) -> AnyElemen
                 .border_color(tokens.border)
                 .bg(tokens.bg_card)
                 .overflow_hidden()
-                .child(
-                    svg()
-                        .path("icons/brand/cubic.svg")
-                        .size(px(28.0))
-                        .text_color(tokens.text_primary),
-                ),
+                .child(avatar_element),
         )
         .child(
             div()

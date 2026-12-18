@@ -3,12 +3,13 @@ pub mod context_menu;
 mod item;
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, InteractiveElement, IntoElement, MouseDownEvent,
-    ParentElement, Pixels, SpringAnimation, SpringConfig, SpringPlayback,
+    ParentElement, Pixels, RenderImage, SpringAnimation, SpringConfig, SpringPlayback,
     StatefulInteractiveElement, Styled, Window, div, percentage, px, svg,
 };
 
@@ -39,6 +40,7 @@ pub struct SidebarHandlers {
     pub on_delete: Rc<dyn Fn(String, &mut Window, &mut App)>,
     pub on_edit: Rc<dyn Fn(String, &mut Window, &mut App)>,
     pub on_pin: Rc<dyn Fn(String, bool, &mut Window, &mut App)>,
+    pub on_profile: ToggleHandler,
     pub on_toggle_tools: ToggleHandler,
     pub on_toggle_downloads: ToggleHandler,
     pub on_toggle_compact: ToggleHandler,
@@ -283,6 +285,7 @@ pub fn render(
     selected: Option<&str>,
     hovered: Option<&str>,
     user: &ActiveUser,
+    avatar: Option<&Arc<RenderImage>>,
     downloads: &[DownloadItem],
     handlers: &SidebarHandlers,
 ) -> AnyElement {
@@ -320,17 +323,19 @@ pub fn render(
             selected,
             hovered,
             user,
+            avatar,
             compact::CompactHandlers {
                 on_select: handlers.on_select.clone(),
                 on_hover: handlers.on_hover.clone(),
                 on_create: handlers.on_create.clone(),
                 on_settings: handlers.on_settings.clone(),
+                on_profile: handlers.on_profile.clone(),
                 on_context: handlers.on_context.clone(),
             },
         )
     } else {
         render_normal(
-            tokens, state, view, instances, selected, hovered, user, downloads, handlers,
+            tokens, state, view, instances, selected, hovered, user, avatar, downloads, handlers,
         )
     };
 
@@ -455,6 +460,7 @@ fn render_normal(
     selected: Option<&str>,
     hovered: Option<&str>,
     user: &ActiveUser,
+    avatar: Option<&Arc<RenderImage>>,
     downloads: &[DownloadItem],
     handlers: &SidebarHandlers,
 ) -> AnyElement {
@@ -831,7 +837,13 @@ fn render_normal(
                 .child(instances_list),
         )
         .child(sections)
-        .child(item::user_profile(tokens, user, state.width - 1.0));
+        .child(item::user_profile(
+            tokens,
+            user,
+            avatar,
+            state.width - 1.0,
+            handlers.on_profile.clone(),
+        ));
 
     sidebar_inner.into_any_element()
 }

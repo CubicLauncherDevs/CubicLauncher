@@ -8,6 +8,7 @@ pub mod market;
 pub mod modpack_panel;
 pub mod modpack_update;
 pub mod modrinth_panel;
+pub mod profile;
 pub mod servers;
 pub mod settings;
 pub mod worlds;
