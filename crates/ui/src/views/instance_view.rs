@@ -9,7 +9,7 @@ use gpui::{
 
 use crate::services::instances::{Instance, InstanceIcon};
 use crate::services::launch::LaunchStatus;
-use crate::theme::Tokens;
+use crate::theme::{Shadow, Tokens};
 
 pub type BoolHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub type ActionHoverHandler = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
@@ -19,6 +19,8 @@ pub struct InstanceViewState {
     pub nav_hovered: bool,
     pub status_hovered: bool,
     pub action_hovered: Option<usize>,
+    pub play_hovered: bool,
+    pub play_pressed: bool,
     pub launch: LaunchStatus,
     pub last_log: Option<String>,
 }
@@ -27,7 +29,10 @@ pub struct InstanceViewHandlers {
     pub on_nav_hover: BoolHandler,
     pub on_status_hover: BoolHandler,
     pub on_action_hover: ActionHoverHandler,
+    pub on_play_hover: BoolHandler,
+    pub on_play_pressed: BoolHandler,
     pub on_play: ClickHandler,
+    pub on_open_dir: Rc<dyn Fn(Option<&'static str>, &mut Window, &mut App)>,
 }
 
 pub fn render(
@@ -106,6 +111,35 @@ fn format_playtime(seconds: u64) -> String {
     parts.join(" ")
 }
 
+fn lerp_hsla(a: gpui::Hsla, b: gpui::Hsla, t: f32) -> gpui::Hsla {
+    let mut delta_h = b.h - a.h;
+    if delta_h > 0.5 {
+        delta_h -= 1.0;
+    } else if delta_h < -0.5 {
+        delta_h += 1.0;
+    }
+    gpui::Hsla {
+        h: (a.h + delta_h * t).rem_euclid(1.0),
+        s: a.s + (b.s - a.s) * t,
+        l: a.l + (b.l - a.l) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
+fn lerp_shadow(a: Shadow, b: Shadow, t: f32) -> Shadow {
+    let lerp = |from: gpui::Pixels, to: gpui::Pixels| {
+        px(f32::from(from) + (f32::from(to) - f32::from(from)) * t)
+    };
+    Shadow {
+        offset_x: lerp(a.offset_x, b.offset_x),
+        offset_y: lerp(a.offset_y, b.offset_y),
+        blur: lerp(a.blur, b.blur),
+        spread: lerp(a.spread, b.spread),
+        color: lerp_hsla(a.color, b.color, t),
+        inset: a.inset,
+    }
+}
+
 fn header(
     tokens: &Tokens,
     instance: &Instance,
@@ -161,9 +195,13 @@ fn header(
                 )),
         );
 
-    let action_button = |index: usize, path: &'static str, label: &'static str| {
+    let action_button = |index: usize,
+                         path: &'static str,
+                         label: &'static str,
+                         sub_dir: Option<&'static str>| {
         let hovered = state.action_hovered == Some(index);
         let hover_handler = handlers.on_action_hover.clone();
+        let open_dir = handlers.on_open_dir.clone();
         let label = div()
             .flex_shrink_0()
             .overflow_hidden()
@@ -203,6 +241,9 @@ fn header(
             })
             .on_hover(move |is_hovered, window, cx| {
                 hover_handler(index, *is_hovered, window, cx);
+            })
+            .on_click(move |_event, window, cx| {
+                open_dir(sub_dir, window, cx);
             })
             .child(
                 svg()
@@ -253,11 +294,36 @@ fn header(
                 .items_center()
                 .gap(px(4.0))
                 .flex_shrink_0()
-                .child(action_button(0, "icons/instance/folder.svg", "Abrir Carpeta"))
-                .child(action_button(1, "icons/instance/grid.svg", "Mods"))
-                .child(action_button(2, "icons/instance/image.svg", "Capturas"))
-                .child(action_button(3, "icons/instance/resources.svg", "Recursos"))
-                .child(action_button(4, "icons/instance/code.svg", "Registros")),
+                .child(action_button(
+                    0,
+                    "icons/instance/folder.svg",
+                    "Abrir Carpeta",
+                    None,
+                ))
+                .child(action_button(
+                    1,
+                    "icons/instance/grid.svg",
+                    "Mods",
+                    Some("mods"),
+                ))
+                .child(action_button(
+                    2,
+                    "icons/instance/image.svg",
+                    "Capturas",
+                    Some("screenshots"),
+                ))
+                .child(action_button(
+                    3,
+                    "icons/instance/resources.svg",
+                    "Recursos",
+                    Some("resourcepacks"),
+                ))
+                .child(action_button(
+                    4,
+                    "icons/instance/code.svg",
+                    "Registros",
+                    Some("logs"),
+                )),
         );
 
     let (status_label, status_color) = match &state.launch {
@@ -282,7 +348,9 @@ fn header(
         LaunchStatus::Idle | LaunchStatus::Error(_) => ("JUGAR", true, false),
     };
     let play_handler = handlers.on_play.clone();
-    let launch_button = div()
+    let play_hover = handlers.on_play_hover.clone();
+    let play_pressed = handlers.on_play_pressed.clone();
+    let mut base_button = div()
         .id("instance-launch")
         .flex()
         .items_center()
@@ -292,19 +360,11 @@ fn header(
         .px(px(28.0))
         .py(px(10.0))
         .rounded(tokens.radius_sm)
-        .bg(if button_disabled {
-            tokens.surface_hover
-        } else {
-            tokens.accent
-        })
         .border_1()
         .border_color(if button_disabled {
             tokens.border
         } else {
             gpui::hsla(0.0, 0.0, 0.0, 0.0)
-        })
-        .when(!button_disabled, |this| {
-            this.shadow(vec![tokens.shadow_md.to_box_shadow()])
         })
         .text_size(px(11.2))
         .font(gpui::Font {
@@ -316,22 +376,70 @@ fn header(
             tokens.text_muted
         } else {
             tokens.accent_text
-        })
-        .when(button_disabled, |this| this.cursor_not_allowed())
-        .when(!button_disabled, |this| {
-            this.cursor_pointer()
-                .hover(|style| style.bg(tokens.accent_hover))
-                .on_click(move |event, window, cx| play_handler(event, window, cx))
-        })
-        .when(show_play, |this| {
-            this.child(
-                svg()
-                    .path("icons/ui/play.svg")
-                    .size(px(16.0))
-                    .text_color(tokens.accent_text),
+        });
+    if show_play {
+        base_button = base_button.child(
+            svg()
+                .path("icons/ui/play.svg")
+                .size(px(16.0))
+                .text_color(tokens.accent_text),
+        );
+    }
+    base_button = base_button.child(button_label);
+    let launch_button = if button_disabled {
+        base_button
+            .bg(tokens.surface_hover)
+            .cursor_not_allowed()
+            .into_any_element()
+    } else {
+        let shadow_sm = tokens.shadow_sm;
+        let shadow_md = tokens.shadow_md;
+        let shadow_lg = tokens.shadow_lg;
+        let accent = tokens.accent;
+        let accent_hover = tokens.accent_hover;
+        let target = if state.play_pressed {
+            2.0
+        } else if state.play_hovered {
+            1.0
+        } else {
+            0.0
+        };
+        base_button
+            .cursor_pointer()
+            .on_hover(move |hovered, window, cx| {
+                play_hover(*hovered, window, cx);
+            })
+            .on_mouse_down(gpui::MouseButton::Left, {
+                let play_pressed = play_pressed.clone();
+                move |_event, window, cx| {
+                    play_pressed(true, window, cx);
+                }
+            })
+            .on_mouse_up(gpui::MouseButton::Left, move |_event, window, cx| {
+                play_pressed(false, window, cx);
+            })
+            .on_click(move |event, window, cx| play_handler(event, window, cx))
+            .with_spring(
+                ("instance-play-button", 0usize),
+                SpringAnimation::new(SpringConfig::new(420.0, 38.0, 1.0))
+                    .to(target)
+                    .from(0.0),
+                move |this, progress| {
+                    let hover_t = progress.clamp(0.0, 1.0);
+                    let press_t = (progress - 1.0).clamp(0.0, 1.0);
+                    let shadow = lerp_shadow(
+                        lerp_shadow(shadow_md, shadow_lg, hover_t),
+                        shadow_sm,
+                        press_t,
+                    );
+                    this.px(px(28.0 - 1.5 * press_t))
+                        .py(px(10.0 - 0.5 * press_t))
+                        .bg(lerp_hsla(accent, accent_hover, hover_t))
+                        .shadow(vec![shadow.to_box_shadow()])
+                },
             )
-        })
-        .child(button_label);
+            .into_any_element()
+    };
 
     let meta_chip = div()
         .flex()
@@ -458,20 +566,25 @@ fn header(
                         .text_ellipsis()
                         .child(instance.path.clone()),
                 )
-                .child(
+                .child({
+                    let open_dir = handlers.on_open_dir.clone();
                     div()
+                        .id("instance-open-dir")
                         .flex()
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
                         .hover(|style| style.text_color(tokens.text_primary))
+                        .on_click(move |_event, window, cx| {
+                            open_dir(None, window, cx);
+                        })
                         .child(
                             svg()
                                 .path("icons/instance/external-link.svg")
                                 .size(px(13.0))
                                 .text_color(tokens.text_tertiary),
-                        ),
-                ),
+                        )
+                }),
         )
         .when(instance.playtime_seconds >= 1, |this| {
             this.child(

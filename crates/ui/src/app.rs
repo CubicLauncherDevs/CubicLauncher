@@ -40,6 +40,8 @@ pub struct CubicApp {
     instance_nav_hovered: bool,
     instance_status_hovered: bool,
     instance_action_hovered: Option<usize>,
+    instance_play_hovered: bool,
+    instance_play_pressed: bool,
     launch_state: LaunchStatus,
     kill_tx: Option<tokio::sync::oneshot::Sender<()>>,
     last_log: Option<String>,
@@ -67,6 +69,8 @@ impl CubicApp {
         self.instance_nav_hovered = false;
         self.instance_status_hovered = false;
         self.instance_action_hovered = None;
+        self.instance_play_hovered = false;
+        self.instance_play_pressed = false;
         self.launch_state = LaunchStatus::Idle;
         self.kill_tx = None;
         self.last_log = None;
@@ -326,16 +330,52 @@ impl Render for CubicApp {
                 });
             })
         };
+        let on_play_hover: crate::views::instance_view::BoolHandler = {
+            let entity = entity.clone();
+            Rc::new(move |hovered, _window, cx| {
+                entity.update(cx, |app, cx| {
+                    if app.instance_play_hovered != hovered {
+                        app.instance_play_hovered = hovered;
+                        cx.notify();
+                    }
+                });
+            })
+        };
+        let on_play_pressed: crate::views::instance_view::BoolHandler = {
+            let entity = entity.clone();
+            Rc::new(move |pressed, _window, cx| {
+                entity.update(cx, |app, cx| {
+                    if app.instance_play_pressed != pressed {
+                        app.instance_play_pressed = pressed;
+                        cx.notify();
+                    }
+                });
+            })
+        };
         let on_play: crate::views::instance_view::ClickHandler = {
             let entity = entity.clone();
             Rc::new(move |_event, _window, cx| {
                 entity.update(cx, |app, cx| app.play_or_kill(cx));
             })
         };
+        let on_open_dir: Rc<dyn Fn(Option<&'static str>, &mut Window, &mut App)> = {
+            let path = self
+                .selected_instance
+                .as_deref()
+                .and_then(|uuid| self.instances.iter().find(|inst| inst.uuid == uuid))
+                .map(|inst| inst.path.clone());
+            Rc::new(move |sub_dir, _window, _cx| {
+                if let Some(path) = path.as_deref() {
+                    crate::services::instances::open_instance_dir(path, sub_dir);
+                }
+            })
+        };
         let view_state = crate::views::instance_view::InstanceViewState {
             nav_hovered: self.instance_nav_hovered,
             status_hovered: self.instance_status_hovered,
             action_hovered: self.instance_action_hovered,
+            play_hovered: self.instance_play_hovered,
+            play_pressed: self.instance_play_pressed,
             launch: self.launch_state.clone(),
             last_log: self.last_log.clone(),
         };
@@ -343,7 +383,10 @@ impl Render for CubicApp {
             on_nav_hover,
             on_status_hover,
             on_action_hover,
+            on_play_hover,
+            on_play_pressed,
             on_play,
+            on_open_dir,
         };
         let available_width = f32::from(window.viewport_size().width) - self.sidebar.width;
         let instance_view = self.selected_instance.as_deref().and_then(|uuid| {
@@ -466,6 +509,10 @@ impl Render for CubicApp {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    if this.instance_play_pressed {
+                        this.instance_play_pressed = false;
+                        cx.notify();
+                    }
                     if this.drawer.resizing {
                         this.drawer.handle_resize_end();
                         cx.notify();
@@ -600,6 +647,8 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         instance_nav_hovered: false,
                         instance_status_hovered: false,
                         instance_action_hovered: None,
+                        instance_play_hovered: false,
+                        instance_play_pressed: false,
                         launch_state: LaunchStatus::Idle,
                         kill_tx: None,
                         last_log: None,

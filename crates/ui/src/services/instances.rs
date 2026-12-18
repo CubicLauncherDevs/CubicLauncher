@@ -274,3 +274,18 @@ fn load_instance(root: &Path, path: &Path, folder_name: &str) -> Option<Instance
         playtime_seconds: raw.playtime_seconds,
     })
 }
+
+pub fn open_instance_dir(instance_path: &str, sub_dir: Option<&str>) {
+    let root = Path::new(instance_path);
+    let path = match sub_dir {
+        Some(sub) if !sub.is_empty() => root.join(sub),
+        _ => root.to_path_buf(),
+    };
+    if let Err(error) = std::fs::create_dir_all(&path) {
+        eprintln!("No se pudo crear el directorio {}: {error}", path.display());
+        return;
+    }
+    if let Err(error) = open::that(&path) {
+        eprintln!("No se pudo abrir el directorio {}: {error}", path.display());
+    }
+}

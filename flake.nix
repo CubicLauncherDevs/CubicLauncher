@@ -60,6 +60,7 @@
             libxrandr
             libxxf86vm
             xrandr
+            mold
             mesa
             libpulseaudio
             pipewire
