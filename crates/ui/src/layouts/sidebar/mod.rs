@@ -45,6 +45,7 @@ pub struct SidebarHandlers {
     pub on_toggle_compact: ToggleHandler,
     pub on_resize_start: ResizeStartHandler,
     pub on_context: ContextHandler,
+    pub on_measure_tools: Rc<dyn Fn(f32, &mut Window, &mut App)>,
 }
 
 pub struct SidebarState {
@@ -54,6 +55,7 @@ pub struct SidebarState {
     pub drag_start_x: Pixels,
     pub drag_start_width: f32,
     pub tools_open: bool,
+    pub tools_height: f32,
     pub downloads_open: bool,
     pub width_from: f32,
 }
@@ -86,6 +88,7 @@ impl SidebarState {
             drag_start_x: px(0.0),
             drag_start_width: width,
             tools_open: prefs.tools_open.unwrap_or(true),
+            tools_height: 0.0,
             downloads_open: prefs.downloads_open.unwrap_or(false),
             width_from: width,
         }
@@ -677,6 +680,7 @@ fn render_normal(
     let tools_content = div()
         .flex()
         .flex_col()
+        .flex_shrink_0()
         .gap(px(4.0))
         .w_full()
         .px(px(10.0))
@@ -697,18 +701,34 @@ fn render_normal(
             on_settings,
         ));
 
+    let full_tools_height = state.tools_height;
+    let tools_open = state.tools_open;
+    let on_measure_tools = handlers.on_measure_tools.clone();
     let tools_body = div()
         .w_full()
         .overflow_hidden()
         .child(tools_content)
-        .with_spring(
-            "sidebar-tools-height",
-            SpringAnimation::new(SpringConfig::new(600.0, 49.0, 1.0))
-                .to(if state.tools_open { 74.0 } else { 0.0 })
-                .from(if state.tools_open { 74.0 } else { 0.0 }),
-            move |this, height| this.h(px(height.clamp(0.0, 74.0))),
-        )
-        .into_any_element();
+        .on_children_prepainted(move |bounds, window, cx| {
+            if let Some(bounds) = bounds.first() {
+                let height = f32::from(bounds.size.height);
+                if (height - full_tools_height).abs() > 0.5 {
+                    on_measure_tools(height, window, cx);
+                }
+            }
+        });
+    let tools_body = if tools_open && full_tools_height <= 0.0 {
+        tools_body.into_any_element()
+    } else {
+        tools_body
+            .with_spring(
+                "sidebar-tools-height",
+                SpringAnimation::new(SpringConfig::new(600.0, 49.0, 1.0))
+                    .to(if tools_open { full_tools_height } else { 0.0 })
+                    .from(if tools_open { full_tools_height } else { 0.0 }),
+                move |this, height| this.h(px(height.clamp(0.0, full_tools_height))),
+            )
+            .into_any_element()
+    };
 
     let tools_section = div()
         .flex()

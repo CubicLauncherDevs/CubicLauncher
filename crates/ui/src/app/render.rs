@@ -127,6 +127,20 @@ impl Render for CubicApp {
                 entity.update(cx, |app, cx| app.open_profile(cx));
             })
         };
+        let on_measure_tools: Rc<dyn Fn(f32, &mut Window, &mut App)> = {
+            let entity = entity.clone();
+            Rc::new(move |height, window, cx| {
+                let entity = entity.clone();
+                window.defer(cx, move |_window, cx| {
+                    entity.update(cx, |app, cx| {
+                        if (app.sidebar.tools_height - height).abs() > 0.5 {
+                            app.sidebar.tools_height = height;
+                            cx.notify();
+                        }
+                    });
+                });
+            })
+        };
         let handlers = SidebarHandlers {
             on_select,
             on_hover,
@@ -140,6 +154,7 @@ impl Render for CubicApp {
             on_toggle_compact,
             on_resize_start,
             on_context,
+            on_measure_tools,
         };
 
         let downloads = crate::services::downloads::snapshot();
