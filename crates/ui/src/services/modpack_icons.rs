@@ -30,6 +30,13 @@ fn cache_image(url: String, image: Arc<RenderImage>) {
     cache.insert(url, image);
 }
 
+pub fn clear_memory_cache() {
+    IMAGE_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
 fn swap_red_blue(frame: &mut image::Frame) {
     for pixel in frame.buffer_mut().chunks_exact_mut(4) {
         pixel.swap(0, 2);

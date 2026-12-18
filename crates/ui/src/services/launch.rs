@@ -268,6 +268,26 @@ struct RawInstance {
     minecraft_jar: minecraft_jar::MinecraftJarConfig,
 }
 
+static RUNNING_INSTANCE: std::sync::LazyLock<std::sync::Mutex<Option<String>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+
+pub fn running_instance() -> Option<String> {
+    RUNNING_INSTANCE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+struct RunningGuard;
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        *RUNNING_INSTANCE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+}
+
 pub fn start_launch(
     instance_name: String,
     instance_dir: PathBuf,
@@ -276,7 +296,11 @@ pub fn start_launch(
     let (event_tx, event_rx) = mpsc::unbounded_channel();
     let (kill_tx, kill_rx) = oneshot::channel();
     let instance_path = instance_dir.clone();
+    *RUNNING_INSTANCE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(instance_name.clone());
     crate::services::tasks::spawn(async move {
+        let _guard = RunningGuard;
         let result = launch_async(
             instance_name,
             instance_path,

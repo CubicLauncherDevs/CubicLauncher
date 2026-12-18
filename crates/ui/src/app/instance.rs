@@ -573,6 +573,7 @@ impl CubicApp {
         if self.drawer.open {
             return;
         }
+        self.settings_view.update(cx, |view, cx| view.on_open(cx));
         self.drawer.open_drawer(DrawerDirection::Right, true);
         let entity = cx.entity();
         window.on_next_frame(move |_window, cx| {

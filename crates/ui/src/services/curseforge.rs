@@ -320,6 +320,14 @@ pub(crate) async fn get_all_project_files(
 static TOP_MODPACKS: std::sync::OnceLock<std::sync::Mutex<Option<Vec<CurseForgeProject>>>> =
     std::sync::OnceLock::new();
 
+pub fn clear_memory_cache() {
+    if let Some(cache) = TOP_MODPACKS.get()
+        && let Ok(mut guard) = cache.lock()
+    {
+        *guard = None;
+    }
+}
+
 pub async fn search_modpacks(
     query: &str,
     limit: u32,

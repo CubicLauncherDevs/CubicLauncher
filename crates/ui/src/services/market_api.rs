@@ -64,6 +64,10 @@ fn cache_set(key: String, bytes: Vec<u8>) {
     );
 }
 
+pub fn clear_memory_cache() {
+    JSON_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 fn parse_json_bytes(bytes: &[u8], label: &str) -> Result<Value, String> {
     serde_json::from_slice(bytes).map_err(|error| {
         format!(

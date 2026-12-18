@@ -21,6 +21,7 @@ pub mod mosaicary;
 pub mod options_profiles;
 pub mod profile;
 pub mod servers;
+pub mod storage;
 pub mod tasks;
 pub mod versions;
 pub mod worlds;

@@ -73,11 +73,21 @@ fn settings_sender() -> &'static mpsc::UnboundedSender<(String, Value)> {
     })
 }
 
+fn settings_path() -> std::path::PathBuf {
+    cubic_home().join("settings").join("settings.cub")
+}
+
+fn apply_setting_update(document: &mut Value, key: String, value: Value) {
+    if let Some(object) = document.as_object_mut() {
+        object.insert(key, value);
+    }
+}
+
 async fn flush_settings(pending: &mut HashMap<String, Value>) {
     if pending.is_empty() {
         return;
     }
-    let path = cubic_home().join("settings").join("settings.cub");
+    let path = settings_path();
     let mut document = match tokio::fs::read_to_string(&path).await {
         Ok(content) => serde_json::from_str::<Value>(&content)
             .ok()
@@ -85,10 +95,8 @@ async fn flush_settings(pending: &mut HashMap<String, Value>) {
             .unwrap_or_else(|| Value::Object(Default::default())),
         Err(_) => Value::Object(Default::default()),
     };
-    if let Some(object) = document.as_object_mut() {
-        for (key, value) in pending.drain() {
-            object.insert(key, value);
-        }
+    for (key, value) in pending.drain() {
+        apply_setting_update(&mut document, key, value);
     }
     if let Ok(serialized) = serde_json::to_string_pretty(&document) {
         let temp = path.with_extension("cub.tmp");
@@ -96,4 +104,26 @@ async fn flush_settings(pending: &mut HashMap<String, Value>) {
             let _ = tokio::fs::rename(temp, path).await;
         }
     }
+}
+
+/// Guarda un valor de forma inmediata, para que una migración quede
+/// persistida antes de responderle a la UI.
+pub fn write_setting_now(key: &str, value: Value) -> Result<(), String> {
+    let path = settings_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let mut document = match std::fs::read_to_string(&path) {
+        Ok(content) => serde_json::from_str::<Value>(&content)
+            .ok()
+            .filter(Value::is_object)
+            .unwrap_or_else(|| Value::Object(Default::default())),
+        Err(_) => Value::Object(Default::default()),
+    };
+    apply_setting_update(&mut document, key.to_string(), value);
+    let serialized = serde_json::to_string_pretty(&document).map_err(|error| error.to_string())?;
+    let temp = path.with_extension("cub.tmp");
+    std::fs::write(&temp, serialized).map_err(|error| error.to_string())?;
+    std::fs::rename(&temp, &path).map_err(|error| error.to_string())?;
+    Ok(())
 }

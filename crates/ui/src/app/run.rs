@@ -1058,9 +1058,16 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         }));
                     }
                     settings_view.update(cx, |settings, cx| {
+                        let weak_close = weak_view.clone();
                         settings.set_on_close(Rc::new(move |_window, cx| {
-                            if let Some(app) = weak_view.upgrade() {
+                            if let Some(app) = weak_close.upgrade() {
                                 app.update(cx, |app, cx| app.close_drawer(cx));
+                            }
+                        }));
+                        let weak_storage = weak_view.clone();
+                        settings.set_on_instances_dir_changed(Rc::new(move |cx| {
+                            if let Some(app) = weak_storage.upgrade() {
+                                app.update(cx, |app, cx| app.refresh_instances(cx));
                             }
                         }));
                         cx.notify();

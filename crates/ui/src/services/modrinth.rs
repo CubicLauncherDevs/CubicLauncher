@@ -86,6 +86,14 @@ pub async fn search_projects(
 
 static TOP_MODPACKS: OnceLock<Mutex<Option<Vec<ModrinthProject>>>> = OnceLock::new();
 
+pub fn clear_memory_cache() {
+    if let Some(cache) = TOP_MODPACKS.get()
+        && let Ok(mut guard) = cache.lock()
+    {
+        *guard = None;
+    }
+}
+
 pub async fn search_modpacks(
     query: &str,
     index: &str,

@@ -11,4 +11,5 @@ pub mod modrinth_panel;
 pub mod profile;
 pub mod servers;
 pub mod settings;
+pub mod settings_storage;
 pub mod worlds;

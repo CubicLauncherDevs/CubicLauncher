@@ -1,7 +1,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
+
+use tokio::sync::mpsc;
 
 use crate::services::instances::{save_setting_bool, save_setting_value};
 use crate::services::interface::{
@@ -11,7 +14,11 @@ use crate::services::interface::{
 use crate::services::java::{
     self, DEFAULT_JRE_VENDORS, JRE_VERSIONS, JreInfo, vendor_hint, vendor_label,
 };
+use crate::services::storage;
 use crate::services::tasks;
+use crate::views::settings_storage::{
+    self, StorageHandlers, StorageState, files_label, format_bytes, usage_label,
+};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -74,6 +81,7 @@ pub struct SettingsState {
     pub jre_detecting: bool,
     pub interface_prefs: Rc<RefCell<InterfacePreferences>>,
     pub font_select: Entity<Select>,
+    pub storage: StorageState,
 }
 
 impl SettingsState {
@@ -120,6 +128,7 @@ impl SettingsState {
             jre_detecting: false,
             interface_prefs,
             font_select,
+            storage: StorageState::default(),
         }
     }
 
@@ -149,6 +158,7 @@ pub struct SettingsHandlers {
     pub on_interface_scale: Rc<dyn Fn(u32, &mut Window, &mut App)>,
     pub on_interface_density: Rc<dyn Fn(String, &mut Window, &mut App)>,
     pub on_interface_reset: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub storage: StorageHandlers,
 }
 
 fn jre_vendor_options(vendors: &[String]) -> Vec<SelectOption> {
@@ -461,36 +471,6 @@ fn checkbox_row(
         .into_any_element()
 }
 
-fn text_field(tokens: &Tokens, label: &'static str, value: &str) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .mb(px(10.0))
-        .flex_shrink_0()
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            div()
-                .text_size(px(11.2))
-                .text_color(tokens.text_secondary)
-                .child(label),
-        )
-        .child(
-            div()
-                .w_full()
-                .px(px(12.0))
-                .py(px(10.0))
-                .rounded(tokens.radius_sm)
-                .border_1()
-                .border_color(tokens.border)
-                .bg(tokens.bg_input)
-                .text_size(px(12.0))
-                .text_color(tokens.text_primary)
-                .child(value.to_string()),
-        )
-        .into_any_element()
-}
-
 fn select_control(entity: Entity<Select>) -> AnyElement {
     div()
         .w_full()
@@ -610,9 +590,30 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                     .flex()
                     .flex_col()
                     .child(select_control(state.language.clone()))
-                    .child(checkbox_row(tokens, state, handlers, "discord_presence", "Presencia de Discord", true))
-                    .child(checkbox_row(tokens, state, handlers, "hide_on_launch", "Ocultar el launcher al jugar", false))
-                    .child(checkbox_row(tokens, state, handlers, "open_console_on_launch", "Abrir la consola al iniciar instancias", false))
+                    .child(checkbox_row(
+                        tokens,
+                        state,
+                        handlers,
+                        "discord_presence",
+                        "Presencia de Discord",
+                        true,
+                    ))
+                    .child(checkbox_row(
+                        tokens,
+                        state,
+                        handlers,
+                        "hide_on_launch",
+                        "Ocultar el launcher al jugar",
+                        false,
+                    ))
+                    .child(checkbox_row(
+                        tokens,
+                        state,
+                        handlers,
+                        "open_console_on_launch",
+                        "Abrir la consola al iniciar instancias",
+                        false,
+                    ))
                     .into_any_element(),
             ),
             accordion(
@@ -623,12 +624,7 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 "Almacenamiento",
                 state.sections[1],
                 handlers,
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(text_field(tokens, "Ubicación actual", "~/.cubic/instances"))
-                    .child(hint(tokens, "Elige dónde guardar tus instancias. Puedes cambiar la carpeta cuando quieras."))
-                    .into_any_element(),
+                settings_storage::render(tokens, &state.storage, &handlers.storage),
             ),
             accordion(
                 tokens,
@@ -642,7 +638,10 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                     .flex()
                     .flex_col()
                     .child(select_control(state.theme.clone()))
-                    .child(hint(tokens, "Los temas personalizados se aplican en tiempo real."))
+                    .child(hint(
+                        tokens,
+                        "Los temas personalizados se aplican en tiempo real.",
+                    ))
                     .into_any_element(),
             ),
             accordion(
@@ -656,8 +655,18 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 div()
                     .flex()
                     .flex_col()
-                    .child(checkbox_row(tokens, state, handlers, "auto_updates", "Buscar actualizaciones al iniciar", true))
-                    .child(hint(tokens, "Mantén el launcher actualizado para recibir las últimas mejoras."))
+                    .child(checkbox_row(
+                        tokens,
+                        state,
+                        handlers,
+                        "auto_updates",
+                        "Buscar actualizaciones al iniciar",
+                        true,
+                    ))
+                    .child(hint(
+                        tokens,
+                        "Mantén el launcher actualizado para recibir las últimas mejoras.",
+                    ))
                     .into_any_element(),
             ),
             accordion(
@@ -1620,11 +1629,23 @@ fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers)
     )
 }
 
+enum InstancesMoveKind {
+    Change(PathBuf),
+    Reset,
+}
+
+enum SharedOp {
+    Change(PathBuf),
+    Reset,
+    Purge,
+}
+
 pub struct SettingsView {
     tokens: Tokens,
     state: SettingsState,
     version: String,
     on_close: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on_instances_dir_changed: Option<Rc<dyn Fn(&mut App)>>,
 }
 
 impl SettingsView {
@@ -1937,11 +1958,392 @@ impl SettingsView {
             state,
             version,
             on_close: None,
+            on_instances_dir_changed: None,
         }
     }
 
     pub fn set_on_close(&mut self, handler: Rc<dyn Fn(&mut Window, &mut App)>) {
         self.on_close = Some(handler);
+    }
+
+    pub fn set_on_instances_dir_changed(&mut self, handler: Rc<dyn Fn(&mut App)>) {
+        self.on_instances_dir_changed = Some(handler);
+    }
+
+    pub fn on_open(&mut self, cx: &mut gpui::Context<Self>) {
+        self.refresh_storage(cx);
+    }
+
+    fn refresh_storage(&mut self, cx: &mut gpui::Context<Self>) {
+        self.state.storage.loaded = true;
+        self.refresh_instances_info(cx);
+        self.refresh_shared_info(cx);
+        self.refresh_cache_info(cx);
+    }
+
+    fn refresh_instances_info(&mut self, cx: &mut gpui::Context<Self>) {
+        {
+            let storage = &mut self.state.storage;
+            if storage.instances_info.is_none() {
+                storage.instances_loading = true;
+            }
+            storage.instances_gen = storage.instances_gen.wrapping_add(1);
+        }
+        let token = self.state.storage.instances_gen;
+        let handle = tasks::spawn_blocking(storage::instances_dir_info);
+        cx.spawn(async move |this, cx| {
+            let info = handle.await.ok();
+            this.update(cx, |view, cx| {
+                if view.state.storage.instances_gen != token {
+                    return;
+                }
+                view.state.storage.instances_loading = false;
+                if let Some(info) = info {
+                    view.state.storage.instances_info = Some(info);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn refresh_shared_info(&mut self, cx: &mut gpui::Context<Self>) {
+        {
+            let storage = &mut self.state.storage;
+            if storage.shared_info.is_none() {
+                storage.shared_loading = true;
+            }
+            storage.shared_gen = storage.shared_gen.wrapping_add(1);
+        }
+        let token = self.state.storage.shared_gen;
+        let handle = tasks::spawn_blocking(storage::shared_dir_info);
+        cx.spawn(async move |this, cx| {
+            let info = handle.await.ok();
+            this.update(cx, |view, cx| {
+                if view.state.storage.shared_gen != token {
+                    return;
+                }
+                view.state.storage.shared_loading = false;
+                if let Some(info) = info {
+                    view.state.storage.shared_info = Some(info);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn refresh_cache_info(&mut self, cx: &mut gpui::Context<Self>) {
+        {
+            let storage = &mut self.state.storage;
+            if storage.cache_info.is_none() {
+                storage.cache_loading = true;
+            }
+            storage.cache_gen = storage.cache_gen.wrapping_add(1);
+        }
+        let token = self.state.storage.cache_gen;
+        let handle = tasks::spawn_blocking(storage::cache_info);
+        cx.spawn(async move |this, cx| {
+            let info = handle.await.ok();
+            this.update(cx, |view, cx| {
+                if view.state.storage.cache_gen != token {
+                    return;
+                }
+                view.state.storage.cache_loading = false;
+                if let Some(info) = info {
+                    view.state.storage.cache_info = Some(info);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn pick_instances_dir(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.state.storage.instances_moving {
+            return;
+        }
+        let handle = tasks::spawn_blocking(|| {
+            rfd::FileDialog::new()
+                .set_title("Elige la carpeta de instancias")
+                .pick_folder()
+        });
+        cx.spawn(async move |this, cx| {
+            let picked = handle.await.ok().flatten();
+            if let Some(path) = picked {
+                this.update(cx, |view, cx| {
+                    view.start_instances_move(InstancesMoveKind::Change(path), cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn start_instances_move(&mut self, kind: InstancesMoveKind, cx: &mut gpui::Context<Self>) {
+        if self.state.storage.instances_moving {
+            return;
+        }
+        let token = {
+            let storage = &mut self.state.storage;
+            storage.move_gen = storage.move_gen.wrapping_add(1);
+            storage.instances_moving = true;
+            storage.instances_cancelling = false;
+            storage.instances_progress = None;
+            storage.instances_result = None;
+            storage.instances_error.clear();
+            storage.move_gen
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel::<storage::MoveProgress>();
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = rx.recv().await {
+                this.update(cx, |view, cx| {
+                    if view.state.storage.move_gen != token || !view.state.storage.instances_moving
+                    {
+                        return;
+                    }
+                    view.state.storage.instances_progress = Some(event);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+        let handle = tasks::spawn_blocking(move || {
+            let mut on_progress = |event: storage::MoveProgress| {
+                let _ = tx.send(event);
+            };
+            match kind {
+                InstancesMoveKind::Change(path) => {
+                    storage::change_instances_dir(path, &mut on_progress)
+                }
+                InstancesMoveKind::Reset => storage::change_instances_dir(
+                    storage::default_instances_dir(),
+                    &mut on_progress,
+                ),
+            }
+        });
+        let on_changed = self.on_instances_dir_changed.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .await
+                .unwrap_or_else(|error| Err(format!("La tarea de traslado falló: {error}")));
+            let changed = result.is_ok();
+            this.update(cx, |view, cx| {
+                if view.state.storage.move_gen != token {
+                    return;
+                }
+                let storage = &mut view.state.storage;
+                storage.instances_moving = false;
+                storage.instances_cancelling = false;
+                storage.instances_progress = None;
+                match result {
+                    Ok(result) => {
+                        storage.instances_error.clear();
+                        storage.instances_result = Some(result);
+                    }
+                    Err(error) => {
+                        storage.instances_result = None;
+                        storage.instances_error = error;
+                    }
+                }
+                view.refresh_instances_info(cx);
+                cx.notify();
+            })
+            .ok();
+            if changed && let Some(handler) = on_changed {
+                cx.update(|cx| handler(cx));
+            }
+        })
+        .detach();
+    }
+
+    fn pick_shared_dir(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.state.storage.shared_busy {
+            return;
+        }
+        let handle = tasks::spawn_blocking(|| {
+            let path = rfd::FileDialog::new()
+                .set_title("Elige la carpeta compartida")
+                .pick_folder()?;
+            let confirmed = rfd::MessageDialog::new()
+                .set_title("¿Cambiar la carpeta compartida?")
+                .set_description(
+                    "Se borrará todo lo que haya en la carpeta nueva. Los archivos actuales no se copiarán.",
+                )
+                .set_level(rfd::MessageLevel::Warning)
+                .set_buttons(rfd::MessageButtons::OkCancel)
+                .show()
+                == rfd::MessageDialogResult::Ok;
+            confirmed.then_some(path)
+        });
+        cx.spawn(async move |this, cx| {
+            let picked = handle.await.ok().flatten();
+            if let Some(path) = picked {
+                this.update(cx, |view, cx| {
+                    view.run_shared_operation(SharedOp::Change(path), cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn confirm_shared_purge(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.state.storage.shared_busy {
+            return;
+        }
+        let Some(info) = self.state.storage.shared_info.as_ref() else {
+            return;
+        };
+        let description = format!(
+            "Se borrarán {}. Minecraft los descargará de nuevo cuando hagan falta.",
+            usage_label(info.total)
+        );
+        let handle = tasks::spawn_blocking(move || {
+            rfd::MessageDialog::new()
+                .set_title("¿Borrar los archivos compartidos?")
+                .set_description(description)
+                .set_level(rfd::MessageLevel::Warning)
+                .set_buttons(rfd::MessageButtons::OkCancel)
+                .show()
+                == rfd::MessageDialogResult::Ok
+        });
+        cx.spawn(async move |this, cx| {
+            if handle.await.unwrap_or(false) {
+                this.update(cx, |view, cx| {
+                    view.run_shared_operation(SharedOp::Purge, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn run_shared_operation(&mut self, op: SharedOp, cx: &mut gpui::Context<Self>) {
+        if self.state.storage.shared_busy {
+            return;
+        }
+        {
+            let storage = &mut self.state.storage;
+            storage.shared_busy = true;
+            storage.shared_error.clear();
+            storage.shared_result.clear();
+        }
+        let is_purge = matches!(op, SharedOp::Purge);
+        let handle = tasks::spawn_blocking(move || match op {
+            SharedOp::Change(path) => storage::change_shared_dir(path),
+            SharedOp::Reset => storage::reset_shared_dir(),
+            SharedOp::Purge => storage::purge_shared_dir(),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .await
+                .unwrap_or_else(|error| Err(format!("La tarea de purga falló: {error}")));
+            this.update(cx, |view, cx| {
+                let storage = &mut view.state.storage;
+                storage.shared_busy = false;
+                match result {
+                    Ok(usage) => {
+                        storage.shared_error.clear();
+                        storage.shared_result = if is_purge {
+                            format!(
+                                "{} liberados ({})",
+                                format_bytes(usage.bytes),
+                                files_label(usage.files)
+                            )
+                        } else {
+                            format!(
+                                "Carpeta actualizada. Se borraron {}.",
+                                format_bytes(usage.bytes)
+                            )
+                        };
+                    }
+                    Err(error) => {
+                        storage.shared_result.clear();
+                        storage.shared_error = error;
+                    }
+                }
+                view.refresh_shared_info(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn confirm_cache_purge(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.state.storage.cache_busy {
+            return;
+        }
+        let Some(info) = self.state.storage.cache_info.as_ref() else {
+            return;
+        };
+        let description = format!(
+            "Se borrarán {}. El launcher los descargará de nuevo cuando los necesite.",
+            usage_label(info.total)
+        );
+        let handle = tasks::spawn_blocking(move || {
+            rfd::MessageDialog::new()
+                .set_title("¿Borrar la caché del launcher?")
+                .set_description(description)
+                .set_level(rfd::MessageLevel::Warning)
+                .set_buttons(rfd::MessageButtons::OkCancel)
+                .show()
+                == rfd::MessageDialogResult::Ok
+        });
+        cx.spawn(async move |this, cx| {
+            if handle.await.unwrap_or(false) {
+                this.update(cx, |view, cx| {
+                    view.run_cache_purge(cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn run_cache_purge(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.state.storage.cache_busy {
+            return;
+        }
+        {
+            let storage = &mut self.state.storage;
+            storage.cache_busy = true;
+            storage.cache_error.clear();
+            storage.cache_result.clear();
+        }
+        let handle = tasks::spawn_blocking(storage::purge_cache);
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .await
+                .unwrap_or_else(|error| Err(format!("La tarea de purga falló: {error}")));
+            this.update(cx, |view, cx| {
+                let storage = &mut view.state.storage;
+                storage.cache_busy = false;
+                match result {
+                    Ok(usage) => {
+                        storage.cache_error.clear();
+                        storage.cache_result = format!(
+                            "{} liberados ({})",
+                            format_bytes(usage.bytes),
+                            files_label(usage.files)
+                        );
+                    }
+                    Err(error) => {
+                        storage.cache_result.clear();
+                        storage.cache_error = error;
+                    }
+                }
+                view.refresh_cache_info(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn refresh_jre_statuses(&mut self, cx: &mut gpui::Context<Self>) {
@@ -2043,6 +2445,9 @@ impl gpui::Render for SettingsView {
                 Rc::new(move |index, _event, _window, cx| {
                     entity.update(cx, |view, cx| {
                         view.state.tab = index;
+                        if index == 0 {
+                            view.refresh_storage(cx);
+                        }
                         if index == 3 {
                             if !view.state.jre_status_loaded {
                                 view.state.jre_status_loaded = true;
@@ -2311,6 +2716,87 @@ impl gpui::Render for SettingsView {
                         cx.notify();
                     });
                 })
+            },
+            storage: StorageHandlers {
+                on_copy: {
+                    let entity = entity.clone();
+                    Rc::new(move |path, _window, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.clone()));
+                        entity.update(cx, |view, cx| {
+                            let storage = &mut view.state.storage;
+                            storage.copy_token = storage.copy_token.wrapping_add(1);
+                            let token = storage.copy_token;
+                            storage.copied_path = Some(path.clone());
+                            cx.notify();
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor()
+                                    .timer(Duration::from_millis(1800))
+                                    .await;
+                                this.update(cx, |view, cx| {
+                                    if view.state.storage.copy_token == token
+                                        && view.state.storage.copied_path.as_deref()
+                                            == Some(path.as_str())
+                                    {
+                                        view.state.storage.copied_path = None;
+                                        cx.notify();
+                                    }
+                                })
+                                .ok();
+                            })
+                            .detach();
+                        });
+                    })
+                },
+                on_instances_pick: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |view, cx| view.pick_instances_dir(cx));
+                    })
+                },
+                on_instances_reset: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |view, cx| {
+                            view.start_instances_move(InstancesMoveKind::Reset, cx);
+                        });
+                    })
+                },
+                on_instances_cancel: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |view, cx| {
+                            view.state.storage.instances_cancelling = true;
+                            storage::cancel_instances_dir_change();
+                            cx.notify();
+                        });
+                    })
+                },
+                on_shared_pick: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |view, cx| view.pick_shared_dir(cx));
+                    })
+                },
+                on_shared_reset: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |view, cx| {
+                            view.run_shared_operation(SharedOp::Reset, cx);
+                        });
+                    })
+                },
+                on_shared_purge: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |view, cx| view.confirm_shared_purge(cx));
+                    })
+                },
+                on_cache_purge: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |view, cx| view.confirm_cache_purge(cx));
+                    })
+                },
             },
         };
         render(&self.tokens, &self.state, &handlers, &self.version)
