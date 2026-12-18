@@ -1559,9 +1559,9 @@ fn personalize_tab(
     handlers: &SettingsHandlers,
 ) -> AnyElement {
     let notification_height = if state.notification_prefs.borrow().enabled {
-        820.0
+        1100.0
     } else {
-        140.0
+        220.0
     };
     section_group(
         tokens,
