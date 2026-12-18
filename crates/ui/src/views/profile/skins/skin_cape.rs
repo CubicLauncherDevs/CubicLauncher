@@ -12,7 +12,7 @@ use gpui::{
 use super::cape_list::{self, render_cape_list};
 use super::catalog::SkinCatalogModal;
 use super::skin_preview::{SkinPreviewProps, render_skin_preview};
-use super::skin3d::{Skin3dViewer, Skin3dViewerProps, ViewerQuality};
+use super::skin3d::{Skin3dViewer, Skin3dViewerProps};
 use super::texture::{self, SkinModel, TextureSource};
 use super::{
     Notice, NoticeKind, PendingSkin, model_locked_notice, model_selector, preview_cta,
@@ -317,13 +317,14 @@ impl SkinCapeManager {
             })
             .filter(|cape| !cape.url.is_empty())
             .map(|cape| TextureSource::Url(cape.url.clone()));
+        let (animated, quality) = super::skin3d::viewer_prefs();
         let props = Skin3dViewerProps {
             skin,
             cape,
             model: self.skin_model,
-            animated: true,
+            animated,
             interactive: true,
-            quality: ViewerQuality::High,
+            quality,
             rotate: self.motion_rotate,
         };
         let viewer = self.viewer.clone();

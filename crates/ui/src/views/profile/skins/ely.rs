@@ -4,7 +4,7 @@ use gpui::{
     ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use super::skin3d::{Skin3dViewer, Skin3dViewerProps, ViewerQuality};
+use super::skin3d::{Skin3dViewer, Skin3dViewerProps};
 use super::svg_icon;
 use super::texture::{SkinModel, TextureSource};
 use crate::services::profile::{self, ElySkinProfile};
@@ -121,13 +121,14 @@ impl ElySkinManager {
             }
             None => (None, SkinModel::Classic),
         };
+        let (animated, quality) = super::skin3d::viewer_prefs();
         let props = Skin3dViewerProps {
             skin,
             cape: None,
             model,
-            animated: true,
+            animated,
             interactive: true,
-            quality: ViewerQuality::High,
+            quality,
             rotate: true,
         };
         self.viewer

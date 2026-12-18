@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use super::catalog::SkinCatalogModal;
-use super::skin3d::{Skin3dViewer, Skin3dViewerProps, ViewerQuality};
+use super::skin3d::{Skin3dViewer, Skin3dViewerProps};
 use super::texture::{self, SkinModel, Texture, TextureSource};
 use super::{
     Notice, NoticeKind, PendingSkin, model_locked_notice, model_selector, preview_cta,
@@ -186,13 +186,14 @@ impl CubicAuthSkinManager {
         } else {
             None
         };
+        let (animated, quality) = super::skin3d::viewer_prefs();
         let props = Skin3dViewerProps {
             skin: source,
             cape: None,
             model: self.skin_model,
-            animated: true,
+            animated,
             interactive: true,
-            quality: ViewerQuality::High,
+            quality,
             rotate: true,
         };
         let viewer = self.viewer.clone();

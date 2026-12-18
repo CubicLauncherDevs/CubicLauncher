@@ -28,6 +28,20 @@ pub enum ViewerQuality {
     High,
 }
 
+pub(super) fn viewer_prefs() -> (bool, ViewerQuality) {
+    let saved = crate::services::instances::load_saved_settings();
+    let animated = !saved
+        .get("disable_skin3d_animations")
+        .copied()
+        .unwrap_or(false);
+    let quality = if saved.get("reduce_skin3d_quality").copied().unwrap_or(false) {
+        ViewerQuality::Low
+    } else {
+        ViewerQuality::High
+    };
+    (animated, quality)
+}
+
 #[derive(Clone)]
 pub struct Skin3dViewerProps {
     pub skin: Option<TextureSource>,
