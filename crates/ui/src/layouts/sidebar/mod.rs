@@ -1,4 +1,5 @@
 mod compact;
+pub mod context_menu;
 mod item;
 
 use std::rc::Rc;
@@ -6,9 +7,9 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnimationExt, AnyElement, App, InteractiveElement, IntoElement, MouseDownEvent,
-    ParentElement, Pixels, SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled,
-    Animation, Window, div, percentage, px, svg,
+    Animation, AnimationExt, AnyElement, App, InteractiveElement, IntoElement, MouseDownEvent,
+    ParentElement, Pixels, SpringAnimation, SpringConfig, SpringPlayback,
+    StatefulInteractiveElement, Styled, Window, div, percentage, px, svg,
 };
 
 use super::View;
@@ -27,6 +28,7 @@ pub type ClickHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 pub type ToggleHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HoverHandler = Rc<dyn Fn(Option<String>, bool, &mut Window, &mut App)>;
 pub type ResizeStartHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+pub type ContextHandler = Rc<dyn Fn(String, f32, f32, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub struct SidebarHandlers {
@@ -35,10 +37,14 @@ pub struct SidebarHandlers {
     pub on_create: ClickHandler,
     pub on_settings: ClickHandler,
     pub on_delete: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub on_edit: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub on_pin: Rc<dyn Fn(String, bool, &mut Window, &mut App)>,
+    pub on_refresh: ClickHandler,
     pub on_toggle_tools: ToggleHandler,
     pub on_toggle_downloads: ToggleHandler,
     pub on_toggle_compact: ToggleHandler,
     pub on_resize_start: ResizeStartHandler,
+    pub on_context: ContextHandler,
 }
 
 pub struct SidebarState {
@@ -118,7 +124,11 @@ pub fn clamp_expanded_width(width: f32) -> f32 {
     width.clamp(SIDEBAR_COMPACT_WIDTH + 1.0, SIDEBAR_MAX_WIDTH)
 }
 
-fn spinning_loader(id: impl Into<gpui::ElementId> + 'static, size: f32, color: gpui::Hsla) -> AnyElement {
+fn spinning_loader(
+    id: impl Into<gpui::ElementId> + 'static,
+    size: f32,
+    color: gpui::Hsla,
+) -> AnyElement {
     svg()
         .path("icons/ui/loader.svg")
         .size(px(size))
@@ -131,7 +141,7 @@ fn spinning_loader(id: impl Into<gpui::ElementId> + 'static, size: f32, color: g
         .into_any_element()
 }
 
-fn download_item(tokens: &Tokens, item: &DownloadItem, index: usize) -> AnyElement {
+fn download_item(tokens: &Tokens, item: &DownloadItem) -> AnyElement {
     let has_error = item.error.is_some();
     let percent = item.progress.round().clamp(0.0, 100.0) as i32;
     let header = div()
@@ -170,7 +180,7 @@ fn download_item(tokens: &Tokens, item: &DownloadItem, index: usize) -> AnyEleme
                 })
                 .when(!has_error && !item.done, |this| {
                     this.child(spinning_loader(
-                        ("download-item-loader", index),
+                        format!("download-item-loader-{}", item.key),
                         10.0,
                         tokens.text_muted,
                     ))
@@ -246,24 +256,22 @@ fn download_item(tokens: &Tokens, item: &DownloadItem, index: usize) -> AnyEleme
                 .child(error.clone()),
         );
     } else {
-        container = container.child(
-            div()
-                .w_full()
-                .h(px(3.0))
-                .rounded(px(2.0))
-                .bg(tokens.bg_input)
-                .overflow_hidden()
-                .child(
-                    div()
-                        .h_full()
-                        .w(gpui::relative(percent as f32 / 100.0))
-                        .bg(if item.done {
+        container =
+            container.child(
+                div()
+                    .w_full()
+                    .h(px(3.0))
+                    .rounded(px(2.0))
+                    .bg(tokens.bg_input)
+                    .overflow_hidden()
+                    .child(div().h_full().w(gpui::relative(percent as f32 / 100.0)).bg(
+                        if item.done {
                             tokens.success
                         } else {
                             tokens.accent
-                        }),
-                ),
-        );
+                        },
+                    )),
+            );
     }
     container.into_any_element()
 }
@@ -318,32 +326,28 @@ pub fn render(
                 on_hover: handlers.on_hover.clone(),
                 on_create: handlers.on_create.clone(),
                 on_settings: handlers.on_settings.clone(),
+                on_context: handlers.on_context.clone(),
             },
         )
     } else {
         render_normal(
-            tokens,
-            state,
-            view,
-            instances,
-            selected,
-            hovered,
-            user,
-            downloads,
-            handlers,
+            tokens, state, view, instances, selected, hovered, user, downloads, handlers,
         )
     };
 
     let container = container.child(content);
-    if state.dragging {
-        return container.into_any_element();
-    }
     let from = state.width_from;
     let to = state.width;
+    let playback = if state.dragging {
+        SpringPlayback::Completed
+    } else {
+        SpringPlayback::Running
+    };
     container
         .with_spring(
             "sidebar-width",
             SpringAnimation::new(SpringConfig::new(280.0, 33.0, 1.0))
+                .playback(playback)
                 .to(to)
                 .from(from),
             move |this, width| this.w(px(width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH))),
@@ -357,15 +361,18 @@ fn animated_edge(
     base_id: &'static str,
     element: gpui::Stateful<gpui::Div>,
 ) -> AnyElement {
-    if state.dragging {
-        return element.into_any_element();
-    }
     let from = state.width_from + offset;
     let to = state.width + offset;
+    let playback = if state.dragging {
+        SpringPlayback::Completed
+    } else {
+        SpringPlayback::Running
+    };
     element
         .with_spring(
             base_id,
             SpringAnimation::new(SpringConfig::new(280.0, 33.0, 1.0))
+                .playback(playback)
                 .to(to)
                 .from(from),
             move |this, left| this.left(px(left)),
@@ -378,6 +385,9 @@ pub fn render_resize_handle(
     state: &SidebarState,
     resize_start: ResizeStartHandler,
 ) -> AnyElement {
+    if state.is_compact() {
+        return div().into_any_element();
+    }
     let handle = div()
         .id("sidebar-resize-handle")
         .absolute()
@@ -421,7 +431,10 @@ pub fn render_toggle(
                 .bg(tokens.bg_item_active)
                 .text_color(tokens.text_primary)
         })
-        .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| compact_click(window, cx))
+        .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+            cx.stop_propagation();
+            compact_click(window, cx)
+        })
         .child(
             svg()
                 .path(if compact {
@@ -449,6 +462,9 @@ fn render_normal(
     let on_create = handlers.on_create.clone();
     let on_settings = handlers.on_settings.clone();
     let on_delete = handlers.on_delete.clone();
+    let on_edit = handlers.on_edit.clone();
+    let on_pin = handlers.on_pin.clone();
+    let on_refresh = handlers.on_refresh.clone();
     let toggle_tools = handlers.on_toggle_tools.clone();
     let toggle_downloads = handlers.on_toggle_downloads.clone();
 
@@ -486,7 +502,9 @@ fn render_normal(
                     .bg(tokens.bg_item_active)
                     .text_color(tokens.text_primary)
             })
-            .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| handler(event, window, cx))
+            .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+                handler(event, window, cx)
+            })
             .child(
                 svg()
                     .path(icon.to_string())
@@ -532,6 +550,9 @@ fn render_normal(
                 handlers.on_select.clone(),
                 handlers.on_hover.clone(),
                 on_delete.clone(),
+                on_edit.clone(),
+                on_pin.clone(),
+                handlers.on_context.clone(),
             )
         }));
 
@@ -563,10 +584,11 @@ fn render_normal(
         .cursor_pointer()
         .hover(|style| style.bg(tokens.surface_selected))
         .when(state.downloads_open, |this| {
-            this.border_b_1()
-                .border_color(tokens.border)
+            this.border_b_1().border_color(tokens.border)
         })
-        .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| toggle_downloads(window, cx))
+        .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+            toggle_downloads(window, cx)
+        })
         .child(
             div()
                 .flex()
@@ -625,12 +647,7 @@ fn render_normal(
             .flex()
             .flex_col()
             .w_full()
-            .children(
-                downloads
-                    .iter()
-                    .enumerate()
-                    .map(|(index, item)| download_item(tokens, item, index)),
-            )
+            .children(downloads.iter().map(|item| download_item(tokens, item)))
             .into_any_element()
     };
 
@@ -673,6 +690,13 @@ fn render_normal(
         ))
         .child(tool_button(
             tokens,
+            "icons/ui/refresh.svg",
+            "Refrescar Instancias",
+            false,
+            on_refresh,
+        ))
+        .child(tool_button(
+            tokens,
             "icons/nav/settings.svg",
             "Ajustes",
             view == View::Settings,
@@ -686,9 +710,9 @@ fn render_normal(
         .with_spring(
             "sidebar-tools-height",
             SpringAnimation::new(SpringConfig::new(600.0, 49.0, 1.0))
-                .to(if state.tools_open { 78.0 } else { 0.0 })
-                .from(if state.tools_open { 78.0 } else { 0.0 }),
-            move |this, height| this.h(px(height.clamp(0.0, 78.0))),
+                .to(if state.tools_open { 108.0 } else { 0.0 })
+                .from(if state.tools_open { 108.0 } else { 0.0 }),
+            move |this, height| this.h(px(height.clamp(0.0, 108.0))),
         )
         .into_any_element();
 
@@ -714,7 +738,9 @@ fn render_normal(
                 .when(state.tools_open, |this| {
                     this.border_b_1().border_color(tokens.border)
                 })
-                .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| toggle_tools(window, cx))
+                .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                    toggle_tools(window, cx)
+                })
                 .child(
                     div()
                         .flex()

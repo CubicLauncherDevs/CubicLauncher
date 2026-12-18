@@ -20,10 +20,17 @@ pub fn render(
     on_select: Rc<dyn Fn(String, &mut gpui::Window, &mut gpui::App)>,
     on_hover: HoverHandler,
     on_delete: Rc<dyn Fn(String, &mut gpui::Window, &mut gpui::App)>,
+    on_edit: Rc<dyn Fn(String, &mut gpui::Window, &mut gpui::App)>,
+    on_pin: Rc<dyn Fn(String, bool, &mut gpui::Window, &mut gpui::App)>,
+    on_context: super::ContextHandler,
 ) -> AnyElement {
     let uuid_for_select = instance.uuid.clone();
+    let uuid_for_context = instance.uuid.clone();
     let uuid_for_hover = instance.uuid.clone();
     let uuid_for_delete = instance.uuid.clone();
+    let uuid_for_edit = instance.uuid.clone();
+    let uuid_for_pin = instance.uuid.clone();
+    let pinned = instance.pinned;
     let show_actions = selected || hovered;
 
     let item_bg = if selected {
@@ -59,20 +66,7 @@ pub fn render(
         .flex_shrink_0()
         .ml(px(12.0))
         .rounded(tokens.radius_sm)
-        .child(icon)
-        .when(instance.running, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .right(px(-1.0))
-                    .bottom(px(-1.0))
-                    .size(px(8.0))
-                    .rounded_full()
-                    .bg(tokens.status_started)
-                    .border_1()
-                    .border_color(tokens.bg_sidebar),
-            )
-        });
+        .child(icon);
 
     let actions = div()
         .flex()
@@ -82,7 +76,10 @@ pub fn render(
         .opacity(if show_actions { 1.0 } else { 0.0 })
         .child(
             div()
-                .id(SharedString::from(format!("instance-edit-{}", instance.uuid)))
+                .id(SharedString::from(format!(
+                    "instance-pin-{}",
+                    instance.uuid
+                )))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -90,8 +87,37 @@ pub fn render(
                 .rounded(tokens.radius_sm)
                 .cursor_pointer()
                 .hover(|style| style.bg(tokens.surface_hover))
-                .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
+                .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
                     cx.stop_propagation();
+                    on_pin(uuid_for_pin.clone(), !pinned, window, cx);
+                })
+                .child(
+                    svg()
+                        .path("icons/ui/pin.svg")
+                        .size(px(14.0))
+                        .text_color(if pinned {
+                            tokens.warning
+                        } else {
+                            tokens.text_tertiary
+                        }),
+                ),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!(
+                    "instance-edit-{}",
+                    instance.uuid
+                )))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(22.0))
+                .rounded(tokens.radius_sm)
+                .cursor_pointer()
+                .hover(|style| style.bg(tokens.surface_hover))
+                .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                    cx.stop_propagation();
+                    on_edit(uuid_for_edit.clone(), window, cx);
                 })
                 .child(
                     svg()
@@ -102,7 +128,10 @@ pub fn render(
         )
         .child(
             div()
-                .id(SharedString::from(format!("instance-delete-{}", instance.uuid)))
+                .id(SharedString::from(format!(
+                    "instance-delete-{}",
+                    instance.uuid
+                )))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -139,9 +168,7 @@ pub fn render(
                     "{}-instance-name-scroll",
                     instance.uuid
                 ))),
-                Animation::new(Duration::from_millis(scroll_duration * 2))
-                    .repeat()
-                    .with_easing(ease_in_out),
+                Animation::new(Duration::from_millis(scroll_duration * 2)).repeat(),
                 move |this, delta| {
                     let phase = if delta < 0.5 {
                         delta * 2.0
@@ -194,6 +221,16 @@ pub fn render(
         })
         .on_click(move |_event, window, cx| {
             on_select(uuid_for_select.clone(), window, cx);
+        })
+        .on_mouse_down(gpui::MouseButton::Right, move |event, window, cx| {
+            cx.stop_propagation();
+            on_context(
+                uuid_for_context.clone(),
+                f32::from(event.position.x),
+                f32::from(event.position.y),
+                window,
+                cx,
+            );
         })
         .child(icon_wrapper)
         .child(
@@ -264,7 +301,8 @@ pub fn render(
 fn mix_surface_with_sidebar(tokens: &Tokens, fraction: f32) -> gpui::Hsla {
     let base: gpui::Rgba = tokens.bg_sidebar.into();
     let surface = tokens.surface_rgb;
-    let mix = |base: f32, channel: u8| base * (1.0 - fraction) + (channel as f32 / 255.0) * fraction;
+    let mix =
+        |base: f32, channel: u8| base * (1.0 - fraction) + (channel as f32 / 255.0) * fraction;
     gpui::Rgba {
         r: mix(base.r, surface.r),
         g: mix(base.g, surface.g),

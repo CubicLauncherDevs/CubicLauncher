@@ -15,6 +15,7 @@ pub struct CompactHandlers {
     pub on_hover: HoverHandler,
     pub on_create: ClickHandler,
     pub on_settings: ClickHandler,
+    pub on_context: super::ContextHandler,
 }
 
 pub fn render(
@@ -25,9 +26,7 @@ pub fn render(
     _user: &ActiveUser,
     handlers: CompactHandlers,
 ) -> AnyElement {
-    let icon_button = |tokens: &Tokens,
-                       icon: &'static str,
-                       handler: ClickHandler| {
+    let icon_button = |tokens: &Tokens, icon: &'static str, handler: ClickHandler| {
         div()
             .id(icon)
             .flex()
@@ -43,7 +42,9 @@ pub fn render(
                     .bg(tokens.bg_item_active)
                     .text_color(tokens.text_primary)
             })
-            .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| handler(event, window, cx))
+            .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+                handler(event, window, cx)
+            })
             .child(
                 svg()
                     .path(icon.to_string())
@@ -80,8 +81,10 @@ pub fn render(
             let is_hovered = hovered == Some(instance.uuid.as_str());
             let select = handlers.on_select.clone();
             let hover = handlers.on_hover.clone();
+            let context = handlers.on_context.clone();
             let uuid_select = instance.uuid.clone();
             let uuid_hover = instance.uuid.clone();
+            let uuid_context = instance.uuid.clone();
             let icon = match instance.icon.as_ref() {
                 Some(InstanceIcon::Asset(path)) => img(path.clone())
                     .object_fit(ObjectFit::Contain)
@@ -120,7 +123,9 @@ pub fn render(
                             gpui::hsla(0.0, 0.0, 0.0, 0.0)
                         })
                         .when(is_selected, |this| this.bg(tokens.bg_item_active))
-                        .when(is_hovered && !is_selected, |this| this.bg(tokens.surface_hover))
+                        .when(is_hovered && !is_selected, |this| {
+                            this.bg(tokens.surface_hover)
+                        })
                         .cursor_pointer()
                         .on_hover(move |hovered_now, window, cx| {
                             hover(Some(uuid_hover.clone()), *hovered_now, window, cx);
@@ -128,20 +133,17 @@ pub fn render(
                         .on_click(move |_event, window, cx| {
                             select(uuid_select.clone(), window, cx);
                         })
-                        .child(icon)
-                        .when(instance.running, |this| {
-                            this.child(
-                                div()
-                                    .absolute()
-                                    .right(px(3.0))
-                                    .bottom(px(3.0))
-                                    .size(px(8.0))
-                                    .rounded_full()
-                                    .bg(tokens.status_started)
-                                    .border_1()
-                                    .border_color(tokens.bg_sidebar),
-                            )
+                        .on_mouse_down(gpui::MouseButton::Right, move |event, window, cx| {
+                            cx.stop_propagation();
+                            context(
+                                uuid_context.clone(),
+                                f32::from(event.position.x),
+                                f32::from(event.position.y),
+                                window,
+                                cx,
+                            );
                         })
+                        .child(icon)
                         .when(instance.pinned, |this| {
                             this.child(
                                 div()
