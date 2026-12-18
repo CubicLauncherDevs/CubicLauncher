@@ -1,0 +1,588 @@
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    Anchor, AnyElement, App, ClickEvent, Context, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
+    Styled, Window, anchored, deferred, div, px, svg,
+};
+
+use crate::theme::Tokens;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectStatus {
+    Loading,
+    Download,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectOption {
+    pub value: SharedString,
+    pub label: SharedString,
+    pub subtitle: Option<SharedString>,
+    pub badge: Option<SharedString>,
+    pub icon: Option<SharedString>,
+    pub status: Option<SelectStatus>,
+}
+
+impl SelectOption {
+    pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+            subtitle: None,
+            badge: None,
+            icon: None,
+            status: None,
+        }
+    }
+
+    pub fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
+        self.subtitle = Some(subtitle.into());
+        self
+    }
+
+    pub fn badge(mut self, badge: impl Into<SharedString>) -> Self {
+        self.badge = Some(badge.into());
+        self
+    }
+
+    pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn status(mut self, status: SelectStatus) -> Self {
+        self.status = Some(status);
+        self
+    }
+}
+
+pub struct Select {
+    id: SharedString,
+    tokens: Tokens,
+    label: Option<SharedString>,
+    placeholder: SharedString,
+    loading_placeholder: SharedString,
+    value: SharedString,
+    options: Vec<SelectOption>,
+    disabled: bool,
+    loading: bool,
+    compact: bool,
+    open: bool,
+    active_index: usize,
+    focus_handle: FocusHandle,
+    on_change: Option<Box<dyn Fn(SharedString, &mut Window, &mut App) + 'static>>,
+}
+
+impl Select {
+    pub fn new(
+        cx: &mut Context<Self>,
+        tokens: Tokens,
+        id: impl Into<SharedString>,
+        value: impl Into<SharedString>,
+        options: Vec<SelectOption>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            tokens,
+            label: None,
+            placeholder: "Seleccionar".into(),
+            loading_placeholder: "Cargando...".into(),
+            value: value.into(),
+            options,
+            disabled: false,
+            loading: false,
+            compact: false,
+            open: false,
+            active_index: 0,
+            focus_handle: cx.focus_handle(),
+            on_change: None,
+        }
+    }
+
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.placeholder = placeholder.into();
+        self
+    }
+
+    pub fn loading_placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.loading_placeholder = placeholder.into();
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
+        self
+    }
+
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
+    pub fn on_change(
+        mut self,
+        handler: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_change = Some(Box::new(handler));
+        self
+    }
+
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+
+    pub fn set_options(&mut self, options: Vec<SelectOption>, cx: &mut Context<Self>) {
+        self.options = options;
+        self.active_index = self.active_index.min(self.options.len().saturating_sub(1));
+        cx.notify();
+    }
+
+    pub fn set_value(&mut self, value: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.value = value.into();
+        cx.notify();
+    }
+
+    fn trigger_disabled(&self) -> bool {
+        self.disabled || self.loading
+    }
+
+    fn open(&mut self, cx: &mut Context<Self>) {
+        if self.trigger_disabled() || self.options.is_empty() {
+            return;
+        }
+        self.active_index = self
+            .options
+            .iter()
+            .position(|option| option.value == self.value)
+            .unwrap_or(0);
+        self.open = true;
+        cx.notify();
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.open = false;
+        cx.notify();
+    }
+
+    fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(option) = self.options.get(index).cloned() else {
+            return;
+        };
+        self.value = option.value.clone();
+        self.open = false;
+        if let Some(handler) = self.on_change.as_ref() {
+            handler(option.value, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.trigger_disabled() {
+            return;
+        }
+        let count = self.options.len();
+        match event.keystroke.key.as_str() {
+            "escape" => {
+                if self.open {
+                    self.open = false;
+                    cx.notify();
+                }
+            }
+            "arrowdown" => {
+                if !self.open {
+                    self.open(cx);
+                } else if count > 0 {
+                    self.active_index = (self.active_index + 1).min(count - 1);
+                    cx.notify();
+                }
+            }
+            "arrowup" => {
+                if !self.open {
+                    self.open(cx);
+                } else if count > 0 {
+                    self.active_index = self.active_index.saturating_sub(1);
+                    cx.notify();
+                }
+            }
+            "home" => {
+                self.active_index = 0;
+                cx.notify();
+            }
+            "end" => {
+                self.active_index = count.saturating_sub(1);
+                cx.notify();
+            }
+            "enter" | " " => {
+                if self.open && count > 0 {
+                    self.choose(self.active_index, window, cx);
+                } else {
+                    self.open(cx);
+                }
+            }
+            key => {
+                if let Some(ch) = event
+                    .keystroke
+                    .key_char
+                    .as_deref()
+                    .or_else(|| (key.chars().count() == 1).then_some(key))
+                {
+                    let lower = ch.to_lowercase();
+                    if let Some(index) = self.options.iter().position(|option| {
+                        option.label.to_lowercase().starts_with(&lower)
+                            || option
+                                .subtitle
+                                .as_ref()
+                                .is_some_and(|subtitle| subtitle.to_lowercase().starts_with(&lower))
+                    }) {
+                        if !self.open {
+                            self.open(cx);
+                        }
+                        self.active_index = index;
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+
+    fn render_option(
+        &self,
+        index: usize,
+        option: &SelectOption,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tokens = &self.tokens;
+        let selected = option.value == self.value;
+        let highlighted = index == self.active_index;
+        let option_id = SharedString::from(format!("{}-option-{index}", self.id));
+
+        let mut content = div().flex().flex_col().gap(px(3.0)).min_w(px(0.0)).flex_1();
+
+        if let Some(icon) = option.icon.as_ref() {
+            content = content.child(
+                svg()
+                    .path(icon.to_string())
+                    .size(px(16.0))
+                    .text_color(tokens.text_secondary),
+            );
+        }
+        content = content.child(
+            div()
+                .text_size(tokens.font_size_control)
+                .font(tokens.font(if selected {
+                    tokens.font_weight_medium
+                } else {
+                    tokens.font_weight_normal
+                }))
+                .text_color(if selected {
+                    tokens.text_primary
+                } else {
+                    tokens.text_secondary
+                })
+                .child(option.label.clone()),
+        );
+        if let Some(subtitle) = option.subtitle.as_ref() {
+            content = content.child(
+                div()
+                    .text_size(tokens.font_size_label)
+                    .text_color(tokens.text_secondary)
+                    .child(subtitle.clone()),
+            );
+        }
+
+        let mut row = div()
+            .id(option_id)
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .px(tokens.select_padding_x)
+            .py(tokens.select_padding_y)
+            .mb(px(2.0))
+            .rounded(tokens.radius_sm)
+            .text_size(tokens.font_size_control)
+            .text_color(if selected {
+                tokens.text_primary
+            } else {
+                tokens.text_secondary
+            })
+            .cursor_pointer()
+            .hover(|style| {
+                style
+                    .bg(tokens.surface_hover)
+                    .text_color(tokens.text_primary)
+            })
+            .when(selected, |this| {
+                this.bg(tokens.surface_selected)
+                    .border_1()
+                    .border_color(tokens.border)
+            })
+            .when(highlighted && !selected, |this| {
+                this.bg(tokens.surface_hover)
+            })
+            .on_click(cx.listener(move |this, _event: &ClickEvent, window, cx| {
+                this.choose(index, window, cx);
+            }));
+
+        row = row.child(content);
+        if let Some(badge) = option.badge.as_ref() {
+            row = row.child(
+                div()
+                    .text_size(tokens.font_size_label)
+                    .text_color(tokens.text_muted)
+                    .child(badge.clone()),
+            );
+        }
+        if let Some(status) = option.status.as_ref() {
+            let status_el = div().flex().items_center().text_color(tokens.text_muted);
+            row = row.child(match status {
+                SelectStatus::Loading => status_el.child("…").into_any_element(),
+                SelectStatus::Download => status_el
+                    .child(
+                        svg()
+                            .path("icons/ui/download.svg")
+                            .size(px(14.0))
+                            .text_color(tokens.text_muted),
+                    )
+                    .into_any_element(),
+            });
+        }
+        if selected {
+            row = row.child(
+                svg()
+                    .path("icons/ui/check.svg")
+                    .size(px(14.0))
+                    .text_color(tokens.accent),
+            );
+        }
+        row.into_any_element()
+    }
+}
+
+impl Focusable for Select {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for Select {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = self.tokens.clone();
+        let disabled = self.trigger_disabled();
+        let open = self.open && !disabled;
+        let selected = self
+            .options
+            .iter()
+            .find(|option| option.value == self.value)
+            .cloned();
+        let selected_label = selected
+            .as_ref()
+            .map(|option| option.label.clone())
+            .unwrap_or_else(|| self.placeholder.clone());
+        let trigger_label = if self.loading {
+            self.loading_placeholder.clone()
+        } else {
+            selected_label
+        };
+        let selected_subtitle = if self.loading {
+            None
+        } else {
+            selected.as_ref().and_then(|option| option.subtitle.clone())
+        };
+        let selected_icon = selected.as_ref().and_then(|option| option.icon.clone());
+        let selected_status_loading = selected
+            .as_ref()
+            .is_some_and(|option| option.status == Some(SelectStatus::Loading));
+        let trigger_id = SharedString::from(format!("{}-trigger", self.id));
+        let list_id = SharedString::from(format!("{}-list", self.id));
+        let focus_handle = self.focus_handle.clone();
+        let border_color = if open {
+            tokens.border_focus
+        } else {
+            tokens.border
+        };
+
+        let trigger = div()
+            .id(trigger_id.clone())
+            .track_focus(&focus_handle)
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .px(tokens.select_padding_x)
+            .py(tokens.select_padding_y)
+            .bg(if open {
+                tokens.surface_active
+            } else {
+                tokens.bg_input
+            })
+            .border_1()
+            .border_color(border_color)
+            .rounded(tokens.radius_sm)
+            .text_size(tokens.font_size_control)
+            .text_color(tokens.text_primary)
+            .font(tokens.font(tokens.font_weight_normal))
+            .when(open, |this| {
+                this.shadow(vec![tokens.focus_ring.to_box_shadow()])
+            })
+            .when(disabled, |this| {
+                this.opacity(tokens.disabled_opacity).cursor_default()
+            })
+            .when(!disabled, |this| {
+                this.cursor_pointer()
+                    .hover(|style| {
+                        style
+                            .bg(tokens.surface_active)
+                            .border_color(tokens.border_hover)
+                    })
+                    .on_click(cx.listener(|this, _event: &ClickEvent, window, cx| {
+                        window.focus(&this.focus_handle, cx);
+                        if this.open {
+                            this.close(cx);
+                        } else {
+                            this.open(cx);
+                        }
+                    }))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        this.on_key(event, window, cx);
+                    }))
+            });
+
+        let mut left = div()
+            .flex()
+            .items_center()
+            .gap(tokens.space_sm)
+            .min_w(px(0.0))
+            .flex_1();
+        if self.loading {
+            left = left.child(
+                div()
+                    .text_size(tokens.font_size_control)
+                    .text_color(tokens.text_secondary)
+                    .child("·"),
+            );
+        } else if let Some(icon) = selected_icon.as_ref() {
+            left = left.child(
+                svg()
+                    .path(icon.to_string())
+                    .size(px(16.0))
+                    .text_color(tokens.text_secondary),
+            );
+        }
+        let mut copy = div()
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .min_w(px(0.0))
+            .flex_1()
+            .child(
+                div()
+                    .text_size(tokens.font_size_control)
+                    .text_color(if selected.is_some() || self.loading {
+                        tokens.text_primary
+                    } else {
+                        tokens.text_muted
+                    })
+                    .child(trigger_label),
+            );
+        if let Some(subtitle) = selected_subtitle {
+            copy = copy.child(
+                div()
+                    .text_size(tokens.font_size_label)
+                    .text_color(tokens.text_secondary)
+                    .child(subtitle),
+            );
+        }
+        left = left.child(copy);
+        if selected_status_loading {
+            left = left.child(
+                div()
+                    .text_size(tokens.font_size_control)
+                    .text_color(tokens.text_muted)
+                    .child("…"),
+            );
+        }
+        let trigger = trigger.child(left);
+
+        let trigger = if self.loading {
+            trigger
+        } else {
+            trigger.child(
+                svg()
+                    .path("icons/ui/chevron-down.svg")
+                    .size(px(16.0))
+                    .text_color(tokens.text_secondary),
+            )
+        };
+
+        let mut container = div()
+            .flex()
+            .flex_col()
+            .gap(tokens.input_group_gap)
+            .w_full()
+            .when(self.compact, |this| this.w(px(240.0)));
+
+        if let Some(label) = self.label.clone() {
+            container = container.child(
+                div()
+                    .text_size(tokens.font_size_label)
+                    .font(tokens.font(tokens.font_weight_medium))
+                    .text_color(tokens.text_secondary)
+                    .child(label),
+            );
+        }
+
+        let container = container.child(trigger);
+
+        if open {
+            let menu = div()
+                .id(list_id)
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w(px(240.0))
+                .max_h(tokens.select_max_height)
+                .overflow_y_scroll()
+                .p(tokens.select_menu_padding)
+                .bg(tokens.surface_dropdown)
+                .border_1()
+                .border_color(tokens.border)
+                .rounded(tokens.radius_sm)
+                .shadow(vec![tokens.shadow_floating.to_box_shadow()])
+                .on_mouse_down_out(cx.listener(|this, _event, _window, cx| {
+                    this.close(cx);
+                }))
+                .children(
+                    self.options
+                        .iter()
+                        .enumerate()
+                        .map(|(index, option)| self.render_option(index, option, cx))
+                        .collect::<Vec<_>>(),
+                );
+
+            container.child(
+                deferred(
+                    anchored()
+                        .anchor(Anchor::BottomLeft)
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(menu),
+                )
+                .priority(1000),
+            )
+        } else {
+            container
+        }
+    }
+}
+
+pub type Dropdown = Select;

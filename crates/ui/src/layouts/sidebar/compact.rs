@@ -1,0 +1,261 @@
+use std::rc::Rc;
+
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    AnyElement, App, InteractiveElement, IntoElement, ObjectFit, ParentElement,
+    StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px, svg,
+};
+
+use super::{ClickHandler, HoverHandler};
+use crate::services::instances::{ActiveUser, Instance, InstanceIcon};
+use crate::theme::Tokens;
+
+pub struct CompactHandlers {
+    pub on_select: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub on_hover: HoverHandler,
+    pub on_create: ClickHandler,
+    pub on_versions: ClickHandler,
+    pub on_settings: ClickHandler,
+}
+
+pub fn render(
+    tokens: &Tokens,
+    instances: &[Instance],
+    selected: Option<&str>,
+    hovered: Option<&str>,
+    _user: &ActiveUser,
+    handlers: CompactHandlers,
+) -> AnyElement {
+    let icon_button = |tokens: &Tokens,
+                       icon: &'static str,
+                       handler: ClickHandler| {
+        div()
+            .id(icon)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(32.0))
+            .rounded(tokens.radius_sm)
+            .border_1()
+            .border_color(tokens.border)
+            .cursor_pointer()
+            .hover(|style| {
+                style
+                    .bg(tokens.bg_item_active)
+                    .text_color(tokens.text_primary)
+            })
+            .on_click(move |event, window, cx| handler(event, window, cx))
+            .child(
+                svg()
+                    .path(icon.to_string())
+                    .size(px(16.0))
+                    .text_color(tokens.text_secondary),
+            )
+            .into_any_element()
+    };
+
+    let list = div()
+        .id("compact-instance-list")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .gap(px(4.0))
+        .px(px(6.0))
+        .py(px(2.0))
+        .overflow_y_scroll()
+        .when(instances.is_empty(), |this| {
+            this.child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.0))
+                    .text_color(tokens.text_muted)
+                    .child("—"),
+            )
+        })
+        .children(instances.iter().map(|instance| {
+            let is_selected = selected == Some(instance.uuid.as_str());
+            let is_hovered = hovered == Some(instance.uuid.as_str());
+            let select = handlers.on_select.clone();
+            let hover = handlers.on_hover.clone();
+            let uuid_select = instance.uuid.clone();
+            let uuid_hover = instance.uuid.clone();
+            let icon = match instance.icon.as_ref() {
+                Some(InstanceIcon::Asset(path)) => img(path.clone())
+                    .object_fit(ObjectFit::Contain)
+                    .size(px(32.0))
+                    .into_any_element(),
+                Some(InstanceIcon::File(path)) => img(path.clone())
+                    .object_fit(ObjectFit::Contain)
+                    .size(px(32.0))
+                    .into_any_element(),
+                None => svg()
+                    .path("icons/brand/cubic.svg")
+                    .size(px(32.0))
+                    .text_color(tokens.text_primary)
+                    .into_any_element(),
+            };
+
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w_full()
+                .child(
+                    div()
+                        .id(instance.uuid.clone())
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(42.0))
+                        .max_w(px(52.0))
+                        .rounded(tokens.radius_lg)
+                        .border_1()
+                        .border_color(if is_selected {
+                            tokens.accent
+                        } else {
+                            gpui::hsla(0.0, 0.0, 0.0, 0.0)
+                        })
+                        .when(is_selected, |this| this.bg(tokens.bg_item_active))
+                        .when(is_hovered && !is_selected, |this| this.bg(tokens.surface_hover))
+                        .cursor_pointer()
+                        .on_hover(move |hovered_now, window, cx| {
+                            hover(Some(uuid_hover.clone()), *hovered_now, window, cx);
+                        })
+                        .on_click(move |_event, window, cx| {
+                            select(uuid_select.clone(), window, cx);
+                        })
+                        .child(icon)
+                        .when(instance.running, |this| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .right(px(3.0))
+                                    .bottom(px(3.0))
+                                    .size(px(8.0))
+                                    .rounded_full()
+                                    .bg(tokens.status_started)
+                                    .border_1()
+                                    .border_color(tokens.bg_sidebar),
+                            )
+                        })
+                        .when(instance.pinned, |this| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .top(px(3.0))
+                                    .right(px(3.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(px(16.0))
+                                    .rounded_full()
+                                    .bg(tokens.bg_sidebar)
+                                    .border_1()
+                                    .border_color(tokens.border)
+                                    .shadow(vec![tokens.shadow_sm.to_box_shadow()])
+                                    .child(
+                                        svg()
+                                            .path("icons/ui/pin.svg")
+                                            .size(px(11.0))
+                                            .text_color(tokens.warning),
+                                    ),
+                            )
+                        }),
+                )
+                .into_any_element()
+        }));
+
+    let tools = div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(6.0))
+        .py(px(8.0))
+        .mx(px(8.0))
+        .border_t_1()
+        .border_color(tokens.border)
+        .child(icon_button(
+            tokens,
+            "icons/nav/create.svg",
+            handlers.on_create,
+        ))
+        .child(icon_button(
+            tokens,
+            "icons/ui/download.svg",
+            handlers.on_versions,
+        ))
+        .child(icon_button(
+            tokens,
+            "icons/nav/settings.svg",
+            handlers.on_settings,
+        ));
+
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .w_full()
+        .h_full()
+        .min_h(px(0.0))
+        .pt(px(10.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w_full()
+                .pb(px(10.0))
+                .mb(px(6.0))
+                .border_b_1()
+                .border_color(tokens.border)
+                .child(
+                    svg()
+                        .path("icons/brand/cubic.svg")
+                        .size(px(20.0))
+                        .text_color(tokens.text_secondary),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .w_full()
+                .min_h(px(0.0))
+                .child(list),
+        )
+        .child(tools)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w_full()
+                .py(px(8.0))
+                .bg(tokens.bg_item_active)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(28.0))
+                        .rounded(tokens.radius_sm)
+                        .border_1()
+                        .border_color(tokens.border)
+                        .bg(tokens.bg_card)
+                        .overflow_hidden()
+                        .child(
+                            svg()
+                                .path("icons/brand/cubic.svg")
+                                .size(px(28.0))
+                                .text_color(tokens.text_primary),
+                        ),
+                ),
+        )
+        .into_any_element()
+}

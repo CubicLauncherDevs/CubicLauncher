@@ -1,0 +1,223 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstanceIcon {
+    Asset(String),
+    File(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Instance {
+    pub uuid: String,
+    pub name: String,
+    pub version: String,
+    pub mc_version: String,
+    pub loader: String,
+    pub icon: Option<InstanceIcon>,
+    pub pinned: bool,
+    pub running: bool,
+}
+
+impl Instance {
+    pub fn subtitle(&self) -> String {
+        if self.mc_version.is_empty() {
+            self.loader.clone()
+        } else {
+            format!("{} • {}", self.mc_version, self.loader)
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveUser {
+    pub username: String,
+    pub status: String,
+    pub premium: bool,
+}
+
+impl Default for ActiveUser {
+    fn default() -> Self {
+        Self {
+            username: "Steve".to_string(),
+            status: "No Premium".to_string(),
+            premium: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SidebarPrefs {
+    #[serde(default)]
+    pub sidebar_width: Option<f32>,
+    #[serde(default)]
+    pub sidebar_last_width: Option<f32>,
+    #[serde(default)]
+    pub tools_open: Option<bool>,
+    #[serde(default)]
+    pub downloads_open: Option<bool>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LauncherState {
+    pub instances: Vec<Instance>,
+    pub user: ActiveUser,
+    pub sidebar: SidebarPrefs,
+    pub settings_file: PathBuf,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawInstance {
+    name: String,
+    version: String,
+    #[serde(default)]
+    icon: Option<String>,
+    uuid: String,
+    #[serde(default)]
+    pinned: bool,
+}
+
+pub fn cubic_home() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
+        .join(".cubic")
+}
+
+pub fn load_launcher_state() -> LauncherState {
+    let cubic = cubic_home();
+    let settings_dir = cubic.join("settings");
+    let settings_file = settings_dir.join("settings.cub");
+    let settings_json = std::fs::read_to_string(&settings_file)
+        .ok()
+        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok());
+
+    let instances_dir = settings_json
+        .as_ref()
+        .and_then(|json| json.get("custom_instances_dir"))
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| cubic.join("instances"));
+
+    let user = settings_json
+        .as_ref()
+        .map(active_user_from_settings)
+        .unwrap_or_default();
+
+    let sidebar = std::fs::read_to_string(settings_dir.join("ui-state.json"))
+        .ok()
+        .and_then(|content| serde_json::from_str::<SidebarPrefs>(&content).ok())
+        .unwrap_or_default();
+
+    LauncherState {
+        instances: load_instances(&instances_dir),
+        user,
+        sidebar,
+        settings_file,
+    }
+}
+
+pub fn save_sidebar_prefs(prefs: &SidebarPrefs) {
+    let path = cubic_home().join("settings").join("ui-state.json");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(serialized) = serde_json::to_string_pretty(prefs) {
+        let temp = path.with_extension("json.tmp");
+        if std::fs::write(&temp, serialized).is_ok() {
+            let _ = std::fs::rename(temp, path);
+        }
+    }
+}
+
+fn active_user_from_settings(value: &serde_json::Value) -> ActiveUser {
+    let users = value.get("user").and_then(serde_json::Value::as_array);
+    let index = value
+        .get("active_user_idx")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0) as usize;
+    let Some(user) = users.and_then(|users| users.get(index)) else {
+        return ActiveUser::default();
+    };
+    let username = user
+        .get("username")
+        .and_then(serde_json::Value::as_str)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("Steve")
+        .to_string();
+    let user_type = user
+        .get("user_type")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("Cracked");
+    let (status, premium) = match user_type {
+        "Microsoft" => ("Cuenta Premium".to_string(), true),
+        "Yggdrasil" => ("Ely.by y más".to_string(), false),
+        _ => ("No Premium".to_string(), false),
+    };
+    ActiveUser {
+        username,
+        status,
+        premium,
+    }
+}
+
+fn load_instances(dir: &Path) -> Vec<Instance> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut instances = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        if let Some(instance) = load_instance(dir, &path, &name) {
+            instances.push(instance);
+        }
+    }
+    instances.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    instances
+}
+
+fn load_instance(root: &Path, path: &Path, folder_name: &str) -> Option<Instance> {
+    let content = std::fs::read(path.join("instance.cub")).ok()?;
+    let raw: RawInstance = serde_json::from_slice(&content).ok()?;
+    if raw.name != folder_name || uuid::Uuid::parse_str(&raw.uuid).is_err() {
+        return None;
+    }
+    let game = zellkern::GameVersion::from_version_id(&raw.version);
+    let icon = raw.icon.as_deref().map(|icon| {
+        if icon.starts_with("/images/") {
+            InstanceIcon::Asset(icon.trim_start_matches('/').to_string())
+        } else {
+            let icon_path = Path::new(icon);
+            if icon_path.is_absolute() {
+                InstanceIcon::File(icon_path.to_path_buf())
+            } else {
+                InstanceIcon::File(root.join(folder_name).join(icon_path))
+            }
+        }
+    });
+    Some(Instance {
+        uuid: raw.uuid,
+        name: raw.name,
+        version: raw.version,
+        mc_version: game.mc_version,
+        loader: game.loader.name().to_string(),
+        icon,
+        pinned: raw.pinned,
+        running: false,
+    })
+}
