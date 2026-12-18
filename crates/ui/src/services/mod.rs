@@ -17,3 +17,4 @@ pub mod options_profiles;
 pub mod servers;
 pub mod tasks;
 pub mod versions;
+pub mod worlds;

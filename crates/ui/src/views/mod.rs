@@ -10,3 +10,4 @@ pub mod modpack_update;
 pub mod modrinth_panel;
 pub mod servers;
 pub mod settings;
+pub mod worlds;

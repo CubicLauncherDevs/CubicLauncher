@@ -13,6 +13,7 @@ use crate::services::instances::{Instance, InstanceIcon};
 use crate::services::launch::LaunchStatus;
 use crate::theme::Tokens;
 use crate::views::servers::ServersView;
+use crate::views::worlds::WorldsView;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DownloadKind {
@@ -39,6 +40,7 @@ pub struct InstanceViewState {
     pub section_loading: bool,
     pub section_error: Option<String>,
     pub servers_view: Option<gpui::Entity<ServersView>>,
+    pub worlds_view: Option<gpui::Entity<WorldsView>>,
 }
 
 pub struct InstanceViewHandlers {
@@ -145,7 +147,7 @@ fn section_panel(
     let sub = section_subdir(&section);
     let sub_dir = if sub.is_empty() { None } else { Some(sub) };
 
-    if section == "servers" {
+    if matches!(section.as_str(), "servers" | "worlds") {
         let mut panel = div()
             .flex()
             .flex_col()
@@ -154,7 +156,20 @@ fn section_panel(
             .min_w(px(0.0))
             .min_h(px(0.0))
             .overflow_hidden();
-        if let Some(view) = state.servers_view.as_ref() {
+        let view = if section == "servers" {
+            state.servers_view.as_ref().map(|view| {
+                view.clone()
+                    .cached(gpui::StyleRefinement::default().size_full())
+                    .into_any_element()
+            })
+        } else {
+            state.worlds_view.as_ref().map(|view| {
+                view.clone()
+                    .cached(gpui::StyleRefinement::default().size_full())
+                    .into_any_element()
+            })
+        };
+        if let Some(view) = view {
             panel = panel.child(
                 div()
                     .flex()
@@ -163,10 +178,7 @@ fn section_panel(
                     .min_w(px(0.0))
                     .min_h(px(0.0))
                     .w_full()
-                    .child(
-                        view.clone()
-                            .cached(gpui::StyleRefinement::default().size_full()),
-                    ),
+                    .child(view),
             );
         }
         return panel.into_any_element();
