@@ -2,6 +2,7 @@ pub mod button;
 pub mod collapsible;
 pub mod drawer;
 pub mod input;
+pub mod markdown;
 pub mod modal;
 pub mod scrollbar;
 pub mod segmented;

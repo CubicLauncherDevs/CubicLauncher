@@ -75,6 +75,7 @@ pub struct TextInput {
     bare: bool,
     align: InputAlign,
     small: bool,
+    dense: bool,
     mono: bool,
     on_change: Option<Box<dyn Fn(&str, &mut Window, &mut App) + 'static>>,
 }
@@ -105,6 +106,7 @@ impl TextInput {
             bare: false,
             align: InputAlign::Left,
             small: false,
+            dense: false,
             mono: false,
             on_change: None,
         }
@@ -118,6 +120,11 @@ impl TextInput {
     pub fn small(mut self) -> Self {
         self.bare = true;
         self.small = true;
+        self
+    }
+
+    pub fn dense(mut self) -> Self {
+        self.dense = true;
         self
     }
 
@@ -162,6 +169,25 @@ impl TextInput {
         self.selection_reversed = false;
         self.marked_range = None;
         cx.notify();
+    }
+
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        if self.disabled != disabled {
+            self.disabled = disabled;
+            cx.notify();
+        }
+    }
+
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder;
+            cx.notify();
+        }
     }
 
     fn emit_change(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -588,7 +614,7 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-                let (content, placeholder, selected_range, cursor, marked_range, current_scroll) = {
+        let (content, placeholder, selected_range, cursor, marked_range, current_scroll) = {
             let input = self.input.read(cx);
             (
                 input.content.clone(),
@@ -774,11 +800,15 @@ impl Render for TextInput {
         };
         let horizontal_padding = if self.bare {
             px(0.0)
+        } else if self.dense {
+            px(8.0)
         } else {
             tokens.control_padding_x
         };
         let vertical_padding = if self.bare {
             px(0.0)
+        } else if self.dense {
+            px(5.0)
         } else {
             tokens.control_padding_y
         };
@@ -856,7 +886,9 @@ impl Render for TextInput {
                     .border_color(border_color)
                     .rounded(tokens.radius_sm)
             })
-            .text_size(if self.small {
+            .text_size(if self.dense {
+                px(10.5)
+            } else if self.small {
                 px(11.2)
             } else if self.bare {
                 px(12.6)
@@ -873,13 +905,15 @@ impl Render for TextInput {
             } else {
                 tokens.font(tokens.font_weight_normal)
             })
-            .line_height(px(f32::from(if self.small {
+            .line_height(px(f32::from(if self.dense {
+                px(10.5)
+            } else if self.small {
                 px(11.2)
             } else if self.bare {
                 px(12.6)
             } else {
                 tokens.font_size_control
-            }) * tokens.line_height))
+            }) * if self.dense { 1.3 } else { tokens.line_height }))
             .child(div().w_full().child(TextElement {
                 input: cx.entity(),
                 align: self.align,

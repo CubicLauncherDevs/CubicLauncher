@@ -92,6 +92,7 @@ impl Modal {
             .flex()
             .items_center()
             .justify_center()
+            .overflow_hidden()
             .bg(tokens.bg_overlay)
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape"
@@ -143,6 +144,7 @@ impl Modal {
             .flex()
             .items_center()
             .justify_between()
+            .flex_shrink_0()
             .gap(tokens.space_sm)
             .when_some(header_title, |this, title| this.child(title))
             .child(
@@ -168,6 +170,9 @@ impl Modal {
         let content = div()
             .flex()
             .flex_col()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .overflow_hidden()
             .gap(tokens.modal_gap)
             .p(tokens.modal_padding)
             .child(header)
@@ -177,6 +182,7 @@ impl Modal {
                     div()
                         .flex()
                         .justify_end()
+                        .flex_shrink_0()
                         .gap(tokens.modal_footer_gap)
                         .child(footer),
                 )
@@ -186,10 +192,11 @@ impl Modal {
             .id(modal_id)
             .occlude()
             .w(modal_width)
-            .max_w(px(1100.0))
-            .max_h(px(700.0))
+            .max_w(gpui::relative(0.95))
+            .max_h(gpui::relative(0.9))
             .flex()
             .flex_col()
+            .overflow_hidden()
             .bg(tokens.bg_sidebar)
             .border_1()
             .border_color(tokens.border)

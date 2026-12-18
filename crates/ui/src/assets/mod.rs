@@ -73,7 +73,12 @@ pub fn load_background(path: &Path, blur: f32, brightness: f32) -> Option<Arc<Re
             pixel[2] = (pixel[2] as f32 * brightness).round().clamp(0.0, 255.0) as u8;
         }
     }
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(processed)])))
+    for pixel in processed.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(
+        processed,
+    )])))
 }
 
 pub fn load_fonts(cx: &App) -> bool {

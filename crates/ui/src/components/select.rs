@@ -68,17 +68,17 @@ pub struct Select {
     label: Option<SharedString>,
     placeholder: SharedString,
     loading_placeholder: SharedString,
+    menu_width: Option<gpui::Pixels>,
     value: SharedString,
     options: Vec<SelectOption>,
     disabled: bool,
     loading: bool,
     compact: bool,
+    dense: bool,
     open: bool,
     menu_mounted: bool,
     menu_closing: bool,
     menu_animation_id: u64,
-    close_started: Option<Instant>,
-    close_progress: f32,
     menu_scroll: gpui::Pixels,
     toggle_lock: Option<Instant>,
     active_index: usize,
@@ -100,17 +100,17 @@ impl Select {
             label: None,
             placeholder: "Seleccionar".into(),
             loading_placeholder: "Cargando...".into(),
+            menu_width: None,
             value: value.into(),
             options,
             disabled: false,
             loading: false,
             compact: false,
+            dense: false,
             open: false,
             menu_mounted: false,
             menu_closing: false,
             menu_animation_id: 0,
-            close_started: None,
-            close_progress: 0.0,
             menu_scroll: px(0.0),
             toggle_lock: None,
             active_index: 0,
@@ -149,6 +149,11 @@ impl Select {
         self
     }
 
+    pub fn dense(mut self, dense: bool) -> Self {
+        self.dense = dense;
+        self
+    }
+
     pub fn on_change(
         mut self,
         handler: impl Fn(SharedString, &mut Window, &mut App) + 'static,
@@ -157,8 +162,17 @@ impl Select {
         self
     }
 
+    pub fn menu_width(mut self, width: gpui::Pixels) -> Self {
+        self.menu_width = Some(width);
+        self
+    }
+
     pub fn value(&self) -> &str {
         &self.value
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     pub fn set_options(&mut self, options: Vec<SelectOption>, cx: &mut Context<Self>) {
@@ -183,7 +197,11 @@ impl Select {
         cx.notify();
     }
 
-    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         self.placeholder = placeholder.into();
         cx.notify();
     }
@@ -204,7 +222,6 @@ impl Select {
         self.open = true;
         self.menu_mounted = true;
         self.menu_closing = false;
-        self.close_started = None;
         self.menu_scroll = px(0.0);
         self.menu_animation_id = self.menu_animation_id.wrapping_add(1);
         cx.notify();
@@ -219,41 +236,22 @@ impl Select {
         }
         self.open = false;
         self.menu_closing = true;
-        self.close_started = Some(Instant::now());
-        self.close_progress = 0.0;
         self.menu_animation_id = self.menu_animation_id.wrapping_add(1);
         let animation_id = self.menu_animation_id;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(8))
-                    .await;
-                let finished = this.update(cx, |select, cx| {
-                    if select.menu_animation_id != animation_id
-                        || !select.menu_closing
-                        || select.open
-                    {
-                        return true;
-                    }
-                    let elapsed = select
-                        .close_started
-                        .map(|started| started.elapsed().as_secs_f32())
-                        .unwrap_or(0.0);
-                    let progress = (elapsed / (MENU_CLOSE_MS as f32 / 1000.0)).clamp(0.0, 1.0);
-                    select.close_progress = progress;
-                    if progress >= 1.0 {
-                        select.menu_closing = false;
-                        select.menu_mounted = false;
-                        select.close_started = None;
-                    }
-                    cx.notify();
-                    progress >= 1.0
-                });
-                if !matches!(finished, Ok(false)) {
-                    break;
+            cx.background_executor()
+                .timer(Duration::from_millis(MENU_CLOSE_MS))
+                .await;
+            this.update(cx, |select, cx| {
+                if select.menu_animation_id != animation_id || !select.menu_closing || select.open {
+                    return;
                 }
-            }
+                select.menu_closing = false;
+                select.menu_mounted = false;
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }
@@ -415,9 +413,11 @@ impl Select {
                     .border_1()
                     .border_color(tokens.accent)
             })
-            .on_click(cx.listener(move |this, _event: &gpui::ClickEvent, window, cx| {
-                this.choose(index, window, cx);
-            }));
+            .on_click(
+                cx.listener(move |this, _event: &gpui::ClickEvent, window, cx| {
+                    this.choose(index, window, cx);
+                }),
+            );
 
         row = row.child(content);
         if let Some(badge) = option.badge.as_ref() {
@@ -531,6 +531,13 @@ impl Render for Select {
                     })
                     .shadow(vec![tokens.shadow_sm.to_box_shadow()])
             })
+            .when(self.dense, |this| {
+                this.min_h(px(26.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded(tokens.radius_sm)
+                    .text_size(px(10.5))
+            })
             .when(open, |this| {
                 this.shadow(vec![tokens.focus_ring.to_box_shadow()])
             })
@@ -548,10 +555,7 @@ impl Render for Select {
                         gpui::MouseButton::Left,
                         cx.listener(|this, _event: &gpui::MouseDownEvent, window, cx| {
                             let now = Instant::now();
-                            if this
-                                .toggle_lock
-                                .is_some_and(|until| now < until)
-                            {
+                            if this.toggle_lock.is_some_and(|until| now < until) {
                                 return;
                             }
                             this.toggle_lock = Some(now + Duration::from_millis(80));
@@ -589,6 +593,11 @@ impl Render for Select {
                     .text_color(tokens.text_secondary),
             );
         }
+        let trigger_text_size = if self.dense {
+            px(10.5)
+        } else {
+            tokens.font_size_control
+        };
         let mut copy = div()
             .flex()
             .flex_col()
@@ -597,7 +606,7 @@ impl Render for Select {
             .flex_1()
             .child(
                 div()
-                    .text_size(tokens.font_size_control)
+                    .text_size(trigger_text_size)
                     .text_color(if selected.is_some() || self.loading {
                         tokens.text_primary
                     } else {
@@ -635,11 +644,7 @@ impl Render for Select {
             )
         };
 
-        let mut container = div()
-            .flex()
-            .flex_col()
-            .gap(tokens.input_group_gap)
-            .w_full();
+        let mut container = div().flex().flex_col().gap(tokens.input_group_gap).w_full();
 
         if let Some(label) = self.label.clone() {
             container = container.child(
@@ -691,6 +696,7 @@ impl Render for Select {
                         && option.icon.is_none()
                         && option.status.is_none()
                 });
+            let menu_width = self.menu_width;
             let menu = if virtualized {
                 let row_height = f32::from(tokens.select_padding_y) * 2.0 + 22.0;
                 let padding = f32::from(tokens.select_menu_padding);
@@ -721,8 +727,8 @@ impl Render for Select {
                     .id(list_id)
                     .flex()
                     .flex_col()
-                    .w_full()
-                    .min_w(px(240.0))
+                    .when_some(menu_width, |this, width| this.w(width).min_w(width))
+                    .when(menu_width.is_none(), |this| this.w_full().min_w(px(240.0)))
                     .h(px(viewport_height))
                     .overflow_hidden()
                     .p(tokens.select_menu_padding)
@@ -736,20 +742,19 @@ impl Render for Select {
                     .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
                         cx.stop_propagation();
                     })
-                    .on_scroll(cx.listener(
-                        move |this, event: &gpui::ScrollEvent, _window, cx| {
+                    .on_scroll(
+                        cx.listener(move |this, event: &gpui::ScrollEvent, _window, cx| {
                             let delta = match event.delta {
                                 gpui::ScrollDelta::Pixels(delta) => f32::from(delta.y),
                                 gpui::ScrollDelta::Lines(delta) => delta.y * row_height,
                             };
-                            let next = (f32::from(this.menu_scroll) - delta)
-                                .clamp(0.0, max_scroll);
+                            let next = (f32::from(this.menu_scroll) - delta).clamp(0.0, max_scroll);
                             if next != f32::from(this.menu_scroll) {
                                 this.menu_scroll = px(next);
                                 cx.notify();
                             }
-                        },
-                    ))
+                        }),
+                    )
                     .child(
                         div()
                             .relative()
@@ -762,8 +767,8 @@ impl Render for Select {
                     .id(list_id)
                     .flex()
                     .flex_col()
-                    .w_full()
-                    .min_w(px(240.0))
+                    .when_some(menu_width, |this, width| this.w(width).min_w(width))
+                    .when(menu_width.is_none(), |this| this.w_full().min_w(px(240.0)))
                     .max_h(tokens.select_max_height)
                     .overflow_y_scroll()
                     .p(tokens.select_menu_padding)
@@ -785,12 +790,14 @@ impl Render for Select {
                             .collect::<Vec<_>>(),
                     )
             };
-            // TODO: el cierre del menú todavía se percibe instantáneo en la UI nativa; revisar por qué no se ven los frames.
             let animated_menu = if closing {
-                let progress = cubic_bezier(self.close_progress, 0.4, 0.0, 0.2, 1.0);
-                menu.mt(px(8.0 + 10.0 * progress))
-                    .opacity(1.0 - progress)
-                    .into_any_element()
+                menu.with_animation(
+                    ("select-menu-close-anim", self.menu_animation_id as usize),
+                    Animation::new(Duration::from_millis(MENU_CLOSE_MS))
+                        .with_easing(|t| cubic_bezier(t, 0.4, 0.0, 0.2, 1.0)),
+                    |this, progress| this.mt(px(8.0 + 10.0 * progress)).opacity(1.0 - progress),
+                )
+                .into_any_element()
             } else {
                 menu.with_animation(
                     ("select-menu-anim", self.menu_animation_id as usize),
