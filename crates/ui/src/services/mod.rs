@@ -1,6 +1,17 @@
+pub mod curseforge;
 pub mod downloads;
 pub mod instances;
 pub mod java;
 pub mod launch;
+pub mod market_api;
+pub mod market_deps;
+pub mod market_flow;
+pub mod market_mods;
+pub mod market_types;
+pub mod modpack;
+pub mod modpack_icons;
+pub mod modpack_update;
+pub mod modrinth;
+pub mod servers;
 pub mod tasks;
 pub mod versions;
