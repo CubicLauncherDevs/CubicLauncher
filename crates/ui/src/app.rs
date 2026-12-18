@@ -21,6 +21,7 @@ use crate::theme::Tokens;
 use crate::views::create_instance::{
     InstanceImportData, LocalPackInfo, MigrationProgress, MigrationResultItem, MigrationRow,
 };
+use crate::views::java_prompt::JavaPromptState;
 use crate::views::market::state::MarketState;
 use crate::views::profile::ProfileView;
 use crate::views::servers::ServersView;
@@ -54,6 +55,8 @@ pub struct CubicApp {
     launch_state: LaunchStatus,
     kill_tx: Option<tokio::sync::oneshot::Sender<()>>,
     last_log: Option<String>,
+    launch_server: Option<String>,
+    java_prompt: Option<JavaPromptState>,
     drawer: DrawerState,
     settings_view: Entity<SettingsView>,
     servers_view: Entity<ServersView>,

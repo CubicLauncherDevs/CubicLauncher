@@ -613,6 +613,8 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         launch_state: LaunchStatus::Idle,
                         kill_tx: None,
                         last_log: None,
+                        launch_server: None,
+                        java_prompt: None,
                         drawer: DrawerState::default(),
                         settings_view: settings_view.clone(),
                         servers_view: servers_view.clone(),

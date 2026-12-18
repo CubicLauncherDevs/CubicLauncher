@@ -838,6 +838,24 @@ impl Render for CubicApp {
             )
         });
 
+        let java_prompt_modal = self.java_prompt.as_ref().map(|prompt| {
+            let handlers = crate::views::java_prompt::JavaPromptHandlers {
+                on_cancel: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |app, cx| app.dismiss_java_prompt(cx));
+                    })
+                },
+                on_install: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |app, cx| app.install_prompt_java(cx));
+                    })
+                },
+            };
+            crate::views::java_prompt::render(&self.tokens, prompt, &handlers)
+        });
+
         let modpack_update_modal = if self.modpack_update_open {
             let has_remote = self.modpack_pack.as_ref().is_some_and(|pack| {
                 pack.source != "local"
@@ -1148,6 +1166,7 @@ impl Render for CubicApp {
             .when_some(instance_drawer_element, |this, drawer| this.child(drawer))
             .when_some(create_modal, |this, modal| this.child(modal))
             .when_some(delete_modal, |this, modal| this.child(modal))
+            .when_some(java_prompt_modal, |this, modal| this.child(modal))
             .when_some(modpack_update_modal, |this, modal| this.child(modal))
             .when_some(context_menu, |this, menu| this.child(menu))
             .when_some(market_deps_modal, |this, modal| this.child(modal))

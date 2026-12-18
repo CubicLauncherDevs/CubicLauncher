@@ -25,6 +25,7 @@ pub enum LaunchEvent {
     Started,
     Exited,
     Failed(String),
+    JavaMissing { version: u8 },
     Log { line: String },
 }
 
@@ -385,8 +386,18 @@ async fn launch_async(
         .map_err(|error| format!("No se encontró la versión instalada: {error}"))?;
 
     let overrides = raw_instance.overrides.unwrap_or_default();
-    let java_major = resolve_java_major(&shared_dir, &manifest, overrides.java_version);
-    let java_path = resolve_java(&shared_dir, &settings, java_major);
+    let requested_major = resolve_java_major(&shared_dir, &manifest, overrides.java_version);
+    let java_major = if [8, 17, 21, 25].contains(&requested_major) {
+        requested_major
+    } else {
+        21
+    };
+    let Some(java_path) = resolve_java(&shared_dir, &settings, java_major) else {
+        let _ = event_tx.send(LaunchEvent::JavaMissing {
+            version: java_major,
+        });
+        return Ok(());
+    };
 
     let (min_memory, max_memory) = match overrides.memory.as_ref() {
         Some(memory) => (memory.min_mem, memory.max_mem),
@@ -657,30 +668,7 @@ fn bump_forge_java(version_id: &str, java: u8) -> u8 {
     if should_bump { 17 } else { java }
 }
 
-fn resolve_java(shared: &Path, settings: &RawSettings, major: u8) -> PathBuf {
-    let runtime_bin = |version: u8| {
-        shared
-            .join("runtimes")
-            .join(format!("jre{version}"))
-            .join("bin")
-            .join(java_binary_name())
-    };
-    let settings_bin = |version: u8| -> PathBuf {
-        let raw = match version {
-            8 => &settings.jre8_path,
-            17 => &settings.jre17_path,
-            21 => &settings.jre21_path,
-            25 => &settings.jre25_path,
-            _ => &settings.jre25_path,
-        };
-        let path = PathBuf::from(raw);
-        if path.is_dir() {
-            path.join("bin").join(java_binary_name())
-        } else {
-            path
-        }
-    };
-
+fn resolve_java(shared: &Path, settings: &RawSettings, major: u8) -> Option<PathBuf> {
     let managed = match major {
         8 => settings.jre8_managed,
         17 => settings.jre17_managed,
@@ -688,26 +676,30 @@ fn resolve_java(shared: &Path, settings: &RawSettings, major: u8) -> PathBuf {
         25 => settings.jre25_managed,
         _ => true,
     };
-    if managed && runtime_bin(major).is_file() {
-        return runtime_bin(major);
-    }
-    if !managed && settings_bin(major).is_file() {
-        return settings_bin(major);
-    }
-    for version in [25u8, 21, 17, 8] {
-        if version > major && runtime_bin(version).is_file() {
-            return runtime_bin(version);
-        }
-    }
-    if let Some(java_home) = std::env::var_os("JAVA_HOME") {
-        let candidate = PathBuf::from(java_home)
+    if managed {
+        let runtime = shared
+            .join("runtimes")
+            .join(format!("jre{major}"))
             .join("bin")
             .join(java_binary_name());
-        if candidate.is_file() {
-            return candidate;
+        if runtime.is_file() {
+            return Some(runtime);
         }
     }
-    PathBuf::from(java_binary_name())
+    let raw = match major {
+        8 => &settings.jre8_path,
+        17 => &settings.jre17_path,
+        21 => &settings.jre21_path,
+        25 => &settings.jre25_path,
+        _ => &settings.jre25_path,
+    };
+    let path = PathBuf::from(raw);
+    let external = if path.is_dir() {
+        path.join("bin").join(java_binary_name())
+    } else {
+        path
+    };
+    (external.is_file() && !external.as_os_str().is_empty()).then_some(external)
 }
 
 fn java_binary_name() -> &'static str {

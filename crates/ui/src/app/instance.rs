@@ -522,39 +522,121 @@ impl CubicApp {
                 else {
                     return;
                 };
-                let instance_uuid = instance.uuid.clone();
-                let base_playtime = instance.playtime_seconds;
-                match start_launch(instance.name, PathBuf::from(instance.path), server) {
-                    Ok(handle) => {
-                        self.session_uuid = Some(instance_uuid);
-                        self.session_base_playtime = base_playtime;
-                        self.session_started = None;
-                        self.session_ticker_running = false;
-                        self.launch_state = LaunchStatus::Starting;
-                        self.kill_tx = Some(handle.kill);
-                        let mut events = handle.events;
-                        cx.spawn(async move |this, cx| {
-                            while let Some(event) = events.recv().await {
-                                let failed = this
-                                    .update(cx, |app, cx| app.on_launch_event(event, cx))
-                                    .is_err();
-                                if failed {
-                                    break;
-                                }
-                            }
-                        })
-                        .detach();
-                        self.sync_servers_runtime(cx);
-                        cx.notify();
-                    }
-                    Err(error) => {
-                        self.launch_state = LaunchStatus::Error(error);
-                        self.sync_servers_runtime(cx);
-                        cx.notify();
-                    }
-                }
+                self.begin_launch(instance, server, cx);
             }
         }
+    }
+
+    pub(super) fn begin_launch(
+        &mut self,
+        instance: Instance,
+        server: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.launch_server = server.clone();
+        let instance_uuid = instance.uuid.clone();
+        let base_playtime = instance.playtime_seconds;
+        match start_launch(instance.name, PathBuf::from(instance.path), server) {
+            Ok(handle) => {
+                self.session_uuid = Some(instance_uuid);
+                self.session_base_playtime = base_playtime;
+                self.session_started = None;
+                self.session_ticker_running = false;
+                self.launch_state = LaunchStatus::Starting;
+                self.kill_tx = Some(handle.kill);
+                let mut events = handle.events;
+                cx.spawn(async move |this, cx| {
+                    while let Some(event) = events.recv().await {
+                        let failed = this
+                            .update(cx, |app, cx| app.on_launch_event(event, cx))
+                            .is_err();
+                        if failed {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+                self.sync_servers_runtime(cx);
+                cx.notify();
+            }
+            Err(error) => {
+                self.launch_state = LaunchStatus::Error(error);
+                self.sync_servers_runtime(cx);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn launch_instance_by_uuid(
+        &mut self,
+        uuid: &str,
+        server: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(
+            self.launch_state,
+            LaunchStatus::Starting | LaunchStatus::Started
+        ) {
+            return;
+        }
+        let Some(instance) = self
+            .instances
+            .iter()
+            .find(|instance| instance.uuid == uuid)
+            .cloned()
+        else {
+            return;
+        };
+        self.begin_launch(instance, server, cx);
+    }
+
+    pub(super) fn dismiss_java_prompt(&mut self, cx: &mut Context<Self>) {
+        self.java_prompt = None;
+        cx.notify();
+    }
+
+    pub(super) fn install_prompt_java(&mut self, cx: &mut Context<Self>) {
+        let Some(prompt) = self.java_prompt.take() else {
+            return;
+        };
+        cx.notify();
+        let version = prompt.version;
+        let instance_uuid = prompt.instance_uuid;
+        let server = prompt.server_address;
+        let document = crate::services::instances::load_settings_document();
+        let vendor = document
+            .get(&format!("jre{version}_vendor"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("auto")
+            .to_string();
+        let handle = crate::services::tasks::spawn(async move {
+            let preferred = (vendor != "auto").then_some(vendor);
+            let result = crate::services::java::install(version, preferred).await;
+            if result.is_ok() {
+                let key = format!("jre{version}_managed");
+                let _ = crate::services::tasks::spawn_blocking(move || {
+                    let _ =
+                        crate::services::tasks::write_setting_now(&key, serde_json::json!(true));
+                })
+                .await;
+            }
+            result
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await.unwrap_or_else(|error| Err(error.to_string()));
+            match result {
+                Ok(()) => {
+                    this.update(cx, |app, cx| {
+                        app.launch_instance_by_uuid(&instance_uuid, server, cx);
+                    })
+                    .ok();
+                }
+                Err(error) => {
+                    eprintln!("No se pudo instalar Java {version}: {error}");
+                }
+            }
+        })
+        .detach();
     }
 
     pub(super) fn play_or_kill(&mut self, cx: &mut Context<Self>) {
@@ -680,6 +762,7 @@ impl CubicApp {
                 self.launch_state = LaunchStatus::Idle;
                 self.kill_tx = None;
                 self.last_log = None;
+                self.launch_server = None;
             }
             LaunchEvent::Failed(message) => {
                 eprintln!("[launch error] {message}");
@@ -687,6 +770,23 @@ impl CubicApp {
                 self.launch_state = LaunchStatus::Error(message);
                 self.kill_tx = None;
                 self.last_log = None;
+                self.launch_server = None;
+            }
+            LaunchEvent::JavaMissing { version } => {
+                let instance_uuid = self
+                    .session_uuid
+                    .clone()
+                    .or_else(|| self.selected_instance.clone())
+                    .unwrap_or_default();
+                self.finish_playtime_session(cx);
+                self.launch_state = LaunchStatus::Idle;
+                self.kill_tx = None;
+                self.last_log = None;
+                self.java_prompt = Some(crate::views::java_prompt::JavaPromptState {
+                    version,
+                    instance_uuid,
+                    server_address: self.launch_server.take(),
+                });
             }
             LaunchEvent::Log { line } => {
                 self.last_log = Some(line);
