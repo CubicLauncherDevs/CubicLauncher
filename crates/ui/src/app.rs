@@ -33,6 +33,7 @@ pub struct CubicApp {
     background_image: Option<Arc<RenderImage>>,
     instances: Vec<Instance>,
     selected_instance: Option<String>,
+    instance_view_fade: u64,
     hovered_instance: Option<String>,
     user: ActiveUser,
     user_avatar: Option<Arc<RenderImage>>,

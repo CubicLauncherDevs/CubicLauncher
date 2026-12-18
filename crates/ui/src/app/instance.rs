@@ -273,6 +273,7 @@ impl CubicApp {
         } else {
             self.selected_instance = Some(uuid);
         }
+        self.instance_view_fade = self.instance_view_fade.wrapping_add(1);
         self.clear_instance_hover();
         self.launch_state = LaunchStatus::Idle;
         self.kill_tx = None;

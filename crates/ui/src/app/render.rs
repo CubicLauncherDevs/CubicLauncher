@@ -1,8 +1,10 @@
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    App, ClickEvent, Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Render, Styled, Window, div, prelude::*,
+    Animation, AnimationExt, App, ClickEvent, Context, ElementId, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString, Styled,
+    Window, div, prelude::*, px,
 };
 
 use crate::components::drawer::{DrawerHandlers, render as render_drawer};
@@ -359,7 +361,7 @@ impl Render for CubicApp {
                 .iter()
                 .find(|instance| instance.uuid == uuid)
                 .map(|instance| {
-                    crate::views::instance_view::render(
+                    let view = crate::views::instance_view::render(
                         &self.tokens,
                         instance,
                         &view_state,
@@ -368,7 +370,25 @@ impl Render for CubicApp {
                         window,
                         modpack_bar,
                         market_panel.take(),
-                    )
+                    );
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .min_h(px(0.0))
+                        .overflow_hidden()
+                        .child(view)
+                        .with_animation(
+                            ElementId::Name(SharedString::from(format!(
+                                "instance-view-fade-{}",
+                                self.instance_view_fade
+                            ))),
+                            Animation::new(Duration::from_millis(400)),
+                            |this, delta| this.opacity(delta.clamp(0.0, 1.0)),
+                        )
+                        .into_any_element()
                 })
         });
 
