@@ -616,7 +616,15 @@ pub async fn import_mrpack_named(
             super::downloads::fail(&key, format!("No se pudo instalar el modpack"));
             return;
         }
+        let mut icon_set = false;
         if let Some(meta) = meta.as_ref() {
+            if let Some(url) = meta.icon_url.as_deref()
+                && let Some(icon) =
+                    super::modpack_icons::download_instance_icon(url, &instance_dir).await
+                && super::instances::set_instance_icon(&instance_for_task.path, Some(&icon)).is_ok()
+            {
+                icon_set = true;
+            }
             let _ = super::modpack::record_install(
                 &instance_dir,
                 Path::new(&path),
@@ -627,7 +635,7 @@ pub async fn import_mrpack_named(
             )
             .await;
         }
-        if instance_dir.join("icon.png").is_file() {
+        if !icon_set && instance_dir.join("icon.png").is_file() {
             let _ = super::instances::set_instance_icon(&instance_for_task.path, Some("icon.png"));
         }
         super::downloads::finish(&key);
