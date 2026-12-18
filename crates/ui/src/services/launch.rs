@@ -186,10 +186,7 @@ async fn launch_async(
         .map_err(|error| format!("No se encontró la versión instalada: {error}"))?;
 
     let overrides = raw_instance.overrides.unwrap_or_default();
-    let game_version = zellkern::GameVersion::from_version_id(&raw_instance.version);
-    let java_major = overrides
-        .java_version
-        .unwrap_or_else(|| aqua::infer_java_version(&game_version.mc_version));
+    let java_major = resolve_java_major(&shared_dir, &manifest, overrides.java_version);
     let java_path = resolve_java(&shared_dir, &settings, java_major);
 
     let (min_memory, max_memory) = match overrides.memory.as_ref() {
@@ -368,6 +365,47 @@ fn strip_ansi(input: &str) -> String {
     output
 }
 
+fn resolve_java_major(
+    shared: &Path,
+    manifest: &VersionManifest,
+    override_major: Option<u8>,
+) -> u8 {
+    if let Some(major) = override_major {
+        return major;
+    }
+    let resolved = VersionManifest::resolve_chain(manifest, shared)
+        .map(|(merged, _)| merged)
+        .unwrap_or_else(|_| manifest.clone());
+    let requested = match resolved.java_version.as_ref() {
+        Some(java) => java.major_version,
+        None => {
+            let game_version = zellkern::GameVersion::from_version_id(&resolved.id_raw);
+            aqua::infer_java_version(&game_version.mc_version)
+        }
+    };
+    bump_forge_java(&resolved.id_raw, requested)
+}
+
+fn bump_forge_java(version_id: &str, java: u8) -> u8 {
+    let loader = zellkern::Loader::from_version_id(version_id);
+    if !matches!(
+        loader,
+        zellkern::Loader::Forge(_) | zellkern::Loader::NeoForge(_)
+    ) || java >= 16
+    {
+        return java;
+    }
+    let should_bump = match &loader {
+        zellkern::Loader::Forge(id) => {
+            let parts: Vec<u32> = id.split('.').filter_map(|p| p.parse().ok()).collect();
+            matches!(parts.as_slice(), [major, minor, patch, ..] if (*major, *minor, *patch) >= (36, 2, 26))
+        }
+        zellkern::Loader::NeoForge(_) => true,
+        _ => false,
+    };
+    if should_bump { 17 } else { java }
+}
+
 fn resolve_java(shared: &Path, settings: &RawSettings, major: u8) -> PathBuf {
     let runtime_bin = |version: u8| {
         shared
@@ -382,7 +420,7 @@ fn resolve_java(shared: &Path, settings: &RawSettings, major: u8) -> PathBuf {
             17 => &settings.jre17_path,
             21 => &settings.jre21_path,
             25 => &settings.jre25_path,
-            _ => &settings.jre21_path,
+            _ => &settings.jre25_path,
         };
         let path = PathBuf::from(raw);
         if path.is_dir() {
