@@ -1,6 +1,7 @@
 pub mod accounts;
 pub mod curseforge;
 pub mod curseforge_modpack;
+pub mod discord_presence;
 pub mod downloads;
 pub mod instances;
 pub mod interface;

@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Window};
+use gpui::{AppContext, Context, Window};
 
 use super::sort_instances;
 use super::{CubicApp, PendingInstance};
 use crate::components::drawer::DrawerDirection;
 use crate::layouts::View;
 use crate::layouts::sidebar;
-use crate::services::instances::{Instance, save_sidebar_prefs};
+use crate::services::instances::{Instance, load_saved_settings, save_sidebar_prefs};
 use crate::services::launch::{LaunchEvent, LaunchStatus, start_launch};
 use crate::services::modpack_update;
 
@@ -534,6 +534,12 @@ impl CubicApp {
         cx: &mut Context<Self>,
     ) {
         self.launch_server = server.clone();
+        self.launch_presence =
+            Some(crate::services::discord_presence::InstancePresence::from_instance(&instance));
+        let saved = load_saved_settings();
+        self.launch_hide_on_launch = saved.get("hide_on_launch").copied().unwrap_or(false);
+        self.launch_hidden = false;
+        self.launch_hide_generation = self.launch_hide_generation.wrapping_add(1);
         let instance_uuid = instance.uuid.clone();
         let base_playtime = instance.playtime_seconds;
         match start_launch(instance.name, PathBuf::from(instance.path), server) {
@@ -560,10 +566,42 @@ impl CubicApp {
                 cx.notify();
             }
             Err(error) => {
+                self.launch_presence = None;
+                self.launch_hide_on_launch = false;
                 self.launch_state = LaunchStatus::Error(error);
                 self.sync_servers_runtime(cx);
                 cx.notify();
             }
+        }
+    }
+
+    fn stop_launch_presence(&mut self) {
+        if let Some(presence) = self.launch_presence.take() {
+            crate::services::discord_presence::on_instance_stop(&presence.name);
+        }
+    }
+
+    fn hide_launcher_window(&mut self, cx: &mut Context<Self>) {
+        if self.launch_hidden {
+            return;
+        }
+        self.launch_hidden = true;
+        let handle = self.window_handle;
+        let _ = cx.update_window(handle, |_, window, _| {
+            window.minimize_window();
+        });
+        cx.notify();
+    }
+
+    fn restore_launcher_window(&mut self, cx: &mut Context<Self>) {
+        self.launch_hide_generation = self.launch_hide_generation.wrapping_add(1);
+        self.launch_hide_on_launch = false;
+        if self.launch_hidden {
+            self.launch_hidden = false;
+            let handle = self.window_handle;
+            let _ = cx.update_window(handle, |_, window, _| {
+                window.activate_window();
+            });
         }
     }
 
@@ -755,6 +793,29 @@ impl CubicApp {
                     self.session_started = Some(Instant::now());
                     self.start_playtime_ticker(cx);
                 }
+                if let Some(presence) = self.launch_presence.clone() {
+                    crate::services::discord_presence::on_instance_start(presence);
+                }
+                if self.launch_hide_on_launch && !self.launch_hidden {
+                    self.launch_hide_generation = self.launch_hide_generation.wrapping_add(1);
+                    let generation = self.launch_hide_generation;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(2000))
+                            .await;
+                        this.update(cx, |app, cx| {
+                            if app.launch_hide_generation == generation
+                                && app.launch_hide_on_launch
+                                && !app.launch_hidden
+                                && matches!(app.launch_state, LaunchStatus::Started)
+                            {
+                                app.hide_launcher_window(cx);
+                            }
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }
             }
             LaunchEvent::Exited => {
                 self.finish_playtime_session(cx);
@@ -762,6 +823,8 @@ impl CubicApp {
                 self.kill_tx = None;
                 self.last_log = None;
                 self.launch_server = None;
+                self.stop_launch_presence();
+                self.restore_launcher_window(cx);
             }
             LaunchEvent::Failed(message) => {
                 eprintln!("[launch error] {message}");
@@ -770,6 +833,8 @@ impl CubicApp {
                 self.kill_tx = None;
                 self.last_log = None;
                 self.launch_server = None;
+                self.stop_launch_presence();
+                self.restore_launcher_window(cx);
             }
             LaunchEvent::JavaMissing { version } => {
                 let instance_uuid = self
@@ -781,6 +846,8 @@ impl CubicApp {
                 self.launch_state = LaunchStatus::Idle;
                 self.kill_tx = None;
                 self.last_log = None;
+                self.stop_launch_presence();
+                self.restore_launcher_window(cx);
                 self.java_prompt = Some(crate::views::java_prompt::JavaPromptState {
                     version,
                     instance_uuid,
@@ -788,6 +855,12 @@ impl CubicApp {
                 });
             }
             LaunchEvent::Log { line } => {
+                if self.launch_hide_on_launch
+                    && !self.launch_hidden
+                    && line.to_ascii_lowercase().contains("setting user")
+                {
+                    self.hide_launcher_window(cx);
+                }
                 self.last_log = Some(line);
             }
         }

@@ -3417,6 +3417,17 @@ impl gpui::Render for SettingsView {
                 let entity = entity.clone();
                 Rc::new(move |key, value, _window, cx| {
                     save_setting_bool(key, value);
+                    if key == "discord_presence" {
+                        if value {
+                            tasks::spawn(async {
+                                crate::services::discord_presence::init().await;
+                            });
+                        } else {
+                            tasks::spawn(async {
+                                crate::services::discord_presence::shutdown().await;
+                            });
+                        }
+                    }
                     entity.update(cx, |view, cx| {
                         view.state.bools.insert(key.to_string(), value);
                         cx.notify();

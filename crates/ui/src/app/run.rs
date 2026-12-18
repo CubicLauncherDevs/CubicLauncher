@@ -86,6 +86,15 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("official");
             aqua::set_download_provider(aqua::DownloadProvider::from_id(provider));
+            if settings_doc
+                .get("discord_presence")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true)
+            {
+                crate::services::tasks::spawn(async {
+                    crate::services::discord_presence::init().await;
+                });
+            }
             let interface_prefs = InterfacePreferences::from_document(&settings_doc);
             interface_prefs.apply_appearance();
             let open_window = cx.open_window(
@@ -614,6 +623,11 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         kill_tx: None,
                         last_log: None,
                         launch_server: None,
+                        launch_presence: None,
+                        launch_hide_on_launch: false,
+                        launch_hidden: false,
+                        launch_hide_generation: 0,
+                        window_handle: window.window_handle(),
                         java_prompt: None,
                         drawer: DrawerState::default(),
                         settings_view: settings_view.clone(),

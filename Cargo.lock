@@ -1671,6 +1671,7 @@ dependencies = [
  "aqua",
  "base64 0.22.1",
  "chrono",
+ "communicator",
  "cubrinth",
  "fastnbt",
  "flate2",
