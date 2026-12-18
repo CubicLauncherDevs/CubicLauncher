@@ -21,6 +21,7 @@ image = { version = "0.25", default-features = false, features = ["webp", "jpeg"
 launchwerk = { path = "../../crates/launchwerk" }
 open = "5"
 pulldown-cmark = "0.13"
+notify = "8"
 zip = "9.0.5"
 rfd = { version = "0.16", default-features = false, features = ["gtk3"] }
 reqwest = { version = "0.13", features = ["json", "query"] }
@@ -29,7 +30,9 @@ serde_json = "1"
 zellkern = { path = "../../crates/zellkern" }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "fs", "sync", "time", "macros", "net", "io-util"] }
 base64 = "0.22.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 fastnbt = "2"
+flate2 = "1"
 futures = "0.3.32"
 hickory-resolver = "0.26.3"
 sha1 = "0.11"
