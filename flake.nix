@@ -65,6 +65,7 @@
             libpulseaudio
             pipewire
             wayland
+            vulkan-loader
             webkitgtk_4_1
           ]
           ++ lib.optionals stdenv.hostPlatform.isDarwin [
@@ -77,10 +78,10 @@
               export XDG_DATA_DIRS="${(pkgsFor system).gsettings-desktop-schemas}/share/gsettings-schemas/${(pkgsFor system).gsettings-desktop-schemas.name}:${(pkgsFor system).gtk3}/share/gsettings-schemas/${(pkgsFor system).gtk3.name}:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
               export GIO_MODULE_DIR="${(pkgsFor system).glib-networking}/lib/gio/modules/"
               export GIO_EXTRA_MODULES="${(pkgsFor system).glib-networking}/lib/gio/modules''${GIO_EXTRA_MODULES:+:$GIO_EXTRA_MODULES}"
-              # OpenAL and GLFW load audio and X11 libraries with dlopen.
-              # GLFW needs libXi for raw mouse input and libXcursor for cursors.
-              # Keep them discoverable on NixOS, including NVIDIA systems.
-              export LD_LIBRARY_PATH="${(pkgsFor system).lib.makeLibraryPath (with (pkgsFor system); [ alsa-lib dbus libpulseaudio pipewire libx11 libxcursor libxi libxinerama libxrandr libxxf86vm ])}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+              # OpenAL, GLFW and wgpu load audio, X11 and graphics libraries with
+              # dlopen. GLFW needs libXi for raw mouse input and libXcursor for
+              # cursors; wgpu needs the Vulkan/EGL loaders and the host driver dir.
+              export LD_LIBRARY_PATH="${(pkgsFor system).lib.makeLibraryPath (with (pkgsFor system); [ alsa-lib dbus libglvnd libpulseaudio pipewire libx11 libxcursor libxi libxinerama libxrandr libxxf86vm vulkan-loader ])}:/run/opengl-driver/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               # Use Mesa built against the same glibc as this shell's toolchain.
               # The host driver in /run/opengl-driver may require a newer glibc
               # than the nixpkgs revision pinned in flake.lock.
@@ -89,7 +90,7 @@
                 export __EGL_VENDOR_LIBRARY_FILENAMES="''${__EGL_VENDOR_LIBRARY_FILENAMES:-${(pkgsFor system).mesa}/share/glvnd/egl_vendor.d/50_mesa.json}"
                 export LIBGL_DRIVERS_PATH="''${LIBGL_DRIVERS_PATH:-${(pkgsFor system).mesa}/lib/dri}"
                 export GBM_BACKENDS_PATH="''${GBM_BACKENDS_PATH:-${(pkgsFor system).mesa}/lib/gbm}"
-                export LD_LIBRARY_PATH="${(pkgsFor system).lib.makeLibraryPath (with (pkgsFor system); [ libglvnd libgbm wayland mesa ])}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+                export LD_LIBRARY_PATH="${(pkgsFor system).lib.makeLibraryPath (with (pkgsFor system); [ libgbm wayland mesa ])}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
                 echo "Gráficos del flake: Mesa ${(pkgsFor system).mesa.version} / glibc ${(pkgsFor system).glibc.version}."
               fi
             ''}
