@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 
-use super::CubicApp;
 use super::sort_instances;
+use super::{CubicApp, PendingInstance};
 use crate::components::drawer::DrawerDirection;
 use crate::layouts::View;
 use crate::layouts::sidebar;
@@ -263,16 +263,68 @@ impl CubicApp {
     }
 
     pub(super) fn select_instance(&mut self, uuid: String, cx: &mut Context<Self>) {
+        let pending = if self.selected_instance.as_deref() == Some(uuid.as_str()) {
+            PendingInstance::Deselect
+        } else {
+            PendingInstance::Select(uuid)
+        };
+        if self.selected_instance.is_none() {
+            let selection = match pending {
+                PendingInstance::Select(uuid) => Some(uuid),
+                PendingInstance::Deselect => None,
+            };
+            self.apply_instance_selection(selection, cx);
+            return;
+        }
+        self.clear_instance_hover();
+        self.pending_instance = Some(pending);
+        if self.instance_view_fading_out {
+            cx.notify();
+            return;
+        }
+        self.instance_view_fading_out = true;
+        self.instance_view_fade = self.instance_view_fade.wrapping_add(1);
+        let token = self.instance_view_fade;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(160))
+                .await;
+            this.update(cx, |app, cx| {
+                if app.instance_view_fade != token {
+                    return;
+                }
+                app.instance_view_fading_out = false;
+                match app.pending_instance.take() {
+                    Some(PendingInstance::Select(uuid)) => {
+                        app.apply_instance_selection(Some(uuid), cx);
+                    }
+                    Some(PendingInstance::Deselect) => {
+                        app.apply_instance_selection(None, cx);
+                    }
+                    None => {
+                        app.instance_view_fade = app.instance_view_fade.wrapping_add(1);
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_instance_selection(&mut self, selection: Option<String>, cx: &mut Context<Self>) {
         if self.session_started.is_some() {
             self.finish_playtime_session(cx);
         }
         self.leave_market(cx);
         self.profile_view = None;
-        if self.selected_instance.as_deref() == Some(uuid.as_str()) {
-            self.selected_instance = None;
-        } else {
-            self.selected_instance = Some(uuid);
+        if let Some(preview) = self.modpack_preview.take()
+            && let Some((old_uuid, _)) = self.selected_instance_info()
+        {
+            let _ = modpack_update::cancel(&old_uuid, &preview.token);
         }
+        self.selected_instance = selection;
         self.instance_view_fade = self.instance_view_fade.wrapping_add(1);
         self.clear_instance_hover();
         self.launch_state = LaunchStatus::Idle;
@@ -283,11 +335,6 @@ impl CubicApp {
         self.section_loading = false;
         self.section_error = None;
         if self.selected_instance.is_some() {
-            if let Some(preview) = self.modpack_preview.take() {
-                if let Some((uuid, _)) = self.selected_instance_info() {
-                    let _ = modpack_update::cancel(&uuid, &preview.token);
-                }
-            }
             self.modpack_update_open = false;
             self.load_modpack(cx);
         } else {

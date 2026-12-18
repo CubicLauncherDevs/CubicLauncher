@@ -589,6 +589,8 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         instances,
                         selected_instance: None,
                         instance_view_fade: 0,
+                        instance_view_fading_out: false,
+                        pending_instance: None,
                         hovered_instance: None,
                         user,
                         user_avatar: None,

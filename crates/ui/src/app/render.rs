@@ -371,6 +371,14 @@ impl Render for CubicApp {
                         modpack_bar,
                         market_panel.take(),
                     );
+                    let fading_out = self.instance_view_fading_out;
+                    let fade_ms = if fading_out { 160 } else { 400 };
+                    let (from, to) = if fading_out { (1.0, 0.0) } else { (0.0, 1.0) };
+                    let fade_id = format!(
+                        "instance-view-fade-{}-{}",
+                        self.instance_view_fade,
+                        if fading_out { "out" } else { "in" }
+                    );
                     div()
                         .flex()
                         .flex_col()
@@ -381,12 +389,12 @@ impl Render for CubicApp {
                         .overflow_hidden()
                         .child(view)
                         .with_animation(
-                            ElementId::Name(SharedString::from(format!(
-                                "instance-view-fade-{}",
-                                self.instance_view_fade
-                            ))),
-                            Animation::new(Duration::from_millis(400)),
-                            |this, delta| this.opacity(delta.clamp(0.0, 1.0)),
+                            ElementId::Name(SharedString::from(fade_id)),
+                            Animation::new(Duration::from_millis(fade_ms)),
+                            move |this, delta| {
+                                let t = delta.clamp(0.0, 1.0);
+                                this.opacity(from + (to - from) * t)
+                            },
                         )
                         .into_any_element()
                 })

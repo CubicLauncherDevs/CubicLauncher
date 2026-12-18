@@ -27,6 +27,11 @@ use crate::views::servers::ServersView;
 use crate::views::settings::SettingsView;
 use crate::views::worlds::WorldsView;
 
+enum PendingInstance {
+    Select(String),
+    Deselect,
+}
+
 pub struct CubicApp {
     view: View,
     tokens: Tokens,
@@ -34,6 +39,8 @@ pub struct CubicApp {
     instances: Vec<Instance>,
     selected_instance: Option<String>,
     instance_view_fade: u64,
+    instance_view_fading_out: bool,
+    pending_instance: Option<PendingInstance>,
     hovered_instance: Option<String>,
     user: ActiveUser,
     user_avatar: Option<Arc<RenderImage>>,
