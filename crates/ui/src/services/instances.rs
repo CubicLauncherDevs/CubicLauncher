@@ -18,6 +18,8 @@ pub struct Instance {
     pub icon: Option<InstanceIcon>,
     pub pinned: bool,
     pub running: bool,
+    pub path: String,
+    pub playtime_seconds: u64,
 }
 
 impl Instance {
@@ -76,6 +78,8 @@ struct RawInstance {
     uuid: String,
     #[serde(default)]
     pinned: bool,
+    #[serde(default)]
+    playtime_seconds: u64,
 }
 
 pub fn cubic_home() -> PathBuf {
@@ -219,5 +223,7 @@ fn load_instance(root: &Path, path: &Path, folder_name: &str) -> Option<Instance
         icon,
         pinned: raw.pinned,
         running: false,
+        path: path.to_string_lossy().to_string(),
+        playtime_seconds: raw.playtime_seconds,
     })
 }

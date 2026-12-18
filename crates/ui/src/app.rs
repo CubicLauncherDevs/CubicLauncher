@@ -20,6 +20,7 @@ use crate::layouts::sidebar::{
 use crate::services::instances::{
     ActiveUser, Instance, LauncherState, load_launcher_state, save_sidebar_prefs,
 };
+use crate::services::launch::{LaunchEvent, LaunchStatus, start_launch};
 use crate::theme::Tokens;
 
 pub struct CubicApp {
@@ -31,6 +32,12 @@ pub struct CubicApp {
     hovered_instance: Option<String>,
     user: ActiveUser,
     sidebar: SidebarState,
+    instance_nav_hovered: bool,
+    instance_status_hovered: bool,
+    instance_action_hovered: Option<usize>,
+    launch_state: LaunchStatus,
+    kill_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    last_log: Option<String>,
 }
 
 impl CubicApp {
@@ -49,12 +56,83 @@ impl CubicApp {
         } else {
             self.selected_instance = Some(uuid);
         }
+        self.instance_nav_hovered = false;
+        self.instance_status_hovered = false;
+        self.instance_action_hovered = None;
+        self.launch_state = LaunchStatus::Idle;
+        self.kill_tx = None;
+        self.last_log = None;
+        cx.notify();
+    }
+
+    fn play_or_kill(&mut self, cx: &mut Context<Self>) {
+        match &self.launch_state {
+            LaunchStatus::Starting => {}
+            LaunchStatus::Started => {
+                if let Some(kill) = self.kill_tx.take() {
+                    let _ = kill.send(());
+                }
+            }
+            LaunchStatus::Idle | LaunchStatus::Error(_) => {
+                let Some(instance) = self
+                    .selected_instance
+                    .as_deref()
+                    .and_then(|uuid| self.instances.iter().find(|inst| inst.uuid == uuid))
+                    .cloned()
+                else {
+                    return;
+                };
+                match start_launch(instance.name, PathBuf::from(instance.path)) {
+                    Ok(handle) => {
+                        self.launch_state = LaunchStatus::Starting;
+                        self.kill_tx = Some(handle.kill);
+                        let mut events = handle.events;
+                        cx.spawn(async move |this, cx| {
+                            while let Some(event) = events.recv().await {
+                                let failed = this
+                                    .update(cx, |app, cx| app.on_launch_event(event, cx))
+                                    .is_err();
+                                if failed {
+                                    break;
+                                }
+                            }
+                        })
+                        .detach();
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        self.launch_state = LaunchStatus::Error(error);
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+
+    fn on_launch_event(&mut self, event: LaunchEvent, cx: &mut Context<Self>) {
+        match event {
+            LaunchEvent::Started => self.launch_state = LaunchStatus::Started,
+            LaunchEvent::Exited => {
+                self.launch_state = LaunchStatus::Idle;
+                self.kill_tx = None;
+                self.last_log = None;
+            }
+            LaunchEvent::Failed(message) => {
+                eprintln!("[launch error] {message}");
+                self.launch_state = LaunchStatus::Error(message);
+                self.kill_tx = None;
+                self.last_log = None;
+            }
+            LaunchEvent::Log { line } => {
+                self.last_log = Some(line);
+            }
+        }
         cx.notify();
     }
 }
 
 impl Render for CubicApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         let on_home = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.select(View::Home, cx);
@@ -97,7 +175,6 @@ impl Render for CubicApp {
             Rc::new(move |_window, cx| {
                 entity.update(cx, |app, cx| {
                     app.sidebar.tools_open = !app.sidebar.tools_open;
-                    app.sidebar.tools_animation = app.sidebar.tools_animation.wrapping_add(1);
                     app.persist_sidebar();
                     cx.notify();
                 });
@@ -108,8 +185,6 @@ impl Render for CubicApp {
             Rc::new(move |_window, cx| {
                 entity.update(cx, |app, cx| {
                     app.sidebar.downloads_open = !app.sidebar.downloads_open;
-                    app.sidebar.downloads_animation =
-                        app.sidebar.downloads_animation.wrapping_add(1);
                     app.persist_sidebar();
                     cx.notify();
                 });
@@ -162,6 +237,80 @@ impl Render for CubicApp {
             &handlers,
         );
 
+        let on_nav_hover: crate::views::instance_view::BoolHandler = {
+            let entity = entity.clone();
+            Rc::new(move |hovered, _window, cx| {
+                entity.update(cx, |app, cx| {
+                    if app.instance_nav_hovered != hovered {
+                        app.instance_nav_hovered = hovered;
+                        cx.notify();
+                    }
+                });
+            })
+        };
+        let on_status_hover: crate::views::instance_view::BoolHandler = {
+            let entity = entity.clone();
+            Rc::new(move |hovered, _window, cx| {
+                entity.update(cx, |app, cx| {
+                    if app.instance_status_hovered != hovered {
+                        app.instance_status_hovered = hovered;
+                        cx.notify();
+                    }
+                });
+            })
+        };
+        let on_action_hover: crate::views::instance_view::ActionHoverHandler = {
+            let entity = entity.clone();
+            Rc::new(move |index, hovered, _window, cx| {
+                entity.update(cx, |app, cx| {
+                    let next = if hovered { Some(index) } else { None };
+                    let current_matches = match (app.instance_action_hovered, next) {
+                        (Some(a), Some(b)) => a == b,
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    if !current_matches {
+                        app.instance_action_hovered = next;
+                        cx.notify();
+                    }
+                });
+            })
+        };
+        let on_play: crate::views::instance_view::ClickHandler = {
+            let entity = entity.clone();
+            Rc::new(move |_event, _window, cx| {
+                entity.update(cx, |app, cx| app.play_or_kill(cx));
+            })
+        };
+        let view_state = crate::views::instance_view::InstanceViewState {
+            nav_hovered: self.instance_nav_hovered,
+            status_hovered: self.instance_status_hovered,
+            action_hovered: self.instance_action_hovered,
+            launch: self.launch_state.clone(),
+            last_log: self.last_log.clone(),
+        };
+        let view_handlers = crate::views::instance_view::InstanceViewHandlers {
+            on_nav_hover,
+            on_status_hover,
+            on_action_hover,
+            on_play,
+        };
+        let available_width = f32::from(window.viewport_size().width) - self.sidebar.width;
+        let instance_view = self.selected_instance.as_deref().and_then(|uuid| {
+            self.instances
+                .iter()
+                .find(|instance| instance.uuid == uuid)
+                .map(|instance| {
+                    crate::views::instance_view::render(
+                        &self.tokens,
+                        instance,
+                        &view_state,
+                        &view_handlers,
+                        available_width.max(0.0),
+                    )
+                })
+        });
+
         div()
             .id("app-root")
             .relative()
@@ -191,6 +340,7 @@ impl Render for CubicApp {
                     return;
                 }
                 this.sidebar.dragging = false;
+                this.sidebar.width_from = this.sidebar.width;
                 if this.sidebar.width > SIDEBAR_MIN_WIDTH + 0.5 {
                     this.sidebar.last_expanded_width =
                         clamp_expanded_width(this.sidebar.width);
@@ -203,6 +353,7 @@ impl Render for CubicApp {
                 self.background_image.as_ref(),
                 self.view,
                 sidebar_element,
+                instance_view,
                 on_home,
             ))
             .child(sidebar::render_resize_handle(
@@ -266,8 +417,8 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                     }),
                     ..Default::default()
                 },
-                move |_, cx| {
-                    cx.new(|_| CubicApp {
+                move |window, cx| {
+                    let view = cx.new(|_| CubicApp {
                         view: View::Home,
                         tokens,
                         background_image,
@@ -276,7 +427,18 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         hovered_instance: None,
                         user,
                         sidebar,
-                    })
+                        instance_nav_hovered: false,
+                        instance_status_hovered: false,
+                        instance_action_hovered: None,
+                        launch_state: LaunchStatus::Idle,
+                        kill_tx: None,
+                        last_log: None,
+                    });
+                    view.update(cx, |_, cx| {
+                        cx.observe_window_bounds(window, |_, _, cx| cx.notify())
+                            .detach();
+                    });
+                    view
                 },
             )
             .detach_and_log_err(cx);

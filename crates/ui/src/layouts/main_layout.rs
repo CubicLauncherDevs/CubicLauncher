@@ -14,8 +14,19 @@ pub fn render(
     background_image: Option<&Arc<RenderImage>>,
     view: View,
     sidebar: AnyElement,
+    instance_view: Option<AnyElement>,
     on_home: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let content = match instance_view {
+        Some(instance_view) => div()
+            .flex()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .child(instance_view)
+            .into_any_element(),
+        None => view_content(tokens, view, on_home),
+    };
     div()
         .flex()
         .size_full()
@@ -37,8 +48,10 @@ pub fn render(
                         .relative()
                         .flex()
                         .flex_1()
+                        .min_w(px(0.0))
                         .min_h(px(0.0))
-                        .child(view_content(tokens, view, on_home)),
+                        .overflow_hidden()
+                        .child(content),
                 ),
         )
         .into_any_element()

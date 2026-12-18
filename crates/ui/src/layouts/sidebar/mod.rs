@@ -2,13 +2,12 @@ mod compact;
 mod item;
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, ElementId, InteractiveElement,
-    IntoElement, MouseDownEvent, ParentElement, Pixels, SharedString, StatefulInteractiveElement,
-    Styled, Window, div, ease_in_out, px, svg,
+    AnimationExt, AnyElement, App, ClickEvent, InteractiveElement, IntoElement, MouseDownEvent,
+    ParentElement, Pixels, SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled,
+    Window, div, px, svg,
 };
 
 use super::View;
@@ -48,9 +47,6 @@ pub struct SidebarState {
     pub drag_start_width: f32,
     pub tools_open: bool,
     pub downloads_open: bool,
-    pub tools_animation: u64,
-    pub downloads_animation: u64,
-    pub width_animation: u64,
     pub width_from: f32,
 }
 
@@ -83,9 +79,6 @@ impl SidebarState {
             drag_start_width: width,
             tools_open: prefs.tools_open.unwrap_or(true),
             downloads_open: prefs.downloads_open.unwrap_or(false),
-            tools_animation: 0,
-            downloads_animation: 0,
-            width_animation: 0,
             width_from: width,
         }
     }
@@ -103,7 +96,6 @@ impl SidebarState {
             self.width = SIDEBAR_MIN_WIDTH;
         }
         self.width_from = previous;
-        self.width_animation = self.width_animation.wrapping_add(1);
     }
 
     pub fn prefs(&self) -> SidebarPrefs {
@@ -190,30 +182,20 @@ pub fn render(
     };
 
     let container = container.child(content);
-    if state.width_animation == 0 {
-        container.into_any_element()
-    } else {
-        let from = state.width_from;
-        let to = state.width;
-        container
-            .with_animation(
-                ElementId::Name(SharedString::from(format!(
-                    "sidebar-width-{}",
-                    state.width_animation
-                ))),
-                Animation::new(Duration::from_millis(320)).with_easing(sidebar_easing),
-                move |this, delta| {
-                    let width = from + (to - from) * sidebar_easing(delta);
-                    this.w(px(width))
-                },
-            )
-            .into_any_element()
+    if state.dragging {
+        return container.into_any_element();
     }
-}
-
-fn sidebar_easing(delta: f32) -> f32 {
-    let x = delta.clamp(0.0, 1.0);
-    1.0 - (1.0 - x).powi(4)
+    let from = state.width_from;
+    let to = state.width;
+    container
+        .with_spring(
+            "sidebar-width",
+            SpringAnimation::new(SpringConfig::new(180.0, 26.0, 1.0))
+                .to(to)
+                .from(from),
+            move |this, width| this.w(px(width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH))),
+        )
+        .into_any_element()
 }
 
 fn animated_edge(
@@ -222,22 +204,18 @@ fn animated_edge(
     base_id: &'static str,
     element: gpui::Stateful<gpui::Div>,
 ) -> AnyElement {
-    if state.width_animation == 0 {
+    if state.dragging {
         return element.into_any_element();
     }
     let from = state.width_from + offset;
     let to = state.width + offset;
     element
-        .with_animation(
-            ElementId::Name(SharedString::from(format!(
-                "{base_id}-{}",
-                state.width_animation
-            ))),
-            Animation::new(Duration::from_millis(320)).with_easing(sidebar_easing),
-            move |this, delta| {
-                let left = from + (to - from) * sidebar_easing(delta);
-                this.left(px(left))
-            },
+        .with_spring(
+            base_id,
+            SpringAnimation::new(SpringConfig::new(180.0, 26.0, 1.0))
+                .to(to)
+                .from(from),
+            move |this, left| this.left(px(left)),
         )
         .into_any_element()
 }
@@ -463,29 +441,19 @@ fn render_normal(
 
     let downloads_body = {
         let open = state.downloads_open;
-        let wrapper = div()
+        let target = if open { 130.0 } else { 0.0 };
+        div()
             .w_full()
             .overflow_hidden()
-            .child(downloads_content);
-        if state.downloads_animation == 0 {
-            wrapper
-                .h(px(if open { 130.0 } else { 0.0 }))
-                .into_any_element()
-        } else {
-            wrapper
-                .with_animation(
-                    ElementId::Name(SharedString::from(format!(
-                        "downloads-{open}-{}",
-                        state.downloads_animation
-                    ))),
-                    Animation::new(Duration::from_millis(180)).with_easing(ease_in_out),
-                    move |this, delta| {
-                        let progress = if open { delta } else { 1.0 - delta };
-                        this.h(px(130.0 * progress))
-                    },
-                )
-                .into_any_element()
-        }
+            .child(downloads_content)
+            .with_spring(
+                "sidebar-downloads-height",
+                SpringAnimation::new(SpringConfig::new(420.0, 40.0, 1.0))
+                    .to(target)
+                    .from(target),
+                move |this, height| this.h(px(height.clamp(0.0, 130.0))),
+            )
+            .into_any_element()
     };
 
     let tools_content = div()
@@ -518,32 +486,18 @@ fn render_normal(
             on_settings,
         ));
 
-    let tools_body = {
-        let open = state.tools_open;
-        let wrapper = div()
-            .w_full()
-            .overflow_hidden()
-            .child(tools_content);
-        if state.tools_animation == 0 {
-            wrapper
-                .h(px(if open { 108.0 } else { 0.0 }))
-                .into_any_element()
-        } else {
-            wrapper
-                .with_animation(
-                    ElementId::Name(SharedString::from(format!(
-                        "tools-{open}-{}",
-                        state.tools_animation
-                    ))),
-                    Animation::new(Duration::from_millis(150)).with_easing(ease_in_out),
-                    move |this, delta| {
-                        let progress = if open { delta } else { 1.0 - delta };
-                        this.h(px(108.0 * progress))
-                    },
-                )
-                .into_any_element()
-        }
-    };
+    let tools_body = div()
+        .w_full()
+        .overflow_hidden()
+        .child(tools_content)
+        .with_spring(
+            "sidebar-tools-height",
+            SpringAnimation::new(SpringConfig::new(500.0, 45.0, 1.0))
+                .to(if state.tools_open { 108.0 } else { 0.0 })
+                .from(if state.tools_open { 108.0 } else { 0.0 }),
+            move |this, height| this.h(px(height.clamp(0.0, 108.0))),
+        )
+        .into_any_element();
 
     let tools_section = div()
         .flex()

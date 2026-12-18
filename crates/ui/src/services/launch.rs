@@ -1,0 +1,431 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use launchwerk::models::VersionManifest;
+use launchwerk::{LaunchConfig, Launchwerk};
+use serde::Deserialize;
+use tokio::sync::{mpsc, oneshot};
+
+use super::instances::cubic_home;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaunchStatus {
+    Idle,
+    Starting,
+    Started,
+    Error(String),
+}
+
+#[derive(Debug)]
+pub enum LaunchEvent {
+    Started,
+    Exited,
+    Failed(String),
+    Log { line: String },
+}
+
+pub struct LaunchHandle {
+    pub events: mpsc::UnboundedReceiver<LaunchEvent>,
+    pub kill: oneshot::Sender<()>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawSettings {
+    #[serde(default = "default_min_memory")]
+    min_memory: u32,
+    #[serde(default = "default_max_memory")]
+    max_memory: u32,
+    #[serde(default)]
+    jvm_args: String,
+    #[serde(default)]
+    env_vars: HashMap<String, String>,
+    #[serde(default)]
+    jre8_path: String,
+    #[serde(default)]
+    jre17_path: String,
+    #[serde(default)]
+    jre21_path: String,
+    #[serde(default)]
+    jre25_path: String,
+    #[serde(default)]
+    custom_shared_dir: String,
+    #[serde(default)]
+    user: Vec<RawUser>,
+    #[serde(default)]
+    active_user_idx: usize,
+}
+
+impl Default for RawSettings {
+    fn default() -> Self {
+        Self {
+            min_memory: default_min_memory(),
+            max_memory: default_max_memory(),
+            jvm_args: String::new(),
+            env_vars: HashMap::new(),
+            jre8_path: String::new(),
+            jre17_path: String::new(),
+            jre21_path: String::new(),
+            jre25_path: String::new(),
+            custom_shared_dir: String::new(),
+            user: Vec::new(),
+            active_user_idx: 0,
+        }
+    }
+}
+
+fn default_min_memory() -> u32 {
+    1024
+}
+
+fn default_max_memory() -> u32 {
+    2048
+}
+
+#[derive(Debug, Deserialize)]
+struct RawUser {
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    uuid: String,
+    #[serde(default)]
+    user_type: String,
+    #[serde(default)]
+    access_token: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawOverrides {
+    #[serde(default)]
+    memory: Option<RawMemory>,
+    #[serde(default, rename = "jvmArgs")]
+    jvm_args: Option<Vec<String>>,
+    #[serde(default, rename = "javaVersion")]
+    java_version: Option<u8>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawMemory {
+    #[serde(rename = "minMem")]
+    min_mem: u32,
+    #[serde(rename = "maxMem")]
+    max_mem: u32,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawInstance {
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    overrides: Option<RawOverrides>,
+}
+
+pub fn start_launch(
+    instance_name: String,
+    instance_dir: PathBuf,
+) -> Result<LaunchHandle, String> {
+    let (event_tx, event_rx) = mpsc::unbounded_channel();
+    let (kill_tx, kill_rx) = oneshot::channel();
+    let instance_path = instance_dir.clone();
+    std::thread::spawn(move || {
+        let runtime = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                let _ = event_tx.send(LaunchEvent::Failed(error.to_string()));
+                return;
+            }
+        };
+        runtime.block_on(async move {
+            let result = launch_async(instance_name, instance_path, event_tx.clone(), Some(kill_rx)).await;
+            if let Err(message) = result {
+                let _ = event_tx.send(LaunchEvent::Failed(message));
+            }
+        });
+    });
+    Ok(LaunchHandle {
+        events: event_rx,
+        kill: kill_tx,
+    })
+}
+
+async fn launch_async(
+    instance_name: String,
+    instance_dir: PathBuf,
+    event_tx: mpsc::UnboundedSender<LaunchEvent>,
+    kill_rx: Option<oneshot::Receiver<()>>,
+) -> Result<(), String> {
+    let raw_instance = std::fs::read(instance_dir.join("instance.cub"))
+        .ok()
+        .and_then(|content| serde_json::from_slice::<RawInstance>(&content).ok())
+        .unwrap_or_default();
+    if raw_instance.version.is_empty() {
+        return Err("No se pudo leer la versión de la instancia".to_string());
+    }
+
+    let settings_file = cubic_home().join("settings").join("settings.cub");
+    let settings: RawSettings = std::fs::read_to_string(&settings_file)
+        .ok()
+        .and_then(|content| serde_json::from_str(&content).ok())
+        .unwrap_or_default();
+
+    let shared_dir = if !settings.custom_shared_dir.is_empty()
+        && Path::new(&settings.custom_shared_dir).is_absolute()
+    {
+        PathBuf::from(&settings.custom_shared_dir)
+    } else {
+        cubic_home().join("shared")
+    };
+
+    let manifest_path = shared_dir
+        .join("versions")
+        .join(&raw_instance.version)
+        .join(format!("{}.json", raw_instance.version));
+    let manifest = VersionManifest::from_file(&manifest_path)
+        .map_err(|error| format!("No se encontró la versión instalada: {error}"))?;
+
+    let overrides = raw_instance.overrides.unwrap_or_default();
+    let java_major = overrides
+        .java_version
+        .unwrap_or_else(|| infer_java_major(&raw_instance.version));
+    let java_path = resolve_java(&shared_dir, &settings, java_major);
+
+    let (min_memory, max_memory) = match overrides.memory.as_ref() {
+        Some(memory) => (memory.min_mem, memory.max_mem),
+        None => (settings.min_memory, settings.max_memory),
+    };
+
+    let user = settings
+        .user
+        .get(settings.active_user_idx)
+        .or_else(|| settings.user.first());
+    let username = user
+        .map(|user| user.username.clone())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "Steve".to_string());
+    let user_uuid = user
+        .map(|user| user.uuid.clone())
+        .filter(|uuid| !uuid.is_empty())
+        .unwrap_or_else(|| "00000000-0000-0000-0000-000000000000".to_string());
+    let user_type = user
+        .map(|user| user.user_type.as_str())
+        .unwrap_or("Cracked");
+    let access_token = user.map(|user| user.access_token.clone()).unwrap_or_default();
+
+    let mut builder = LaunchConfig::builder()
+        .java_path(java_path)
+        .username(username)
+        .auth_uuid(user_uuid)
+        .ram(format!("{min_memory}M"), format!("{max_memory}M"));
+
+    match user_type {
+        "Microsoft" => {
+            if access_token.is_empty() {
+                return Err("La cuenta Microsoft no tiene sesión iniciada".to_string());
+            }
+            builder = builder
+                .cracked(false)
+                .access_token(access_token)
+                .user_type("msa");
+        }
+        "Yggdrasil" => {
+            if access_token.is_empty() {
+                return Err("La cuenta Yggdrasil no tiene sesión iniciada".to_string());
+            }
+            builder = builder
+                .cracked(false)
+                .access_token(access_token)
+                .user_type("mojang");
+        }
+        _ => {
+            builder = builder.cracked(true);
+        }
+    }
+
+    let mut extra_args: Vec<String> = settings
+        .jvm_args
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    if let Some(instance_args) = overrides.jvm_args {
+        extra_args.extend(
+            instance_args
+                .into_iter()
+                .map(|arg| arg.trim().to_string())
+                .filter(|arg| !arg.is_empty()),
+        );
+    }
+    builder = builder.extra_jvm_args(extra_args);
+    for (key, value) in settings.env_vars {
+        if !key.is_empty() {
+            builder = builder.env(key, value);
+        }
+    }
+
+    let config = builder.build();
+    let lw = Launchwerk::new(shared_dir);
+    let handle = lw.prepare(manifest, config, instance_dir);
+    let instance_id = handle.id();
+    let mut stdout = handle.subscribe_stdout();
+    let mut stderr = handle.subscribe_stderr();
+    let log_tx = event_tx.clone();
+    let logs_dir = cubic_home().join("logs");
+    let _ = std::fs::create_dir_all(&logs_dir);
+    let log_path = logs_dir.join(format!("{instance_name}.log"));
+    let logs_task = tokio::spawn(async move {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+            .ok();
+        use std::io::Write;
+        let mut stdout_closed = false;
+        let mut stderr_closed = false;
+        while !stdout_closed || !stderr_closed {
+            let next = tokio::select! {
+                line = stdout.recv(), if !stdout_closed => match line {
+                    Ok(line) => Some(("stdout", line)),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        stdout_closed = true;
+                        continue;
+                    }
+                },
+                line = stderr.recv(), if !stderr_closed => match line {
+                    Ok(line) => Some(("stderr", line)),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        stderr_closed = true;
+                        continue;
+                    }
+                },
+            };
+            let Some((stream, line)) = next else {
+                continue;
+            };
+            let line = strip_ansi(&line);
+            if line.trim().is_empty() {
+                continue;
+            }
+            eprintln!("[{stream}] {line}");
+            if let Some(file) = file.as_mut() {
+                let _ = writeln!(file, "{line}");
+            }
+            if log_tx.send(LaunchEvent::Log { line: line.clone() }).is_err() {
+                break;
+            }
+        }
+    });
+
+    match handle.launch().await {
+        Ok(()) => {
+            let _ = event_tx.send(LaunchEvent::Started);
+            if let Some(kill_rx) = kill_rx {
+                tokio::select! {
+                    _ = kill_rx => {
+                        let _ = handle.kill().await;
+                        let _ = handle.wait().await;
+                    }
+                    _ = handle.wait() => {}
+                }
+            } else {
+                let _ = handle.wait().await;
+            }
+            let _ = event_tx.send(LaunchEvent::Exited);
+            drop(handle);
+            lw.remove(instance_id);
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), logs_task).await;
+            Ok(())
+        }
+        Err(error) => {
+            drop(handle);
+            lw.remove(instance_id);
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), logs_task).await;
+            Err(error.to_string())
+        }
+    }
+}
+
+fn strip_ansi(input: &str) -> String {
+    let mut output = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for next in chars.by_ref() {
+                    if next.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            output.push(ch);
+        }
+    }
+    output
+}
+
+fn infer_java_major(version: &str) -> u8 {
+    let lower = version.to_lowercase();
+    let mc = zellkern::GameVersion::from_version_id(&lower).mc_version;
+    let mut parts = mc.split('.');
+    let major: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let minor: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let patch: u32 = parts
+        .next()
+        .and_then(|p| p.split('-').next())
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(0);
+    if major == 1 && (minor > 20 || (minor == 20 && patch >= 5)) || major > 1 {
+        21
+    } else if major == 1 && minor >= 17 {
+        17
+    } else {
+        8
+    }
+}
+
+fn resolve_java(shared: &Path, settings: &RawSettings, major: u8) -> PathBuf {
+    let candidates = [
+        shared
+            .join("runtimes")
+            .join(format!("jre{major}"))
+            .join("bin")
+            .join(java_binary_name()),
+        PathBuf::from(match major {
+            8 => &settings.jre8_path,
+            17 => &settings.jre17_path,
+            21 => &settings.jre21_path,
+            25 => &settings.jre25_path,
+            _ => &settings.jre21_path,
+        }),
+    ];
+    for candidate in candidates {
+        if candidate.is_file() {
+            return candidate;
+        }
+        if candidate.is_dir() {
+            let nested = candidate.join("bin").join(java_binary_name());
+            if nested.is_file() {
+                return nested;
+            }
+        }
+    }
+    if let Some(java_home) = std::env::var_os("JAVA_HOME") {
+        let candidate = PathBuf::from(java_home).join("bin").join(java_binary_name());
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    PathBuf::from(java_binary_name())
+}
+
+fn java_binary_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "java.exe"
+    } else {
+        "java"
+    }
+}

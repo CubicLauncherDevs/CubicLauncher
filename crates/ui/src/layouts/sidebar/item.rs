@@ -114,14 +114,13 @@ pub fn render(
     let scroll_distance = ((name_length as f32 - 12.0) * 7.0).max(28.0);
     let scroll_duration = (1500.0 + scroll_distance * 32.0).clamp(3000.0, 7000.0) as u64;
     let scrolling = overflows && (selected || hovered);
-    let name_content = div()
-        .flex()
-        .flex_shrink_0()
-        .whitespace_nowrap()
-        .px(px(8.0))
-        .child(instance.name.clone());
     let name_content = if scrolling {
-        name_content
+        div()
+            .flex()
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .px(px(8.0))
+            .child(instance.name.clone())
             .with_animation(
                 ElementId::Name(SharedString::from(format!(
                     "{}-instance-name-scroll",
@@ -141,8 +140,12 @@ pub fn render(
             )
             .into_any_element()
     } else {
-        name_content
-            .when(overflows, |this| this.ml(px(0.0)))
+        div()
+            .w_full()
+            .whitespace_nowrap()
+            .overflow_hidden()
+            .text_ellipsis()
+            .child(instance.name.clone())
             .into_any_element()
     };
 
