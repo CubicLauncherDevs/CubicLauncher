@@ -4,6 +4,7 @@ pub mod drawer;
 pub mod input;
 pub mod markdown;
 pub mod modal;
+pub mod notifications;
 pub mod scrollbar;
 pub mod segmented;
 pub mod select;

@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px, svg,
+    AnyElement, App, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, ScrollEvent,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
 
 use crate::theme::Tokens;
@@ -14,6 +14,7 @@ pub struct Modal {
     width: PixelsOrPercent,
     close_disabled: bool,
     scroll_body: bool,
+    on_body_scroll: Option<Box<dyn Fn(&ScrollEvent, &mut Window, &mut App) + 'static>>,
     on_close: Option<Box<dyn Fn(&mut Window, &mut App) + 'static>>,
 }
 
@@ -31,6 +32,7 @@ impl Modal {
             width: PixelsOrPercent::Pixels(px(400.0)),
             close_disabled: false,
             scroll_body: false,
+            on_body_scroll: None,
             on_close: None,
         }
     }
@@ -52,6 +54,14 @@ impl Modal {
 
     pub fn scroll_body(mut self, scroll_body: bool) -> Self {
         self.scroll_body = scroll_body;
+        self
+    }
+
+    pub fn on_body_scroll(
+        mut self,
+        handler: impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_body_scroll = Some(Box::new(handler));
         self
     }
 
@@ -157,6 +167,7 @@ impl Modal {
                     .child(close_button),
             );
 
+        let on_body_scroll = self.on_body_scroll;
         let body = div()
             .id(SharedString::from(format!("{}-body", self.id)))
             .flex()
@@ -164,6 +175,9 @@ impl Modal {
             .gap(tokens.space_md)
             .when(self.scroll_body, |this| {
                 this.flex_1().min_h(px(0.0)).overflow_y_scroll().pr(px(8.0))
+            })
+            .when_some(on_body_scroll, |this, handler| {
+                this.on_scroll(move |event, window, cx| handler(event, window, cx))
             })
             .child(body);
 

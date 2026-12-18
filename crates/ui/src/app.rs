@@ -6,6 +6,7 @@ use gpui::{Context, Entity, RenderImage};
 
 use crate::components::drawer::DrawerState;
 use crate::components::input::TextInput;
+use crate::components::notifications::NotificationsView;
 use crate::components::select::Select;
 use crate::layouts::View;
 use crate::layouts::sidebar;
@@ -55,6 +56,7 @@ pub struct CubicApp {
     kill_tx: Option<tokio::sync::oneshot::Sender<()>>,
     last_log: Option<String>,
     drawer: DrawerState,
+    notifications_view: Entity<NotificationsView>,
     settings_view: Entity<SettingsView>,
     servers_view: Entity<ServersView>,
     worlds_view: Entity<WorldsView>,
@@ -128,7 +130,10 @@ pub struct CubicApp {
     instance_import: Option<InstanceImportData>,
     instance_import_loading: bool,
     migration_provider: String,
+    migration_token: String,
+    migration_scan_generation: u64,
     migration_rows: Vec<MigrationRow>,
+    migration_name_inputs: HashMap<String, Entity<TextInput>>,
     migration_issues: Vec<String>,
     migration_scanned: bool,
     migration_scanning: bool,

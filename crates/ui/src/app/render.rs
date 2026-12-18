@@ -478,10 +478,8 @@ impl Render for CubicApp {
             let can_create = !self.create_name_value.trim().is_empty()
                 && self.create_mc.is_some()
                 && (self.create_loader == "vanilla" || self.create_loader_version.is_some());
-            let migration_can_import = self
-                .migration_rows
-                .iter()
-                .any(|row| row.selected && row.error.is_none());
+            let migration_names_valid = self.migration_names_valid();
+            let migration_can_import = self.migration_can_import();
             let state = crate::views::create_instance::CreateInstanceState {
                 name: &self.create_name,
                 name_error: self.create_name_error.as_deref(),
@@ -538,7 +536,10 @@ impl Render for CubicApp {
                 instance_name_valid,
                 instance_import_loading: self.instance_import_loading,
                 migration_provider: &self.migration_provider,
+                migration_token_present: !self.migration_token.is_empty(),
+                migration_names_valid,
                 migration_rows: &self.migration_rows,
+                migration_name_inputs: &self.migration_name_inputs,
                 migration_issues: &self.migration_issues,
                 migration_scanned: self.migration_scanned,
                 migration_scanning: self.migration_scanning,
@@ -778,12 +779,7 @@ impl Render for CubicApp {
                 on_migrate_cancel: {
                     let entity = entity.clone();
                     Rc::new(move |_window, cx| {
-                        entity.update(cx, |app, cx| {
-                            app.migration_cancelling = false;
-                            app.migration_importing = false;
-                            app.migration_progress = None;
-                            cx.notify();
-                        });
+                        entity.update(cx, |app, cx| app.cancel_migration(cx));
                     })
                 },
                 on_migrate_done: {
@@ -1140,5 +1136,6 @@ impl Render for CubicApp {
             .when_some(modpack_update_modal, |this, modal| this.child(modal))
             .when_some(context_menu, |this, menu| this.child(menu))
             .when_some(market_deps_modal, |this, modal| this.child(modal))
+            .child(self.notifications_view.clone())
     }
 }

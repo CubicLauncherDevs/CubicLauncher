@@ -101,8 +101,9 @@ impl YggdrasilAuth {
         });
         let password_tokens = tokens.clone();
         let password_input = cx.new(move |cx| {
-            TextInput::new(cx, password_tokens, "ygg-password", "••••••••", "").on_change(
-                move |value, _window, cx| {
+            TextInput::new(cx, password_tokens, "ygg-password", "••••••••", "")
+                .masked()
+                .on_change(move |value, _window, cx| {
                     let value = value.to_string();
                     weak.update(cx, |view, cx| {
                         if let Some(AccountSetup::Yggdrasil(auth)) = &mut view.setup {
@@ -111,8 +112,7 @@ impl YggdrasilAuth {
                         }
                     })
                     .ok();
-                },
-            )
+                })
         });
         Self {
             provider,

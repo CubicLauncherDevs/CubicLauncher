@@ -77,6 +77,7 @@ pub struct TextInput {
     small: bool,
     dense: bool,
     mono: bool,
+    masked: bool,
     on_change: Option<Box<dyn Fn(&str, &mut Window, &mut App) + 'static>>,
 }
 
@@ -108,8 +109,14 @@ impl TextInput {
             small: false,
             dense: false,
             mono: false,
+            masked: false,
             on_change: None,
         }
+    }
+
+    pub fn masked(mut self) -> Self {
+        self.masked = true;
+        self
     }
 
     pub fn bare(mut self) -> Self {
@@ -193,6 +200,14 @@ impl TextInput {
     fn emit_change(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(handler) = self.on_change.as_ref() {
             handler(&self.content, window, cx);
+        }
+    }
+
+    fn display_text(&self) -> SharedString {
+        if self.masked && !self.content.is_empty() {
+            "*".repeat(self.content.len()).into()
+        } else {
+            self.content.clone()
         }
     }
 
@@ -514,7 +529,7 @@ impl EntityInputHandler for TextInput {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.content {
+        if last_layout.text != self.display_text() {
             return None;
         }
         let range = self.range_from_utf16(&range_utf16);
@@ -550,7 +565,7 @@ impl EntityInputHandler for TextInput {
     ) -> Option<usize> {
         let line_point = self.last_bounds?.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.content {
+        if last_layout.text != self.display_text() {
             return None;
         }
         let utf8_index = last_layout.closest_index_for_x(line_point.x + self.scroll_x);
@@ -617,7 +632,7 @@ impl Element for TextElement {
         let (content, placeholder, selected_range, cursor, marked_range, current_scroll) = {
             let input = self.input.read(cx);
             (
-                input.content.clone(),
+                input.display_text(),
                 input.placeholder.clone(),
                 input.selected_range.clone(),
                 input.cursor_offset(),

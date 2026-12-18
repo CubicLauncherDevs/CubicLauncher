@@ -13,13 +13,14 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext, Entity, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, percentage, px,
-    svg,
+    relative, svg,
 };
 
 use crate::components::Collapsible;
-use crate::components::input::{Checkbox, TextInput};
+use crate::components::input::{Checkbox, Slider, Switch, TextInput};
 use crate::components::select::{Select, SelectOption};
 use crate::components::textarea::TextArea;
+use crate::services::notifications::{self, NotificationPreferences};
 use crate::theme::Tokens;
 
 pub const SECTION_COUNT: usize = 15;
@@ -36,6 +37,47 @@ pub type EnvVarMap = Rc<RefCell<HashMap<u64, EnvVarData>>>;
 pub enum JreAction {
     Installing,
     Uninstalling,
+}
+
+#[derive(Clone, Debug)]
+pub enum NotificationPrefChange {
+    Enabled(bool),
+    Position(String),
+    Size(String),
+    UppercaseTitle(bool),
+    BoldTitle(bool),
+    TitleSize(f32),
+    MessageSize(f32),
+    DurationSeconds(f32),
+    Reset,
+}
+
+fn apply_notification_change(
+    preferences: &Rc<RefCell<NotificationPreferences>>,
+    change: NotificationPrefChange,
+    cx: &mut App,
+) {
+    let mut prefs = preferences.borrow_mut();
+    match change {
+        NotificationPrefChange::Enabled(value) => prefs.enabled = value,
+        NotificationPrefChange::Position(value) => prefs.position = value,
+        NotificationPrefChange::Size(value) => prefs.size = value,
+        NotificationPrefChange::UppercaseTitle(value) => prefs.uppercase_title = value,
+        NotificationPrefChange::BoldTitle(value) => prefs.bold_title = value,
+        NotificationPrefChange::TitleSize(value) => prefs.title_size = value,
+        NotificationPrefChange::MessageSize(value) => prefs.message_size = value,
+        NotificationPrefChange::DurationSeconds(value) => prefs.duration_seconds = value,
+        NotificationPrefChange::Reset => {
+            *prefs = NotificationPreferences::default();
+            notifications::reset_preferences();
+            drop(prefs);
+            cx.refresh_windows();
+            return;
+        }
+    }
+    notifications::save_preferences(&prefs);
+    drop(prefs);
+    cx.refresh_windows();
 }
 
 pub struct JreCardState {
@@ -67,6 +109,10 @@ pub struct SettingsState {
     pub jre_status_loaded: bool,
     pub jre_vendors_loaded: bool,
     pub jre_detecting: bool,
+    pub notification_prefs: Rc<RefCell<NotificationPreferences>>,
+    pub notification_title_slider: Entity<Slider>,
+    pub notification_message_slider: Entity<Slider>,
+    pub notification_duration_slider: Entity<Slider>,
 }
 
 impl SettingsState {
@@ -86,6 +132,10 @@ impl SettingsState {
         jre_managed: HashMap<u8, bool>,
         jre_vendors: Rc<RefCell<HashMap<u8, String>>>,
         jre_cards: HashMap<u8, JreCardState>,
+        notification_prefs: Rc<RefCell<NotificationPreferences>>,
+        notification_title_slider: Entity<Slider>,
+        notification_message_slider: Entity<Slider>,
+        notification_duration_slider: Entity<Slider>,
     ) -> Self {
         Self {
             tab: 0,
@@ -108,6 +158,10 @@ impl SettingsState {
             jre_status_loaded: false,
             jre_vendors_loaded: false,
             jre_detecting: false,
+            notification_prefs,
+            notification_title_slider,
+            notification_message_slider,
+            notification_duration_slider,
         }
     }
 
@@ -133,6 +187,8 @@ pub struct SettingsHandlers {
     pub on_jre_install: Rc<dyn Fn(u8, &mut Window, &mut App)>,
     pub on_jre_uninstall: Rc<dyn Fn(u8, &mut Window, &mut App)>,
     pub on_jre_detect: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_notification_pref: Rc<dyn Fn(NotificationPrefChange, &mut Window, &mut App)>,
+    pub on_test_notification: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
 fn jre_vendor_options(vendors: &[String]) -> Vec<SelectOption> {
@@ -955,11 +1011,558 @@ fn minecraft_tab(
     )
 }
 
+fn notification_range_field(
+    tokens: &Tokens,
+    label: &'static str,
+    value: f32,
+    unit: &'static str,
+    slider: Entity<Slider>,
+) -> AnyElement {
+    let display = format!("{} ", value.round() as i32);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .w_full()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_size(px(11.2))
+                        .text_color(tokens.text_secondary)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(3.0))
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .border_1()
+                        .border_color(tokens.border)
+                        .rounded(tokens.radius_sm)
+                        .bg(tokens.bg_input)
+                        .text_size(px(10.5))
+                        .text_color(tokens.text_primary)
+                        .child(display)
+                        .child(div().text_color(tokens.text_muted).child(unit)),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(slider),
+        )
+        .into_any_element()
+}
+
+fn notification_preview_card(tokens: &Tokens, prefs: &NotificationPreferences) -> AnyElement {
+    let title = "Así se ven tus avisos";
+    let message = "Este es un mensaje de prueba. Puedes ajustar la posición, el tamaño y el título desde Personalizar.";
+    let width = match prefs.size.as_str() {
+        "normal" => 0.82,
+        "wide" => 0.94,
+        _ => 0.64,
+    };
+    let top = prefs.position.starts_with("top");
+    let left = prefs.position.ends_with("left");
+    let center = prefs.position.ends_with("center");
+    let toast = div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .w_full()
+        .p(px(9.0))
+        .pr(px(16.0))
+        .rounded(px(22.0))
+        .bg(tokens.toast_bg)
+        .border_1()
+        .border_color(tokens.toast_border)
+        .shadow(vec![tokens.shadow_lg.to_box_shadow()])
+        .overflow_hidden()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .size(px(32.0))
+                .rounded(px(22.0))
+                .bg(tokens.info)
+                .child(
+                    svg()
+                        .path("icons/ui/status-info.svg")
+                        .size(px(13.0))
+                        .text_color(tokens.on_info),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_size(px(prefs.title_size.max(1.0)))
+                        .font(tokens.font(if prefs.bold_title {
+                            tokens.font_weight_bold
+                        } else {
+                            tokens.font_weight_normal
+                        }))
+                        .text_color(tokens.text_primary)
+                        .line_height(relative(1.35))
+                        .whitespace_normal()
+                        .child(if prefs.uppercase_title {
+                            title.to_uppercase()
+                        } else {
+                            title.to_string()
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(px(prefs.message_size.max(1.0)))
+                        .text_color(tokens.text_secondary)
+                        .line_height(relative(1.45))
+                        .whitespace_normal()
+                        .max_h(px(72.0))
+                        .overflow_hidden()
+                        .child(message),
+                ),
+        );
+    let row = div()
+        .absolute()
+        .left(px(0.0))
+        .right(px(0.0))
+        .flex()
+        .px(px(10.0))
+        .when(top, |this| this.top(px(10.0)))
+        .when(!top, |this| this.bottom(px(10.0)))
+        .when(left, |this| this.justify_start())
+        .when(center, |this| this.justify_center())
+        .when(!left && !center, |this| this.justify_end())
+        .child(div().w(relative(width)).child(toast));
+    div()
+        .relative()
+        .h(px(156.0))
+        .w_full()
+        .border_1()
+        .border_color(tokens.border)
+        .rounded(tokens.radius_sm)
+        .bg(tokens.bg_input)
+        .shadow(vec![tokens.shadow_inset.to_box_shadow()])
+        .overflow_hidden()
+        .child(row)
+        .into_any_element()
+}
+
+fn notification_settings_content(
+    tokens: &Tokens,
+    state: &SettingsState,
+    handlers: &SettingsHandlers,
+) -> AnyElement {
+    let prefs = state.notification_prefs.borrow().clone();
+    let enabled_handler = handlers.on_notification_pref.clone();
+    let enabled_switch = Switch::new("notification-enabled", prefs.enabled)
+        .on_toggle(move |value, window, cx| {
+            enabled_handler(NotificationPrefChange::Enabled(value), window, cx);
+        })
+        .render(tokens);
+
+    let mut root = div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .cursor_pointer()
+                .child(enabled_switch)
+                .child(
+                    div()
+                        .text_size(px(11.9))
+                        .text_color(tokens.text_secondary)
+                        .child("Personalizar notificaciones"),
+                ),
+        )
+        .child(
+            div()
+                .mt(px(6.0))
+                .pl(px(48.0))
+                .text_size(px(10.5))
+                .text_color(tokens.text_muted)
+                .whitespace_normal()
+                .child("Al desactivarlo, vuelven las notificaciones clásicas y se conservan tus ajustes."),
+        );
+
+    if prefs.enabled {
+        let heading = |text: &'static str| {
+            div()
+                .mb(px(10.0))
+                .text_size(px(9.8))
+                .font(tokens.font(tokens.font_weight_bold))
+                .text_color(tokens.text_muted)
+                .child(text.to_uppercase())
+        };
+        let positions = [
+            ("top-left", "Arriba a la izquierda"),
+            ("top-center", "Arriba en el centro"),
+            ("top-right", "Arriba a la derecha"),
+            ("bottom-left", "Abajo a la izquierda"),
+            ("bottom-center", "Abajo en el centro"),
+            ("bottom-right", "Abajo a la derecha"),
+        ];
+        let position_cells: Vec<AnyElement> = positions
+            .into_iter()
+            .enumerate()
+            .map(|(index, (pos, label))| {
+                let active = prefs.position == pos;
+                let handler = handlers.on_notification_pref.clone();
+                let mut cell = div()
+                    .id(("notification-position", index))
+                    .flex()
+                    .h(px(34.0))
+                    .w_full()
+                    .rounded(tokens.radius_sm)
+                    .border_1()
+                    .border_color(if active { tokens.accent } else { tokens.border })
+                    .bg(if active {
+                        tokens.accent_rgb.with_alpha(0.12)
+                    } else {
+                        tokens.bg_input
+                    })
+                    .cursor_pointer()
+                    .hover(move |style| {
+                        if active {
+                            style
+                        } else {
+                            style.border_color(tokens.text_muted)
+                        }
+                    })
+                    .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                        cx.stop_propagation();
+                        handler(
+                            NotificationPrefChange::Position(pos.to_string()),
+                            window,
+                            cx,
+                        );
+                    })
+                    .aria_label(label)
+                    .child(div().w(px(16.0)).h(px(5.0)).m(px(5.0)).rounded(px(3.0)).bg(
+                        if active {
+                            tokens.accent
+                        } else {
+                            tokens.text_muted
+                        },
+                    ));
+                if pos.starts_with("top") {
+                    cell = cell.items_start();
+                } else {
+                    cell = cell.items_end();
+                }
+                if pos.ends_with("left") {
+                    cell = cell.justify_start();
+                } else if pos.ends_with("center") {
+                    cell = cell.justify_center();
+                } else {
+                    cell = cell.justify_end();
+                }
+                cell.into_any_element()
+            })
+            .collect();
+
+        let sizes = [
+            ("compact", "Compacto"),
+            ("normal", "Normal"),
+            ("wide", "Amplio"),
+        ];
+        let size_buttons: Vec<AnyElement> = sizes
+            .into_iter()
+            .map(|(value, label)| {
+                let active = prefs.size == value;
+                let handler = handlers.on_notification_pref.clone();
+                div()
+                    .id(SharedString::from(format!("notification-size-{value}")))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_1()
+                    .py(px(5.0))
+                    .rounded(tokens.radius_sm)
+                    .border_1()
+                    .border_color(if active { tokens.accent } else { tokens.border })
+                    .bg(if active {
+                        tokens.accent
+                    } else {
+                        tokens.bg_input
+                    })
+                    .text_size(px(11.2))
+                    .font(tokens.font(tokens.font_weight_medium))
+                    .text_color(if active {
+                        tokens.accent_text
+                    } else {
+                        tokens.text_secondary
+                    })
+                    .cursor_pointer()
+                    .hover(move |style| {
+                        if active {
+                            style
+                        } else {
+                            style.text_color(tokens.text_primary)
+                        }
+                    })
+                    .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                        cx.stop_propagation();
+                        handler(NotificationPrefChange::Size(value.to_string()), window, cx);
+                    })
+                    .child(label)
+                    .into_any_element()
+            })
+            .collect();
+
+        let title_case_handler = handlers.on_notification_pref.clone();
+        let bold_handler = handlers.on_notification_pref.clone();
+        root = root
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .pt(px(11.0))
+                    .mt(px(8.0))
+                    .border_t_1()
+                    .border_color(tokens.border)
+                    .child(heading("Ubicación y tamaño"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(11.2))
+                                    .font(tokens.font(tokens.font_weight_medium))
+                                    .text_color(tokens.text_secondary)
+                                    .child("Posición"),
+                            )
+                            .child(
+                                div()
+                                    .grid()
+                                    .grid_cols(3)
+                                    .gap(px(6.0))
+                                    .w_full()
+                                    .children(position_cells),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(11.2))
+                                    .font(tokens.font(tokens.font_weight_medium))
+                                    .text_color(tokens.text_secondary)
+                                    .child("Tamaño del cuadro"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(6.0))
+                                    .w_full()
+                                    .children(size_buttons),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .pt(px(11.0))
+                    .mt(px(8.0))
+                    .border_t_1()
+                    .border_color(tokens.border)
+                    .child(heading("Texto"))
+                    .child(notification_range_field(
+                        tokens,
+                        "Tamaño del título",
+                        prefs.title_size,
+                        "px",
+                        state.notification_title_slider.clone(),
+                    ))
+                    .child(notification_range_field(
+                        tokens,
+                        "Tamaño del mensaje",
+                        prefs.message_size,
+                        "px",
+                        state.notification_message_slider.clone(),
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(12.0))
+                            .child(
+                                Checkbox::new(
+                                    "notification-uppercase-title",
+                                    prefs.uppercase_title,
+                                )
+                                .label("Título en mayúsculas")
+                                .on_toggle(move |value, window, cx| {
+                                    title_case_handler(
+                                        NotificationPrefChange::UppercaseTitle(value),
+                                        window,
+                                        cx,
+                                    );
+                                })
+                                .render(tokens),
+                            )
+                            .child(
+                                Checkbox::new("notification-bold-title", prefs.bold_title)
+                                    .label("Título en negrita")
+                                    .on_toggle(move |value, window, cx| {
+                                        bold_handler(
+                                            NotificationPrefChange::BoldTitle(value),
+                                            window,
+                                            cx,
+                                        );
+                                    })
+                                    .render(tokens),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .pt(px(11.0))
+                    .mt(px(8.0))
+                    .border_t_1()
+                    .border_color(tokens.border)
+                    .child(heading("Comportamiento"))
+                    .child(notification_range_field(
+                        tokens,
+                        "Duración",
+                        prefs.duration_seconds,
+                        "s",
+                        state.notification_duration_slider.clone(),
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(tokens.text_muted)
+                            .whitespace_normal()
+                            .child("Aplica a los avisos temporales; las descargas siguen visibles hasta terminar."),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .pt(px(11.0))
+                    .mt(px(8.0))
+                    .border_t_1()
+                    .border_color(tokens.border)
+                    .child(heading("Vista previa"))
+                    .child(notification_preview_card(tokens, &prefs))
+                    .child(
+                        div()
+                            .text_size(px(10.1))
+                            .text_color(tokens.text_muted)
+                            .child(format!(
+                                "Se oculta a los {} s",
+                                prefs.duration_seconds.round() as i32
+                            )),
+                    ),
+            );
+    }
+
+    let test_notification = handlers.on_test_notification.clone();
+    let reset_handler = handlers.on_notification_pref.clone();
+    let reset_prefs = state.notification_prefs.clone();
+    root = root.child(
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.0))
+            .pt(px(12.0))
+            .mt(px(12.0))
+            .border_t_1()
+            .border_color(tokens.border)
+            .child(
+                div()
+                    .id("notification-test")
+                    .px(px(10.0))
+                    .py(px(5.0))
+                    .rounded(tokens.radius_sm)
+                    .border_1()
+                    .border_color(tokens.accent_rgb.with_alpha(0.3))
+                    .bg(tokens.accent_rgb.with_alpha(0.08))
+                    .text_size(px(11.2))
+                    .font(tokens.font(tokens.font_weight_medium))
+                    .text_color(tokens.accent)
+                    .cursor_pointer()
+                    .hover(|style| {
+                        style
+                            .bg(tokens.accent_rgb.with_alpha(0.15))
+                            .border_color(tokens.accent)
+                    })
+                    .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                        cx.stop_propagation();
+                        test_notification(window, cx);
+                    })
+                    .child("Probar notificación"),
+            )
+            .child(
+                div()
+                    .id("notification-reset")
+                    .px(px(10.0))
+                    .py(px(5.0))
+                    .rounded(tokens.radius_sm)
+                    .border_1()
+                    .border_color(tokens.border)
+                    .bg(tokens.bg_input)
+                    .text_size(px(11.2))
+                    .font(tokens.font(tokens.font_weight_medium))
+                    .text_color(tokens.text_primary)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(tokens.surface_hover))
+                    .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                        cx.stop_propagation();
+                        reset_prefs
+                            .borrow_mut()
+                            .clone_from(&NotificationPreferences::default());
+                        reset_handler(NotificationPrefChange::Reset, window, cx);
+                    })
+                    .child("Restablecer notificaciones"),
+            ),
+    );
+
+    root.into_any_element()
+}
+
 fn personalize_tab(
     tokens: &Tokens,
     state: &SettingsState,
     handlers: &SettingsHandlers,
 ) -> AnyElement {
+    let notification_height = if state.notification_prefs.borrow().enabled {
+        820.0
+    } else {
+        140.0
+    };
     section_group(
         tokens,
         vec![
@@ -986,13 +1589,8 @@ fn personalize_tab(
                 "Notificaciones",
                 state.sections[12],
                 handlers,
-                58.0,
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(checkbox_row(tokens, state, handlers, "prominent_notifications", "Notificaciones destacadas", false))
-                    .child(hint(tokens, "Avisos grandes y centrados, con títulos en mayúsculas y mensajes fáciles de leer."))
-                    .into_any_element(),
+                notification_height,
+                notification_settings_content(tokens, state, handlers),
             ),
         ],
     )
@@ -1776,6 +2374,73 @@ impl SettingsView {
             );
         }
 
+        let notification_prefs =
+            Rc::new(RefCell::new(notifications::preferences_from_document(doc)));
+        let initial_prefs = notification_prefs.borrow().clone();
+        let title_prefs = notification_prefs.clone();
+        let weak_title = cx.weak_entity();
+        let notification_title_slider = cx.new(|cx| {
+            Slider::new(
+                cx,
+                tokens.clone(),
+                "notification-title-size",
+                initial_prefs.title_size,
+                12.0,
+                24.0,
+                1.0,
+            )
+            .on_change(move |value, _window, cx| {
+                apply_notification_change(
+                    &title_prefs,
+                    NotificationPrefChange::TitleSize(value.round()),
+                    cx,
+                );
+                weak_title.update(cx, |_view, cx| cx.notify()).ok();
+            })
+        });
+        let message_prefs = notification_prefs.clone();
+        let weak_message = cx.weak_entity();
+        let notification_message_slider = cx.new(|cx| {
+            Slider::new(
+                cx,
+                tokens.clone(),
+                "notification-message-size",
+                initial_prefs.message_size,
+                11.0,
+                22.0,
+                1.0,
+            )
+            .on_change(move |value, _window, cx| {
+                apply_notification_change(
+                    &message_prefs,
+                    NotificationPrefChange::MessageSize(value.round()),
+                    cx,
+                );
+                weak_message.update(cx, |_view, cx| cx.notify()).ok();
+            })
+        });
+        let duration_prefs = notification_prefs.clone();
+        let weak_duration = cx.weak_entity();
+        let notification_duration_slider = cx.new(|cx| {
+            Slider::new(
+                cx,
+                tokens.clone(),
+                "notification-duration",
+                initial_prefs.duration_seconds,
+                3.0,
+                30.0,
+                1.0,
+            )
+            .on_change(move |value, _window, cx| {
+                apply_notification_change(
+                    &duration_prefs,
+                    NotificationPrefChange::DurationSeconds(value.round()),
+                    cx,
+                );
+                weak_duration.update(cx, |_view, cx| cx.notify()).ok();
+            })
+        });
+
         let state = SettingsState::new(
             bools,
             language,
@@ -1791,6 +2456,10 @@ impl SettingsView {
             jre_managed,
             jre_vendors,
             jre_cards,
+            notification_prefs,
+            notification_title_slider,
+            notification_message_slider,
+            notification_duration_slider,
         );
         Self {
             tokens,
@@ -2102,6 +2771,35 @@ impl gpui::Render for SettingsView {
                     });
                 })
             },
+            on_notification_pref: {
+                let entity = entity.clone();
+                let prefs = self.state.notification_prefs.clone();
+                Rc::new(move |change, _window, cx| {
+                    apply_notification_change(&prefs, change, cx);
+                    entity.update(cx, |view, cx| {
+                        let snapshot = view.state.notification_prefs.borrow().clone();
+                        view.state
+                            .notification_title_slider
+                            .update(cx, |slider, cx| slider.set_value(snapshot.title_size, cx));
+                        view.state
+                            .notification_message_slider
+                            .update(cx, |slider, cx| slider.set_value(snapshot.message_size, cx));
+                        view.state
+                            .notification_duration_slider
+                            .update(cx, |slider, cx| {
+                                slider.set_value(snapshot.duration_seconds, cx)
+                            });
+                        cx.notify();
+                    });
+                })
+            },
+            on_test_notification: Rc::new(move |_window, cx| {
+                notifications::show_info(
+                    "Así se ven tus avisos",
+                    "Este es un mensaje de prueba. Puedes ajustar la posición, el tamaño y el título desde Personalizar.",
+                );
+                cx.refresh_windows();
+            }),
         };
         render(&self.tokens, &self.state, &handlers, &self.version)
     }

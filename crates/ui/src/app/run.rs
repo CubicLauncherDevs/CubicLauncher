@@ -9,6 +9,7 @@ use gpui_platform::application;
 use crate::assets::Assets;
 use crate::components::drawer::DrawerState;
 use crate::components::input::TextInput;
+use crate::components::notifications::NotificationsView;
 use crate::components::select::{Select, SelectOption};
 use crate::components::textarea::TextArea;
 use crate::layouts::View;
@@ -582,6 +583,8 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             String::new(),
                         )
                     });
+                    let notifications_view =
+                        cx.new(|cx| NotificationsView::new(cx, tokens.clone()));
                     let view = cx.new(|_| CubicApp {
                         view: View::Home,
                         tokens,
@@ -605,6 +608,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         kill_tx: None,
                         last_log: None,
                         drawer: DrawerState::default(),
+                        notifications_view,
                         settings_view: settings_view.clone(),
                         servers_view: servers_view.clone(),
                         worlds_view: worlds_view.clone(),
@@ -678,7 +682,10 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         instance_import: None,
                         instance_import_loading: false,
                         migration_provider: "official".to_string(),
+                        migration_token: String::new(),
+                        migration_scan_generation: 0,
                         migration_rows: Vec::new(),
+                        migration_name_inputs: HashMap::new(),
                         migration_issues: Vec::new(),
                         migration_scanned: false,
                         migration_scanning: false,

@@ -6,15 +6,16 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Anchor, AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, ObjectFit, ParentElement, Render, RenderImage, SharedString,
-    Styled, StyledImage, Window, anchored, deferred, div, img, point, px,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ParentElement, Pixels, Render,
+    RenderImage, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled,
+    StyledImage, Window, anchored, deferred, div, img, point, px,
 };
 
 use super::tag_picker::TagPicker;
 use super::{spinner, svg_icon};
 use crate::components::input::TextInput;
 use crate::components::select::{Select, SelectOption};
-use crate::components::{Modal, PixelsOrPercent};
+use crate::components::{Modal, PixelsOrPercent, Tooltip, TooltipPlacement};
 use crate::services::mosaicary::{
     self, CATALOG_TAGS_MOST, CatalogFilters, CatalogPage, CatalogSkin, MOSAICARY_REPO,
 };
@@ -52,6 +53,10 @@ pub struct SkinCatalogModal {
     images: HashMap<String, Option<Arc<RenderImage>>>,
     requested: HashSet<String>,
     images_epoch: u64,
+    eyes_hint_open: bool,
+    eyes_hint_x: Pixels,
+    eyes_hint_y: Pixels,
+    scroll_accum: f32,
 }
 
 impl SkinCatalogModal {
@@ -249,6 +254,10 @@ impl SkinCatalogModal {
             images: HashMap::new(),
             requested: HashSet::new(),
             images_epoch: 0,
+            eyes_hint_open: false,
+            eyes_hint_x: px(0.0),
+            eyes_hint_y: px(0.0),
+            scroll_accum: 0.0,
         }
     }
 
@@ -295,6 +304,8 @@ impl SkinCatalogModal {
         self.loaded_once = false;
         self.tags_fetched = false;
         self.per_row = 4;
+        self.eyes_hint_open = false;
+        self.scroll_accum = 0.0;
         self.clear_images();
         self.search.update(cx, |input, cx| input.set_value("", cx));
         self.arms_select
@@ -392,6 +403,7 @@ impl SkinCatalogModal {
             return;
         }
         self.per_row = next;
+        self.scroll_accum = 0.0;
         cx.notify();
     }
 
@@ -458,6 +470,7 @@ impl SkinCatalogModal {
 
     fn search(&mut self, cx: &mut Context<Self>) {
         self.typing_generation = self.typing_generation.wrapping_add(1);
+        self.scroll_accum = 0.0;
         self.load(true, cx);
     }
 
@@ -465,6 +478,7 @@ impl SkinCatalogModal {
         if !reset && (self.searching || self.loading_more) {
             return;
         }
+        self.scroll_accum = 0.0;
         let mine = self.generation.wrapping_add(1);
         self.generation = mine;
         let asked = self.filters.clone();
@@ -506,6 +520,7 @@ impl SkinCatalogModal {
                 }
                 view.searching = false;
                 view.loading_more = false;
+                view.scroll_accum = 0.0;
                 match result {
                     Ok(page_result) => {
                         let CatalogPage { skins, page, pages } = page_result;
@@ -608,6 +623,21 @@ impl Render for SkinCatalogModal {
             .title("Catálogo de skins")
             .width(PixelsOrPercent::Pixels(px(760.0)))
             .scroll_body(true)
+            .on_body_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                let delta = match event.delta {
+                    ScrollDelta::Pixels(delta) => f32::from(delta.y),
+                    ScrollDelta::Lines(delta) => delta.y * 20.0,
+                };
+                this.scroll_accum = (this.scroll_accum - delta).max(0.0);
+                if this.scroll_accum >= 360.0
+                    && this.page < this.pages
+                    && !this.searching
+                    && !this.loading_more
+                    && !this.failed
+                {
+                    this.load(false, cx);
+                }
+            }))
             .on_close(move |_window, cx| {
                 weak_close
                     .update(cx, |view, cx| view.set_open(false, cx))
@@ -706,6 +736,7 @@ impl Render for SkinCatalogModal {
                     .child(filter_label("Ojos"))
                     .child(
                         div()
+                            .id("catalog-eyes-hint")
                             .flex()
                             .items_center()
                             .justify_center()
@@ -715,7 +746,24 @@ impl Render for SkinCatalogModal {
                             .rounded_full()
                             .text_size(px(7.7))
                             .text_color(tokens.text_secondary)
-                            .child("?"),
+                            .cursor_pointer()
+                            .child("?")
+                            .on_mouse_move(cx.listener(
+                                |this, event: &MouseMoveEvent, _window, cx| {
+                                    if !this.eyes_hint_open {
+                                        this.eyes_hint_open = true;
+                                        this.eyes_hint_x = event.position.x;
+                                        this.eyes_hint_y = event.position.y;
+                                        cx.notify();
+                                    }
+                                },
+                            ))
+                            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                                if !*hovered && this.eyes_hint_open {
+                                    this.eyes_hint_open = false;
+                                    cx.notify();
+                                }
+                            })),
                     ),
             )
             .child(self.eyes_select.clone());
@@ -758,6 +806,7 @@ impl Render for SkinCatalogModal {
         let has_more = self.page < self.pages;
         let more_failed = self.failed && !self.skins.is_empty();
         let mut body = div()
+            .id("catalog-scroll")
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -856,6 +905,7 @@ impl Render for SkinCatalogModal {
                     };
                     let pick_skin = skin.clone();
                     let page_url = skin.page.clone();
+                    let group = SharedString::from(format!("catalog-card-{}", skin.id));
                     let mut pick = div()
                         .id(SharedString::from(format!("catalog-pick-{}", skin.id)))
                         .flex()
@@ -933,6 +983,8 @@ impl Render for SkinCatalogModal {
                         .rounded(tokens.radius_sm)
                         .text_color(tokens.text_primary)
                         .cursor_pointer()
+                        .opacity(0.0)
+                        .group_hover(group.clone(), |style| style.opacity(1.0))
                         .hover(|style| style.bg(tokens.surface_hover))
                         .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
                             cx.stop_propagation();
@@ -944,6 +996,8 @@ impl Render for SkinCatalogModal {
                             tokens.text_primary,
                         ));
                     div()
+                        .id(group.clone())
+                        .group(group)
                         .flex()
                         .flex_col()
                         .relative()
@@ -994,39 +1048,30 @@ impl Render for SkinCatalogModal {
                         .child(retry),
                 );
             } else if has_more {
-                let mut more = div()
+                let more = div()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .gap(px(6.0))
                     .min_h(px(24.0))
                     .pt(px(4.0))
-                    .w_full();
-                if self.loading_more {
-                    more = more.child(spinner(tokens.text_secondary, 16.0));
-                } else {
-                    more = more.child(
-                        div()
-                            .id("catalog-load-more")
-                            .text_size(px(10.5))
-                            .text_color(tokens.accent)
-                            .cursor_pointer()
-                            .hover(|style| style.text_color(tokens.accent_hover))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
-                                    cx.stop_propagation();
-                                    this.load(false, cx);
-                                }),
-                            )
-                            .child("Cargar más"),
-                    );
-                }
+                    .w_full()
+                    .when(self.loading_more, |this| {
+                        this.child(spinner(tokens.accent, 16.0))
+                    });
                 body = body.child(more);
             }
         }
 
         let overlay = modal.render(&tokens, body, None, None);
+        let app: &App = cx;
+        let tooltip = Tooltip::new(
+            "catalog-eyes-tooltip",
+            "Se mueven y parpadean con el paquete de recursos Fresh Moves",
+        )
+        .open(self.eyes_hint_open)
+        .at(self.eyes_hint_x, self.eyes_hint_y)
+        .placement(TooltipPlacement::Bottom)
+        .render(&tokens, window, app);
         div()
             .child(
                 deferred(
@@ -1038,6 +1083,7 @@ impl Render for SkinCatalogModal {
                 )
                 .with_priority(400),
             )
+            .child(tooltip)
             .into_any_element()
     }
 }

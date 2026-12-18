@@ -58,6 +58,12 @@ pub struct MigrationRow {
     pub shared_directory: bool,
 }
 
+impl MigrationRow {
+    pub fn is_selectable(&self) -> bool {
+        self.error.is_none() && self.mc_version.is_some()
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct MigrationProgress {
     pub index: usize,
@@ -137,7 +143,10 @@ pub struct CreateInstanceState<'a> {
     pub instance_name_valid: bool,
     pub instance_import_loading: bool,
     pub migration_provider: &'a str,
+    pub migration_token_present: bool,
+    pub migration_names_valid: bool,
     pub migration_rows: &'a [MigrationRow],
+    pub migration_name_inputs: &'a std::collections::HashMap<String, Entity<TextInput>>,
     pub migration_issues: &'a [String],
     pub migration_scanned: bool,
     pub migration_scanning: bool,
@@ -1806,6 +1815,16 @@ fn render_migration(
         );
     }
 
+    if let Some(error) = state.error {
+        section = section.child(
+            div()
+                .text_size(tokens.font_size_sm)
+                .text_color(tokens.error)
+                .whitespace_normal()
+                .child(error.to_string()),
+        );
+    }
+
     let issues = state.migration_issues.iter().map(|issue| {
         div()
             .text_size(tokens.font_size_sm)
@@ -1919,18 +1938,22 @@ fn render_migration(
                 "{selected_count} de {total_count} instancias seleccionadas"
             ))
             .child(
-                secondary_button(tokens, "migration-toggle-all", busy)
-                    .child("Seleccionar / desmarcar todas")
-                    .when(!busy, move |this| {
-                        this.on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-                            cx.stop_propagation();
-                            toggle_all(window, cx);
-                        })
-                    }),
+                secondary_button(
+                    tokens,
+                    "migration-toggle-all",
+                    busy || !state.migration_token_present,
+                )
+                .child("Seleccionar / desmarcar todas")
+                .when(!busy && state.migration_token_present, move |this| {
+                    this.on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                        cx.stop_propagation();
+                        toggle_all(window, cx);
+                    })
+                }),
             );
 
         let candidates = state.migration_rows.iter().map(|row| {
-            let row_disabled = busy || row.error.is_some();
+            let row_disabled = busy || !row.is_selectable() || !state.migration_token_present;
             let toggle = handlers.on_migrate_toggle.clone();
             let row_id = row.id.clone();
             let mut card = div()
@@ -2054,26 +2077,15 @@ fn render_migration(
                         .child(error.clone()),
                 );
             } else if row.selected {
-                card = card
-                    .child(
-                        div()
-                            .text_size(tokens.font_size_label)
-                            .text_color(tokens.text_secondary)
-                            .child("Nombre en CubicLauncher"),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .px(tokens.control_padding_x)
-                            .py(tokens.control_padding_y)
-                            .rounded(tokens.radius_sm)
-                            .border_1()
-                            .border_color(tokens.border)
-                            .bg(tokens.bg_input)
-                            .text_size(px(11.5))
-                            .text_color(tokens.text_primary)
-                            .child(row.target_name.clone()),
-                    );
+                card = card.child(
+                    div()
+                        .text_size(tokens.font_size_label)
+                        .text_color(tokens.text_secondary)
+                        .child("Nombre en CubicLauncher"),
+                );
+                if let Some(input) = state.migration_name_inputs.get(&row.id) {
+                    card = card.child(input.clone());
+                }
             }
             card.into_any_element()
         });
@@ -2161,7 +2173,7 @@ fn render_migration(
         } else {
             let import = handlers.on_migrate_import.clone();
             let can_import = state.migration_can_import && !busy && selected_count > 0;
-            if selected_count > 0 && !state.migration_can_import {
+            if selected_count > 0 && !state.migration_names_valid {
                 section = section.child(
                     div()
                         .text_size(tokens.font_size_sm)
@@ -2191,16 +2203,6 @@ fn render_migration(
                 .text_size(tokens.font_size_sm)
                 .text_color(tokens.text_secondary)
                 .child("No se encontraron instancias. Prueba seleccionando la carpeta de tu launcher manualmente."),
-        );
-    }
-
-    if let Some(error) = state.error {
-        section = section.child(
-            div()
-                .text_size(tokens.font_size_sm)
-                .text_color(tokens.error)
-                .whitespace_normal()
-                .child(error.to_string()),
         );
     }
 

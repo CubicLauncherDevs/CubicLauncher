@@ -1,14 +1,19 @@
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    App, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ObjectFit, ParentElement, Render, RenderImage, ScrollDelta, ScrollEvent,
     SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px,
 };
 
+use super::fresh_eyes::{
+    EYE_GAP_LEAST, EYE_GAP_MORE, EYE_STEPS, EYES_AT_REST, EyesPose, EyesRng, LiveEyes,
+    eye_patches_of, move_of, pose_at, pose_key_of, read_eye_copy,
+};
 use super::spinner;
 use super::texture::{self, SkinModel, Texture, TextureSource};
 use crate::services::tasks;
@@ -58,6 +63,8 @@ pub struct CubViewProps {
     pub interactive: bool,
     pub quality: ViewerQuality,
     pub rotate: bool,
+    pub eyes: bool,
+    pub on_eyes_found: Option<Rc<dyn Fn(bool, &mut App)>>,
 }
 
 pub struct CubView {
@@ -74,6 +81,10 @@ pub struct CubView {
     render_in_flight: bool,
     pending_render: bool,
     anim_generation: u64,
+    eyes_generation: u64,
+    live_eyes: Option<LiveEyes>,
+    eyes_pose: EyesPose,
+    eyes_reported: Option<bool>,
     yaw: f32,
     pitch: f32,
     distance: f32,
@@ -100,6 +111,8 @@ impl CubView {
                 interactive: true,
                 quality: ViewerQuality::High,
                 rotate: true,
+                eyes: false,
+                on_eyes_found: None,
             },
             skin_tex: None,
             cape_tex: None,
@@ -111,6 +124,10 @@ impl CubView {
             render_in_flight: false,
             pending_render: false,
             anim_generation: 0,
+            eyes_generation: 0,
+            live_eyes: None,
+            eyes_pose: EYES_AT_REST,
+            eyes_reported: None,
             yaw: 0.0,
             pitch: 0.0,
             distance: DEFAULT_DISTANCE,
@@ -129,8 +146,9 @@ impl CubView {
             reload || props.skin != self.props.skin || props.cape != self.props.cape;
         let model_changed = props.model != self.props.model;
         let quality_changed = props.quality != self.props.quality;
-        let animation_changed =
-            props.animated != self.props.animated || props.rotate != self.props.rotate;
+        let animation_changed = props.animated != self.props.animated;
+        let rotate_changed = props.rotate != self.props.rotate;
+        let eyes_changed = props.eyes != self.props.eyes;
         self.props = props;
         if source_changed {
             self.start_load(cx);
@@ -138,8 +156,18 @@ impl CubView {
             self.request_render(cx);
             if animation_changed {
                 self.restart_animation(cx);
+                self.restart_eyes(cx);
             }
-        } else if animation_changed {
+        } else if animation_changed || eyes_changed {
+            if animation_changed {
+                self.restart_animation(cx);
+            }
+            if !self.props.eyes || !self.props.animated {
+                self.stop_eyes_pose(cx);
+            } else {
+                self.restart_eyes(cx);
+            }
+        } else if rotate_changed {
             self.restart_animation(cx);
         }
         cx.notify();
@@ -149,6 +177,7 @@ impl CubView {
         self.source_generation = self.source_generation.wrapping_add(1);
         self.render_generation = self.render_generation.wrapping_add(1);
         self.anim_generation = self.anim_generation.wrapping_add(1);
+        self.eyes_generation = self.eyes_generation.wrapping_add(1);
         self.props.skin = None;
         self.props.cape = None;
         self.skin_tex = None;
@@ -158,20 +187,53 @@ impl CubView {
         self.error = None;
         self.render_in_flight = false;
         self.pending_render = false;
+        self.live_eyes = None;
+        self.eyes_pose = EYES_AT_REST;
+        self.eyes_reported = None;
         self.idle = false;
         cx.notify();
+    }
+
+    fn report_eyes(&mut self, found: bool, cx: &mut Context<Self>) {
+        if self.eyes_reported == Some(found) {
+            return;
+        }
+        self.eyes_reported = Some(found);
+        if let Some(callback) = self.props.on_eyes_found.clone() {
+            cx.defer(move |cx| callback(found, cx));
+        }
+    }
+
+    fn set_live_eyes(&mut self, live_eyes: Option<LiveEyes>, cx: &mut Context<Self>) {
+        self.eyes_generation = self.eyes_generation.wrapping_add(1);
+        let found = live_eyes.is_some();
+        self.live_eyes = live_eyes;
+        self.eyes_pose = EYES_AT_REST;
+        self.report_eyes(found, cx);
+    }
+
+    fn stop_eyes_pose(&mut self, cx: &mut Context<Self>) {
+        self.eyes_generation = self.eyes_generation.wrapping_add(1);
+        if self.eyes_pose != EYES_AT_REST {
+            self.eyes_pose = EYES_AT_REST;
+            self.request_render(cx);
+        }
     }
 
     fn start_load(&mut self, cx: &mut Context<Self>) {
         self.source_generation = self.source_generation.wrapping_add(1);
         let token = self.source_generation;
         self.anim_generation = self.anim_generation.wrapping_add(1);
+        self.eyes_generation = self.eyes_generation.wrapping_add(1);
+        self.live_eyes = None;
+        self.eyes_pose = EYES_AT_REST;
         self.error = None;
         self.skin_tex = None;
         self.cape_tex = None;
         let Some(skin_source) = self.props.skin.clone() else {
             self.frame = None;
             self.loading = false;
+            self.report_eyes(false, cx);
             cx.notify();
             return;
         };
@@ -199,16 +261,20 @@ impl CubView {
                 view.loading = false;
                 match result {
                     Ok((skin, cape)) => {
+                        let live = read_eye_copy(&skin.rgba, skin.width, skin.height);
                         view.skin_tex = Some(skin);
                         view.cape_tex = cape;
                         view.error = None;
+                        view.set_live_eyes(live, cx);
                         view.request_render(cx);
                         view.restart_animation(cx);
+                        view.restart_eyes(cx);
                     }
                     Err(error) => {
                         view.skin_tex = None;
                         view.cape_tex = None;
                         view.frame = None;
+                        view.set_live_eyes(None, cx);
                         view.error = Some(error);
                     }
                 }
@@ -238,6 +304,11 @@ impl CubView {
         let yaw = self.yaw + self.sway_offset();
         let pitch = self.pitch;
         let distance = self.distance;
+        let eyes = if self.props.eyes && self.props.animated {
+            self.live_eyes.clone().map(|live| (live, self.eyes_pose))
+        } else {
+            None
+        };
         let handle = tasks::spawn_blocking(move || {
             let (output_size, supersample) = match quality {
                 ViewerQuality::High => (HIGH_OUTPUT, HIGH_SUPERSAMPLE),
@@ -252,6 +323,7 @@ impl CubView {
                 distance,
                 output_size,
                 supersample,
+                eyes: eyes.as_ref().map(|(live, pose)| (live, *pose)),
             })
         });
         cx.spawn(async move |this, cx| {
@@ -314,6 +386,11 @@ impl CubView {
                         }
                         if view.last_activity.elapsed() >= IDLE_DURATION && !view.dragging {
                             view.idle = true;
+                            view.eyes_generation = view.eyes_generation.wrapping_add(1);
+                            if view.eyes_pose != EYES_AT_REST {
+                                view.eyes_pose = EYES_AT_REST;
+                                view.request_render(cx);
+                            }
                             return false;
                         }
                         let now = Instant::now();
@@ -341,11 +418,93 @@ impl CubView {
         .detach();
     }
 
+    fn restart_eyes(&mut self, cx: &mut Context<Self>) {
+        self.eyes_generation = self.eyes_generation.wrapping_add(1);
+        let token = self.eyes_generation;
+        if !self.props.animated || !self.props.eyes || self.skin_tex.is_none() {
+            return;
+        }
+        let Some(rows) = self.live_eyes.as_ref().map(|eyes| eyes.rows.len()) else {
+            return;
+        };
+        if rows == 0 {
+            return;
+        }
+        let seed = (SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos() as u64)
+            .unwrap_or(0))
+            ^ token.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut rng = EyesRng::new(seed);
+        cx.spawn(async move |this, cx| {
+            loop {
+                let gap = EYE_GAP_LEAST + rng.next_f32() * EYE_GAP_MORE;
+                cx.background_executor()
+                    .timer(Duration::from_millis(gap as u64))
+                    .await;
+                let active_rows = this
+                    .update(cx, |view, _cx| {
+                        if view.eyes_generation != token
+                            || view.idle
+                            || !view.props.eyes
+                            || !view.props.animated
+                        {
+                            return None;
+                        }
+                        view.live_eyes.as_ref().map(|eyes| eyes.rows.len())
+                    })
+                    .ok()
+                    .flatten();
+                let Some(rows) = active_rows else {
+                    break;
+                };
+                let keys = move_of(rows, || rng.next_f32());
+                let end = keys.last().map(|key| key.at).unwrap_or(0.0);
+                let start = Instant::now();
+                loop {
+                    let time = start.elapsed().as_secs_f32() * 1000.0;
+                    let pose = pose_at(&keys, time.min(end));
+                    let keep = this
+                        .update(cx, |view, cx| {
+                            if view.eyes_generation != token
+                                || view.idle
+                                || !view.props.eyes
+                                || !view.props.animated
+                            {
+                                return false;
+                            }
+                            let Some(rows) = view.live_eyes.as_ref().map(|eyes| eyes.rows.len())
+                            else {
+                                return false;
+                            };
+                            if pose_key_of(view.eyes_pose, rows) != pose_key_of(pose, rows) {
+                                view.eyes_pose = pose;
+                                view.request_render(cx);
+                            }
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep {
+                        return;
+                    }
+                    if time >= end {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(16))
+                        .await;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn wake(&mut self, cx: &mut Context<Self>) {
         self.last_activity = Instant::now();
         if self.idle {
             self.idle = false;
             self.restart_animation(cx);
+            self.restart_eyes(cx);
         }
     }
 }
@@ -1124,6 +1283,56 @@ struct FrameRequest<'a> {
     distance: f32,
     output_size: u32,
     supersample: u32,
+    eyes: Option<(&'a LiveEyes, EyesPose)>,
+}
+
+fn eyes_texture(skin: &Texture, eyes: &LiveEyes, pose: EyesPose) -> Texture {
+    let factor = EYE_STEPS;
+    let width = skin.width * factor;
+    let height = skin.height * factor;
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
+    for y in 0..skin.height {
+        for x in 0..skin.width {
+            let src = ((y * skin.width + x) * 4) as usize;
+            let pixel = [
+                skin.rgba[src],
+                skin.rgba[src + 1],
+                skin.rgba[src + 2],
+                skin.rgba[src + 3],
+            ];
+            for sy in 0..factor {
+                for sx in 0..factor {
+                    let dst = (((y * factor + sy) * width + (x * factor + sx)) * 4) as usize;
+                    rgba[dst..dst + 4].copy_from_slice(&pixel);
+                }
+            }
+        }
+    }
+    let scale = factor as f32;
+    let round = |value: f32| (value + 0.5).floor() as i32;
+    for patch in eye_patches_of(eyes, pose) {
+        let x0 = round((8.0 + patch.x) * scale);
+        let y0 = round((8.0 + patch.y) * scale);
+        let x1 = round((8.0 + patch.x + patch.w) * scale);
+        let y1 = round((8.0 + patch.y + patch.h) * scale);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+                    continue;
+                }
+                let index = ((y as u32 * width + x as u32) * 4) as usize;
+                rgba[index] = patch.colour[0];
+                rgba[index + 1] = patch.colour[1];
+                rgba[index + 2] = patch.colour[2];
+                rgba[index + 3] = 255;
+            }
+        }
+    }
+    Texture {
+        width,
+        height,
+        rgba,
+    }
 }
 
 fn render_frame(request: &FrameRequest<'_>) -> (Vec<u8>, u32) {
@@ -1136,10 +1345,17 @@ fn render_frame(request: &FrameRequest<'_>) -> (Vec<u8>, u32) {
         distance,
         output_size,
         supersample,
+        eyes,
     } = *request;
     if skin.width == 0 || skin.height == 0 || output_size == 0 || supersample == 0 {
         return (Vec::new(), output_size);
     }
+    let painted_skin = eyes.and_then(|(live, pose)| {
+        let rows = live.rows.len();
+        (pose_key_of(pose, rows) != pose_key_of(EYES_AT_REST, rows))
+            .then(|| eyes_texture(skin, live, pose))
+    });
+    let skin = painted_skin.as_ref().unwrap_or(skin);
     let internal_size = output_size * supersample;
     let mut framebuffer = vec![0u8; (internal_size * internal_size * 4) as usize];
     let mut zbuffer = vec![f32::MAX; (internal_size * internal_size) as usize];

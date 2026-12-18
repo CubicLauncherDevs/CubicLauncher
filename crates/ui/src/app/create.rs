@@ -1,15 +1,19 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
-use gpui::Context;
+use gpui::{AppContext, Context};
 
+use crate::components::input::TextInput;
 use crate::components::select::SelectOption;
 use crate::services::curseforge;
+use crate::services::migration;
 use crate::services::modpack;
 use crate::services::modrinth;
 use crate::services::versions::{self, McVersion};
-use crate::views::create_instance::{InstanceImportData, LocalPackInfo};
+use crate::views::create_instance::{
+    InstanceImportData, LocalPackInfo, MigrationProgress, MigrationResultItem, MigrationRow,
+};
 
 use super::CubicApp;
 use super::sort_instances;
@@ -66,16 +70,8 @@ impl CubicApp {
         self.instance_import_name_value.clear();
         self.instance_import = None;
         self.instance_import_loading = false;
+        self.reset_migration_session();
         self.migration_provider = "official".to_string();
-        self.migration_rows.clear();
-        self.migration_issues.clear();
-        self.migration_scanned = false;
-        self.migration_scanning = false;
-        self.migration_importing = false;
-        self.migration_cancelling = false;
-        self.migration_location = None;
-        self.migration_progress = None;
-        self.migration_results.clear();
         self.create_name
             .update(cx, |input, cx| input.set_value("", cx));
         self.modrinth_query
@@ -131,12 +127,36 @@ impl CubicApp {
             || self.migration_importing
     }
 
+    fn release_migration_preview(&mut self) {
+        if !self.migration_token.is_empty() {
+            migration::cancel(&self.migration_token);
+            self.migration_token.clear();
+        }
+    }
+
+    fn reset_migration_session(&mut self) {
+        self.release_migration_preview();
+        self.migration_scan_generation = self.migration_scan_generation.wrapping_add(1);
+        self.migration_rows.clear();
+        self.migration_name_inputs.clear();
+        self.migration_issues.clear();
+        self.migration_scanned = false;
+        self.migration_scanning = false;
+        self.migration_importing = false;
+        self.migration_cancelling = false;
+        self.migration_location = None;
+        self.migration_progress = None;
+        self.migration_results.clear();
+        self.create_error = None;
+    }
+
     pub(super) fn close_create_modal(&mut self, cx: &mut Context<Self>) {
         if self.create_modal_busy() {
             return;
         }
         self.create_modal_open = false;
         self.create_error = None;
+        self.reset_migration_session();
         self.create_icon_picker_open = false;
         self.modrinth_request_id = self.modrinth_request_id.wrapping_add(1);
         self.curseforge_request_id = self.curseforge_request_id.wrapping_add(1);
@@ -154,6 +174,9 @@ impl CubicApp {
     pub(super) fn select_create_mode(&mut self, mode: String, cx: &mut Context<Self>) {
         if self.create_modal_busy() && mode != self.create_mode {
             return;
+        }
+        if self.create_mode == "migration" && mode != "migration" && !self.migration_importing {
+            self.reset_migration_session();
         }
         match mode.as_str() {
             "manual" => self.create_tab = "manual".to_string(),
@@ -1530,36 +1553,190 @@ impl CubicApp {
         cx.notify();
     }
 
+    pub(super) fn migration_names_valid(&self) -> bool {
+        let mut used: HashSet<String> = self.instances.iter().map(|i| i.name.clone()).collect();
+        let mut count = 0;
+        for row in self.migration_rows.iter().filter(|row| row.selected) {
+            count += 1;
+            let trimmed = row.target_name.trim();
+            if crate::services::instances::validate_instance_name(trimmed).is_err()
+                || !used.insert(trimmed.to_string())
+            {
+                return false;
+            }
+        }
+        count > 0
+    }
+
+    pub(super) fn migration_can_import(&self) -> bool {
+        !self.migration_token.is_empty()
+            && !self.migration_scanning
+            && !self.migration_importing
+            && self.migration_names_valid()
+    }
+
+    fn apply_migration_progress(&mut self, progress: migration::Progress) {
+        let name = self
+            .migration_rows
+            .iter()
+            .find(|row| row.id == progress.id)
+            .map(|row| row.target_name.clone())
+            .unwrap_or_default();
+        let percent = if progress.total > 0 {
+            ((progress.copied as f64 / progress.total as f64) * 100.0)
+                .round()
+                .min(100.0) as u8
+        } else {
+            0
+        };
+        self.migration_progress = Some(MigrationProgress {
+            index: progress.index,
+            count: progress.count,
+            name,
+            phase: progress.phase.to_string(),
+            percent,
+            file: (!progress.file.is_empty()).then_some(progress.file),
+        });
+    }
+
+    fn apply_migration_scan(&mut self, scan: migration::Scan, cx: &mut Context<Self>) {
+        let migration::Scan {
+            token,
+            candidates,
+            issues,
+        } = scan;
+        self.migration_token = token;
+        self.migration_issues = issues;
+        let existing: Vec<String> = self.instances.iter().map(|i| i.name.clone()).collect();
+        let names: Vec<String> = candidates
+            .iter()
+            .map(|candidate| candidate.suggested_name.clone())
+            .collect();
+        let suggestions = suggest_migration_names(&names, &existing, "Importada");
+        let tokens = self.tokens.clone();
+        let weak = cx.entity().downgrade();
+        self.migration_rows.clear();
+        self.migration_name_inputs.clear();
+        for (candidate, suggested) in candidates.into_iter().zip(suggestions) {
+            let (mc_version, loader, loader_version) = match candidate.version.as_ref() {
+                Some(version) => (
+                    Some(version.mc_version.clone()),
+                    Some(version.loader.name().to_string()),
+                    version.loader.version().map(str::to_string),
+                ),
+                None => (None, None, None),
+            };
+            let row = MigrationRow {
+                id: candidate.id.clone(),
+                name: candidate.name,
+                mc_version,
+                loader,
+                loader_version,
+                source: candidate.source.to_string_lossy().into_owned(),
+                selected: candidate.error.is_none() && candidate.version.is_some(),
+                target_name: suggested.clone(),
+                error: candidate.error,
+                reinstalls_components: candidate.reinstalls_components,
+                shared_directory: candidate.shared_directory,
+            };
+            let row_id = row.id.clone();
+            let input_id = row_id.clone();
+            let change_id = row_id.clone();
+            let weak = weak.clone();
+            let input = cx.new(|cx| {
+                TextInput::new(
+                    cx,
+                    tokens.clone(),
+                    format!("migration-name-{input_id}"),
+                    "",
+                    suggested,
+                )
+                .dense()
+                .on_change(move |value, _window, app| {
+                    let truncated: String = value
+                        .chars()
+                        .take(crate::services::instances::MAX_INSTANCE_NAME_LEN)
+                        .collect();
+                    if let Some(entity) = weak.upgrade() {
+                        entity.update(app, |app, cx| {
+                            let input_handle = app.migration_name_inputs.get(&change_id).cloned();
+                            let needs_update = input_handle
+                                .as_ref()
+                                .is_some_and(|input| input.read(cx).value() != truncated.as_str());
+                            if let Some(row) = app
+                                .migration_rows
+                                .iter_mut()
+                                .find(|row| row.id == change_id)
+                            {
+                                row.target_name = truncated.clone();
+                            }
+                            if needs_update && let Some(input_handle) = input_handle {
+                                cx.defer(move |cx| {
+                                    input_handle
+                                        .update(cx, |input, cx| input.set_value(truncated, cx));
+                                });
+                            }
+                            cx.notify();
+                        });
+                    }
+                })
+            });
+            self.migration_name_inputs.insert(row_id, input);
+            self.migration_rows.push(row);
+        }
+        cx.notify();
+    }
+
     pub(super) fn select_migration_provider(&mut self, provider: String, cx: &mut Context<Self>) {
         if self.migration_importing || self.migration_scanning {
             return;
         }
         self.migration_provider = provider;
-        self.migration_rows.clear();
-        self.migration_issues.clear();
-        self.migration_results.clear();
-        self.migration_scanned = false;
-        self.migration_location = None;
+        self.reset_migration_session();
         cx.notify();
     }
 
     pub(super) fn scan_migration_provider(&mut self, cx: &mut Context<Self>) {
+        self.start_migration_scan(None, cx);
+    }
+
+    fn start_migration_scan(&mut self, root: Option<String>, cx: &mut Context<Self>) {
         if self.migration_scanning || self.migration_importing {
             return;
         }
+        self.release_migration_preview();
+        self.migration_scan_generation = self.migration_scan_generation.wrapping_add(1);
+        let generation = self.migration_scan_generation;
         self.migration_scanning = true;
         self.migration_scanned = false;
         self.migration_rows.clear();
+        self.migration_name_inputs.clear();
         self.migration_issues.clear();
         self.migration_results.clear();
+        self.create_error = None;
+        self.migration_progress = None;
+        self.migration_location = root.clone();
         cx.notify();
+        let provider = migration::Provider::from_id(&self.migration_provider)
+            .unwrap_or(migration::Provider::Official);
+        let handle =
+            crate::services::tasks::spawn(async move { migration::scan(provider, root).await });
         cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(120))
-                .await;
+            let result = handle.await;
             this.update(cx, |app, cx| {
+                if generation != app.migration_scan_generation || !app.create_modal_open {
+                    if let Ok(Ok(scan)) = result {
+                        migration::cancel(&scan.token);
+                    }
+                    return;
+                }
                 app.migration_scanning = false;
                 app.migration_scanned = true;
+                match result {
+                    Ok(Ok(scan)) => app.apply_migration_scan(scan, cx),
+                    Ok(Err(error)) => app.create_error = Some(error),
+                    Err(error) => app.create_error = Some(error.to_string()),
+                }
                 cx.notify();
             })
             .ok();
@@ -1573,17 +1750,17 @@ impl CubicApp {
         }
         let handle = crate::services::tasks::spawn_blocking(move || {
             rfd::FileDialog::new()
+                .set_title("Elegir carpeta")
                 .pick_folder()
                 .map(|path| path.to_string_lossy().to_string())
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Some(path)) = handle.await {
                 this.update(cx, |app, cx| {
-                    app.migration_location = Some(path);
-                    app.migration_scanned = true;
-                    app.migration_rows.clear();
-                    app.migration_issues.clear();
-                    cx.notify();
+                    if app.create_modal_open && !app.migration_importing && !app.migration_scanning
+                    {
+                        app.start_migration_scan(Some(path), cx);
+                    }
                 })
                 .ok();
             }
@@ -1592,33 +1769,139 @@ impl CubicApp {
     }
 
     pub(super) fn toggle_migration_row(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.migration_scanning || self.migration_importing || self.migration_token.is_empty() {
+            return;
+        }
         if let Some(row) = self.migration_rows.iter_mut().find(|row| row.id == id) {
+            if !row.is_selectable() {
+                return;
+            }
             row.selected = !row.selected;
             cx.notify();
         }
     }
 
     pub(super) fn toggle_all_migration_rows(&mut self, cx: &mut Context<Self>) {
-        let all_selected = self.migration_rows.iter().all(|row| row.selected);
+        if self.migration_scanning || self.migration_importing || self.migration_token.is_empty() {
+            return;
+        }
+        let all_selected = self
+            .migration_rows
+            .iter()
+            .all(|row| !row.is_selectable() || row.selected);
         for row in &mut self.migration_rows {
-            row.selected = !all_selected && row.error.is_none();
+            row.selected = !all_selected && row.is_selectable();
         }
         cx.notify();
     }
 
     pub(super) fn import_migration_rows(&mut self, cx: &mut Context<Self>) {
-        if self.migration_importing || self.migration_rows.is_empty() {
+        if !self.migration_can_import() {
             return;
         }
+        let selections: Vec<migration::Selection> = self
+            .migration_rows
+            .iter()
+            .filter(|row| row.selected)
+            .map(|row| migration::Selection {
+                id: row.id.clone(),
+                name: row.target_name.trim().to_string(),
+            })
+            .collect();
+        if selections.is_empty() {
+            return;
+        }
+        let token = self.migration_token.clone();
+        self.migration_importing = true;
+        self.migration_cancelling = false;
+        self.create_error = None;
         self.migration_results.clear();
+        for input in self.migration_name_inputs.values() {
+            input.update(cx, |input, cx| input.set_disabled(true, cx));
+        }
+        cx.notify();
+        let (progress_tx, mut progress_rx) =
+            tokio::sync::mpsc::unbounded_channel::<migration::Progress>();
+        let token_for_task = token.clone();
+        let mut handle = crate::services::tasks::spawn(async move {
+            migration::migrate(token_for_task, selections, move |progress| {
+                let _ = progress_tx.send(progress);
+            })
+            .await
+        });
+        cx.spawn(async move |this, cx| {
+            let mut rx_open = true;
+            let result = loop {
+                tokio::select! {
+                    progress = progress_rx.recv(), if rx_open => {
+                        match progress {
+                            Some(progress) => {
+                                this.update(cx, |app, cx| {
+                                    if !app.migration_importing || app.migration_token != token {
+                                        return;
+                                    }
+                                    app.apply_migration_progress(progress);
+                                    cx.notify();
+                                })
+                                .ok();
+                            }
+                            None => rx_open = false,
+                        }
+                    }
+                    result = &mut handle => break result,
+                }
+            };
+            this.update(cx, |app, cx| {
+                app.migration_importing = false;
+                app.migration_cancelling = false;
+                app.release_migration_preview();
+                for input in app.migration_name_inputs.values() {
+                    input.update(cx, |input, cx| input.set_disabled(true, cx));
+                }
+                match result {
+                    Ok(Ok(items)) => {
+                        app.migration_results = items
+                            .into_iter()
+                            .map(|item| MigrationResultItem {
+                                id: item.id,
+                                name: item.name,
+                                status: item.status.to_string(),
+                                error: item.error,
+                            })
+                            .collect();
+                        app.migration_progress = None;
+                        app.refresh_instances(cx);
+                    }
+                    Ok(Err(error)) => {
+                        app.create_error = Some(error);
+                        app.migration_progress = None;
+                    }
+                    Err(error) => {
+                        app.create_error = Some(error.to_string());
+                        app.migration_progress = None;
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn cancel_migration(&mut self, cx: &mut Context<Self>) {
+        if !self.migration_importing || self.migration_token.is_empty() || self.migration_cancelling
+        {
+            return;
+        }
+        migration::cancel(&self.migration_token);
+        self.migration_cancelling = true;
         cx.notify();
     }
 
     pub(super) fn finish_migration(&mut self, cx: &mut Context<Self>) {
-        self.migration_results.clear();
-        self.migration_rows.clear();
-        self.migration_scanned = false;
+        self.reset_migration_session();
         self.create_mode = "choose".to_string();
+        self.create_modal_open = false;
         cx.notify();
     }
 
@@ -1719,4 +2002,31 @@ impl CubicApp {
         })
         .detach();
     }
+}
+
+fn suggest_migration_names(names: &[String], existing: &[String], fallback: &str) -> Vec<String> {
+    let mut used: HashSet<String> = existing.iter().cloned().collect();
+    let max_len = crate::services::instances::MAX_INSTANCE_NAME_LEN;
+    names
+        .iter()
+        .map(|name| {
+            let trimmed = name.trim();
+            let base = if trimmed.is_empty() {
+                fallback.to_string()
+            } else {
+                trimmed.chars().take(max_len).collect::<String>()
+            };
+            let mut candidate = base.clone();
+            let mut index = 2;
+            while used.contains(&candidate) {
+                let suffix = format!(" ({index})");
+                index += 1;
+                let prefix_len = max_len.saturating_sub(suffix.chars().count());
+                let prefix: String = base.chars().take(prefix_len).collect();
+                candidate = format!("{}{}", prefix.trim_end(), suffix);
+            }
+            used.insert(candidate.clone());
+            candidate
+        })
+        .collect()
 }

@@ -130,6 +130,8 @@ impl ElySkinManager {
             interactive: true,
             quality,
             rotate: true,
+            eyes: false,
+            on_eyes_found: None,
         };
         self.viewer
             .update(cx, |viewer, cx| viewer.set_props(props, reload, cx));
