@@ -25,6 +25,7 @@ notify = "8"
 zip = "9.0.5"
 rfd = { version = "0.16", default-features = false, features = ["gtk3"] }
 reqwest = { version = "0.13", features = ["json", "query"] }
+rkyv = { version = "0.7", features = ["validation"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zellkern = { path = "../../crates/zellkern" }

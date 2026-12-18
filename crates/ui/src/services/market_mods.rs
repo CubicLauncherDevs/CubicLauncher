@@ -7,13 +7,15 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::RenderImage;
+use rkyv::Deserialize as _;
 use serde::{Deserialize, Serialize};
 use zip::ZipArchive;
 
 use super::market_types::{ContentType, DownloadInfo, ModDto, ReplaceModRequest};
 
 const USER_AGENT: &str = "CubicLauncher/27.0.1";
-const MARKET_CACHE_FILE: &str = ".market_cache.json";
+const MARKET_CACHE_FILE: &str = ".market_cache.cub";
+const LEGACY_MARKET_CACHE_FILE: &str = ".market_cache.json";
 const MAX_ICON_DIMENSION: u32 = 256;
 const MAX_ICON_SOURCE_DIMENSION: u32 = 4096;
 const MAX_ICON_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
@@ -21,7 +23,18 @@ const MAX_METADATA_ENTRY_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_CACHED_FILES: usize = 512;
 const PROTECTED_MESSAGE: &str = "Este mod está protegido. Desbloquea el pack para modificarlo.";
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(
+    Clone,
+    Debug,
+    Serialize,
+    Deserialize,
+    PartialEq,
+    Eq,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive(check_bytes)]
 struct CachedMetadata {
     name: String,
     version: Option<String>,
@@ -54,7 +67,10 @@ fn default_source() -> String {
     "local".to_string()
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
+)]
+#[archive(check_bytes)]
 struct MarketCacheEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fingerprint: Option<u64>,
@@ -538,19 +554,34 @@ fn invalidate_cache(path: &Path) {
 
 fn read_market_cache(dir: &Path) -> BTreeMap<String, MarketCacheEntry> {
     let path = dir.join(MARKET_CACHE_FILE);
-    let Ok(bytes) = fs::read(&path) else {
+    if let Ok(bytes) = fs::read(&path) {
+        match rkyv::check_archived_root::<BTreeMap<String, MarketCacheEntry>>(&bytes) {
+            Ok(archived) => match archived.deserialize(&mut rkyv::Infallible) {
+                Ok(cache) => return cache,
+                Err(_) => tracing::warn!("Caché de mods inválida: {}", path.display()),
+            },
+            Err(error) => tracing::warn!("No se pudo leer {}: {error}", path.display()),
+        }
+    }
+    let legacy_path = dir.join(LEGACY_MARKET_CACHE_FILE);
+    let Ok(bytes) = fs::read(&legacy_path) else {
         return BTreeMap::new();
     };
-    serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-        tracing::warn!("No se pudo leer {}: {error}", path.display());
+    let cache = serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+        tracing::warn!("No se pudo leer {}: {error}", legacy_path.display());
         BTreeMap::new()
-    })
+    });
+    if !cache.is_empty() && save_market_cache(dir, &cache).is_ok() {
+        let _ = fs::remove_file(&legacy_path);
+    }
+    cache
 }
 
 fn save_market_cache(dir: &Path, cache: &BTreeMap<String, MarketCacheEntry>) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let bytes = rkyv::to_bytes::<_, 256>(cache).map_err(|e| e.to_string())?;
     let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    serde_json::to_writer_pretty(&mut temp, cache).map_err(|e| e.to_string())?;
+    temp.write_all(&bytes).map_err(|e| e.to_string())?;
     temp.flush().map_err(|e| e.to_string())?;
     temp.as_file().sync_all().map_err(|e| e.to_string())?;
     temp.persist(dir.join(MARKET_CACHE_FILE))
