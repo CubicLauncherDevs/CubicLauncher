@@ -72,6 +72,8 @@ pub struct MarketState {
     pub update_report: Option<ModUpdateReport>,
     pub cancel_updates: Arc<AtomicBool>,
     pub local_view: MarketView,
+    pub catalog_scroll: f32,
+    pub catalog_viewport_height: f32,
     pub failure_report_open: bool,
     pub update_failure_open: bool,
     pub detail_installing: bool,
@@ -137,6 +139,8 @@ impl MarketState {
             update_report: None,
             cancel_updates: Arc::new(AtomicBool::new(false)),
             local_view: MarketView::List,
+            catalog_scroll: 0.0,
+            catalog_viewport_height: 0.0,
             failure_report_open: false,
             update_failure_open: false,
             detail_installing: false,
@@ -154,6 +158,11 @@ impl MarketState {
         self.remote_loading_more = false;
         self.remote_pending = false;
         self.error = None;
+        self.catalog_scroll = 0.0;
+    }
+
+    pub fn reset_catalog_scroll(&mut self) {
+        self.catalog_scroll = 0.0;
     }
 
     pub fn reset_remote(&mut self) {
@@ -207,6 +216,8 @@ impl MarketState {
         self.update_failure_open = false;
         self.detail_installing = false;
         self.detail_action_error = None;
+        self.catalog_scroll = 0.0;
+        self.catalog_viewport_height = 0.0;
         self.copied_label = None;
         self.copy_failed = false;
         self.copy_timer = self.copy_timer.wrapping_add(1);

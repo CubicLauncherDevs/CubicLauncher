@@ -557,6 +557,7 @@ impl CubicApp {
         if self.market.filters.source == MarketSource::Local {
             self.market.select_project(None, &[]);
             self.market.checked_files.clear();
+            self.market.reset_catalog_scroll();
             self.sync_market_selects(cx);
             cx.notify();
         } else {
@@ -620,6 +621,7 @@ impl CubicApp {
             };
             if self.market.filters.local_sort != sort {
                 self.market.filters.local_sort = sort;
+                self.market.reset_catalog_scroll();
                 cx.notify();
             }
             self.sync_market_selects(cx);
@@ -659,6 +661,7 @@ impl CubicApp {
         self.market.filters.local_source = source;
         self.market.checked_files.clear();
         self.market.select_project(None, &[]);
+        self.market.reset_catalog_scroll();
         self.sync_market_selects(cx);
         cx.notify();
     }
@@ -679,6 +682,7 @@ impl CubicApp {
         self.market.filters.local_ownership = ownership;
         self.market.checked_files.clear();
         self.market.select_project(None, &[]);
+        self.market.reset_catalog_scroll();
         cx.notify();
     }
 
@@ -692,6 +696,7 @@ impl CubicApp {
         self.market.filters.local_status = status;
         self.market.checked_files.clear();
         self.market.select_project(None, &[]);
+        self.market.reset_catalog_scroll();
         cx.notify();
     }
 
@@ -703,6 +708,7 @@ impl CubicApp {
         self.market.filters.local_status = LocalStatusFilter::All;
         self.market.filters.local_ownership = ModOwnership::Own;
         self.market.checked_files.clear();
+        self.market.reset_catalog_scroll();
         if self.market.filters.source == MarketSource::Local {
             self.sync_market_selects(cx);
             cx.notify();
@@ -1155,6 +1161,7 @@ impl CubicApp {
 
     pub(super) fn market_set_view(&mut self, view: MarketView, cx: &mut Context<Self>) {
         self.market.local_view = view;
+        self.market.reset_catalog_scroll();
         cx.notify();
     }
 
@@ -2732,6 +2739,33 @@ impl CubicApp {
                         });
                     })
                 },
+                on_catalog_scroll: {
+                    let entity = entity.clone();
+                    Rc::new(move |delta, max_scroll, _window, cx| {
+                        entity.update(cx, |app, cx| {
+                            let next =
+                                (app.market.catalog_scroll - delta).clamp(0.0, max_scroll.max(0.0));
+                            if (next - app.market.catalog_scroll).abs() > 0.01 {
+                                app.market.catalog_scroll = next;
+                                cx.notify();
+                            }
+                        });
+                    })
+                },
+                on_catalog_measure: {
+                    let entity = entity.clone();
+                    Rc::new(move |height, window, cx| {
+                        let entity = entity.clone();
+                        window.defer(cx, move |_window, cx| {
+                            entity.update(cx, |app, cx| {
+                                if (app.market.catalog_viewport_height - height).abs() > 0.5 {
+                                    app.market.catalog_viewport_height = height;
+                                    cx.notify();
+                                }
+                            });
+                        });
+                    })
+                },
             };
             let props = crate::views::market::catalog::MarketCatalogProps {
                 tokens,
@@ -2772,6 +2806,8 @@ impl CubicApp {
                 empty_subtitle,
                 available_width,
                 failure_report_open: self.market.failure_report_open,
+                scroll: self.market.catalog_scroll,
+                viewport_height: self.market.catalog_viewport_height,
             };
             crate::views::market::catalog::render_catalog(props, handlers)
         };

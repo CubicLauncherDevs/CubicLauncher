@@ -6,9 +6,9 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, BoxShadow, Div, Entity, Hsla, InteractiveElement,
-    IntoElement, MouseButton, ObjectFit, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, StyledImage, TimedTransformation, Transformation, Window,
-    div, img, point, px, relative, svg,
+    IntoElement, MouseButton, ObjectFit, ParentElement, ScrollDelta, ScrollEvent, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, StyledImage, TimedTransformation, Transformation,
+    Window, canvas, div, img, point, px, relative, svg,
 };
 
 use crate::components::input::TextInput;
@@ -60,6 +60,8 @@ pub struct MarketCatalogProps<'a> {
     pub empty_subtitle: &'a str,
     pub available_width: f32,
     pub failure_report_open: bool,
+    pub scroll: f32,
+    pub viewport_height: f32,
 }
 
 pub struct MarketCatalogHandlers {
@@ -89,6 +91,8 @@ pub struct MarketCatalogHandlers {
     pub on_batch_action: Rc<dyn Fn(&'static str, &mut Window, &mut App)>,
     pub on_copy_failures: Rc<dyn Fn(&mut Window, &mut App)>,
     pub on_toggle_failures_report: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_catalog_scroll: Rc<dyn Fn(f32, f32, &mut Window, &mut App)>,
+    pub on_catalog_measure: Rc<dyn Fn(f32, &mut Window, &mut App)>,
 }
 
 pub fn project_install_key(project: &MarketProject) -> String {
@@ -2472,16 +2476,33 @@ pub fn render_catalog(
 
     let list_view = is_local && props.view == MarketView::List;
     let content: AnyElement = if !props.items.is_empty() {
-        if list_view {
-            let rows = props
-                .items
-                .iter()
-                .map(|project| {
+        let count = props.items.len();
+        let measured_viewport = props.viewport_height;
+        let viewport = if measured_viewport > 0.5 {
+            measured_viewport
+        } else {
+            600.0
+        };
+        let total_rows = count.div_ceil(columns.max(1));
+        let content_height = if list_view {
+            count as f32 * 84.0 + 10.0
+        } else {
+            total_rows as f32 * 224.0 + 4.0
+        };
+        let max_scroll = (content_height - viewport).max(0.0);
+        let scroll = props.scroll.clamp(0.0, max_scroll);
+        let rows: Vec<AnyElement> = if list_view {
+            let first = ((scroll / 84.0).floor() as usize).saturating_sub(3);
+            let last = ((((scroll + viewport) / 84.0).ceil() as usize) + 4).min(count);
+            (first..last)
+                .map(|index| {
+                    let project = &props.items[index];
+                    let y = 8.0 + index as f32 * 84.0 - scroll;
                     let icon_image = project_icon(project, props.icons);
-                    if let Some(installed) = project.installed.as_ref() {
+                    let row = if let Some(installed) = project.installed.as_ref() {
                         let checked = props.checked_files.contains(&installed.filename);
                         let updating = props.updating_file == Some(installed.filename.as_str());
-                        let item = installed_item(
+                        installed_item(
                             InstalledItemContext {
                                 tokens,
                                 project,
@@ -2495,76 +2516,127 @@ pub fn render_catalog(
                                 updating,
                             },
                             &handlers,
-                        );
-                        div()
-                            .h(px(78.0))
-                            .w_full()
-                            .flex_shrink_0()
-                            .child(item)
-                            .into_any_element()
-                    } else {
-                        div()
-                            .h(px(78.0))
-                            .w_full()
-                            .flex_shrink_0()
-                            .child(market_item(tokens, &props, project, icon_image, &handlers))
-                            .into_any_element()
-                    }
-                })
-                .collect::<Vec<_>>();
-            div()
-                .id("market-results-scroll")
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
-                .overflow_y_scroll()
-                .p(px(8.0))
-                .children(rows)
-                .into_any_element()
-        } else {
-            let cards = props
-                .items
-                .iter()
-                .map(|project| {
-                    let icon_image = project_icon(project, props.icons);
-                    if is_local && let Some(installed) = project.installed.as_ref() {
-                        let checked = props.checked_files.contains(&installed.filename);
-                        let updating = props.updating_file == Some(installed.filename.as_str());
-                        installed_item(
-                            InstalledItemContext {
-                                tokens,
-                                project,
-                                installed,
-                                icon_image,
-                                checked,
-                                compact: false,
-                                narrow,
-                                busy,
-                                can_toggle: is_mods,
-                                updating,
-                            },
-                            &handlers,
                         )
                     } else {
                         market_item(tokens, &props, project, icon_image, &handlers)
-                    }
+                    };
+                    div()
+                        .absolute()
+                        .top(px(y))
+                        .left(px(8.0))
+                        .right(px(8.0))
+                        .h(px(78.0))
+                        .child(row)
+                        .into_any_element()
                 })
-                .collect::<Vec<_>>();
-            let grid = grid_layout(columns, 212.0, cards);
-            div()
-                .id("market-results-scroll")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
-                .overflow_y_scroll()
-                .child(grid)
-                .into_any_element()
-        }
+                .collect()
+        } else {
+            let first_row = ((scroll / 224.0).floor() as usize).saturating_sub(2);
+            let last_row = ((((scroll + viewport) / 224.0).ceil() as usize) + 3).min(total_rows);
+            (first_row..last_row)
+                .map(|row| {
+                    let y = 8.0 + row as f32 * 224.0 - scroll;
+                    let start = row * columns;
+                    let end = (start + columns).min(count);
+                    let mut cells: Vec<AnyElement> = (start..end)
+                        .map(|index| {
+                            let project = &props.items[index];
+                            let icon_image = project_icon(project, props.icons);
+                            let card =
+                                if is_local && let Some(installed) = project.installed.as_ref() {
+                                    let checked = props.checked_files.contains(&installed.filename);
+                                    let updating =
+                                        props.updating_file == Some(installed.filename.as_str());
+                                    installed_item(
+                                        InstalledItemContext {
+                                            tokens,
+                                            project,
+                                            installed,
+                                            icon_image,
+                                            checked,
+                                            compact: false,
+                                            narrow,
+                                            busy,
+                                            can_toggle: is_mods,
+                                            updating,
+                                        },
+                                        &handlers,
+                                    )
+                                } else {
+                                    market_item(tokens, &props, project, icon_image, &handlers)
+                                };
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .h(px(212.0))
+                                .child(card)
+                                .into_any_element()
+                        })
+                        .collect();
+                    while cells.len() < columns {
+                        cells.push(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .h(px(212.0))
+                                .into_any_element(),
+                        );
+                    }
+                    div()
+                        .absolute()
+                        .top(px(y))
+                        .left(px(0.0))
+                        .right(px(8.0))
+                        .h(px(212.0))
+                        .flex()
+                        .items_stretch()
+                        .gap(px(12.0))
+                        .children(cells)
+                        .into_any_element()
+                })
+                .collect()
+        };
+        let on_scroll = handlers.on_catalog_scroll.clone();
+        let on_measure = handlers.on_catalog_measure.clone();
+        let measure = canvas(
+            move |bounds, window, cx| {
+                let height = f32::from(bounds.size.height);
+                if (height - measured_viewport).abs() > 0.5 {
+                    on_measure(height, window, cx);
+                }
+            },
+            |_bounds, _state: (), _window: &mut Window, _cx: &mut App| {},
+        )
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .size_full();
+        div()
+            .id("market-results-scroll")
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .overflow_hidden()
+            .occlude()
+            .on_scroll(move |event: &ScrollEvent, window, cx| {
+                let delta = match event.delta {
+                    ScrollDelta::Pixels(delta) => f32::from(delta.y),
+                    ScrollDelta::Lines(delta) => delta.y * 20.0,
+                };
+                on_scroll(delta, max_scroll, window, cx);
+            })
+            .child(measure)
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(content_height))
+                    .children(rows),
+            )
+            .into_any_element()
     } else if props.loading {
         let cards = (0..12)
             .map(|index| skeleton_card(tokens, index))
