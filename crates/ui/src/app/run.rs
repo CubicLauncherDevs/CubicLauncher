@@ -81,6 +81,11 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
             .unwrap_or_else(|| "0.0.0".to_string());
             let saved_settings = load_saved_settings();
             let settings_doc = load_settings_document();
+            let provider = settings_doc
+                .get("download_provider")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("official");
+            aqua::set_download_provider(aqua::DownloadProvider::from_id(provider));
             let interface_prefs = InterfacePreferences::from_document(&settings_doc);
             interface_prefs.apply_appearance();
             let open_window = cx.open_window(

@@ -22,54 +22,62 @@ struct MojangManifest {
     versions: Vec<McVersion>,
 }
 
-pub async fn fetch_vanilla_versions() -> Result<Vec<McVersion>, String> {
-    let response = reqwest::Client::new()
-        .get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")
-        .send()
+async fn provider_response(url: &str) -> Result<reqwest::Response, String> {
+    let client = reqwest::Client::new();
+    let mut last_error = None;
+    for candidate in aqua::provider::preferred_urls(url) {
+        match client.get(&candidate).send().await {
+            Ok(response) => match response.error_for_status() {
+                Ok(response) => return Ok(response),
+                Err(error) => last_error = Some(error.to_string()),
+            },
+            Err(error) => last_error = Some(error.to_string()),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| "No se pudo descargar el recurso".to_string()))
+}
+
+async fn provider_json(url: &str) -> Result<serde_json::Value, String> {
+    provider_response(url)
+        .await?
+        .json()
         .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())
+}
+
+async fn provider_text(url: &str) -> Result<String, String> {
+    provider_response(url)
+        .await?
+        .text()
+        .await
+        .map_err(|error| error.to_string())
+}
+
+pub async fn fetch_vanilla_versions() -> Result<Vec<McVersion>, String> {
+    let response =
+        provider_response("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")
+            .await?;
     let manifest: MojangManifest = response.json().await.map_err(|error| error.to_string())?;
     Ok(manifest.versions)
 }
 
 pub async fn fetch_loader_versions(loader: &str, mc_version: &str) -> Result<Vec<String>, String> {
-    let client = reqwest::Client::new();
     match loader {
         "fabric" => {
             let url = format!("https://meta.fabricmc.net/v2/versions/loader/{mc_version}");
-            let response = client
-                .get(url)
-                .send()
-                .await
-                .and_then(reqwest::Response::error_for_status)
-                .map_err(|error| error.to_string())?;
-            let json: serde_json::Value =
-                response.json().await.map_err(|error| error.to_string())?;
+            let json = provider_json(&url).await?;
             Ok(parse_loader_json(&json))
         }
         "quilt" => {
             let url = format!("https://meta.quiltmc.org/v3/versions/loader/{mc_version}");
-            let response = client
-                .get(url)
-                .send()
-                .await
-                .and_then(reqwest::Response::error_for_status)
-                .map_err(|error| error.to_string())?;
-            let json: serde_json::Value =
-                response.json().await.map_err(|error| error.to_string())?;
+            let json = provider_json(&url).await?;
             Ok(parse_loader_json(&json))
         }
         "forge" => {
-            let xml = client
-                .get("https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml")
-                .send()
-                .await
-                .and_then(reqwest::Response::error_for_status)
-                .map_err(|error| error.to_string())?
-                .text()
-                .await
-                .map_err(|error| error.to_string())?;
+            let xml = provider_text(
+                "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml",
+            )
+            .await?;
             let prefix = format!("{mc_version}-");
             let mut versions: Vec<String> = parse_maven_metadata(&xml)
                 .into_iter()
@@ -85,15 +93,10 @@ pub async fn fetch_loader_versions(loader: &str, mc_version: &str) -> Result<Vec
             Ok(versions)
         }
         "neoforge" => {
-            let xml = client
-                .get("https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml")
-                .send()
-                .await
-                .and_then(reqwest::Response::error_for_status)
-                .map_err(|error| error.to_string())?
-                .text()
-                .await
-                .map_err(|error| error.to_string())?;
+            let xml = provider_text(
+                "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml",
+            )
+            .await?;
             let mut versions: Vec<String> = parse_maven_metadata(&xml)
                 .into_iter()
                 .filter(|value| parse_neoforge_game_version(value).as_deref() == Some(mc_version))
@@ -307,13 +310,7 @@ pub async fn resolve_catalog_versions(loader: &str, mc: &str) -> Result<Vec<Stri
 }
 
 async fn fetch_game_versions(url: &str) -> Result<Vec<String>, String> {
-    let response = reqwest::Client::new()
-        .get(url)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|error| error.to_string())?;
-    let json: serde_json::Value = response.json().await.map_err(|error| error.to_string())?;
+    let json = provider_json(url).await?;
     let mut versions: Vec<String> = json
         .as_array()
         .map(|entries| {
@@ -335,15 +332,7 @@ async fn fetch_game_versions(url: &str) -> Result<Vec<String>, String> {
 }
 
 async fn fetch_maven_metadata(url: &str) -> Result<String, String> {
-    reqwest::Client::new()
-        .get(url)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|error| error.to_string())?
-        .text()
-        .await
-        .map_err(|error| error.to_string())
+    provider_text(url).await
 }
 
 fn sort_unique_desc(versions: &mut Vec<String>) {

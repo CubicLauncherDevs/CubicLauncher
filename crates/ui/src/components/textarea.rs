@@ -103,6 +103,13 @@ impl TextArea {
         }
     }
 
+    pub fn height(mut self, height: f32) -> Self {
+        let height = height.clamp(60.0, 400.0);
+        self.height = height;
+        self.resize_start_height = height;
+        self
+    }
+
     pub fn on_change(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Box::new(handler));
         self

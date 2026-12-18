@@ -14,8 +14,14 @@ use crate::services::interface::{
 use crate::services::java::{
     self, DEFAULT_JRE_VENDORS, JRE_VERSIONS, JreInfo, vendor_hint, vendor_label,
 };
+use crate::services::minecraft_options;
+use crate::services::options_profiles;
 use crate::services::storage;
+use crate::services::system::{self, RecommendedRam};
 use crate::services::tasks;
+use crate::views::settings_options::{
+    self, OptionsCallbacks, OptionsHandlers, OptionsProfilesState,
+};
 use crate::views::settings_storage::{
     self, StorageHandlers, StorageState, files_label, format_bytes, usage_label,
 };
@@ -82,6 +88,12 @@ pub struct SettingsState {
     pub interface_prefs: Rc<RefCell<InterfacePreferences>>,
     pub font_select: Entity<Select>,
     pub storage: StorageState,
+    pub memory_min_value: f32,
+    pub memory_max_value: f32,
+    pub recommended_ram: Option<RecommendedRam>,
+    pub ram_loading: bool,
+    pub jvm_args_value: String,
+    pub options: OptionsProfilesState,
 }
 
 impl SettingsState {
@@ -103,6 +115,7 @@ impl SettingsState {
         jre_cards: HashMap<u8, JreCardState>,
         interface_prefs: Rc<RefCell<InterfacePreferences>>,
         font_select: Entity<Select>,
+        options: OptionsProfilesState,
     ) -> Self {
         Self {
             tab: 0,
@@ -129,6 +142,12 @@ impl SettingsState {
             interface_prefs,
             font_select,
             storage: StorageState::default(),
+            memory_min_value: 1.0,
+            memory_max_value: 2.0,
+            recommended_ram: None,
+            ram_loading: false,
+            jvm_args_value: String::new(),
+            options,
         }
     }
 
@@ -158,7 +177,10 @@ pub struct SettingsHandlers {
     pub on_interface_scale: Rc<dyn Fn(u32, &mut Window, &mut App)>,
     pub on_interface_density: Rc<dyn Fn(String, &mut Window, &mut App)>,
     pub on_interface_reset: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_ram_recommended: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_jvm_preset: Rc<dyn Fn(&'static str, &mut Window, &mut App)>,
     pub storage: StorageHandlers,
+    pub options: OptionsHandlers,
 }
 
 fn jre_vendor_options(vendors: &[String]) -> Vec<SelectOption> {
@@ -481,19 +503,101 @@ fn select_control(entity: Entity<Select>) -> AnyElement {
         .into_any_element()
 }
 
+const JVM_PRESETS: [&str; 3] = ["vanilla", "recommended", "aikar"];
+const JVM_PRESET_RECOMMENDED: &str = "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50 -XX:G1HeapRegionSize=32M";
+const JVM_PRESET_AIKAR: &str = "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1";
+
+fn normalize_jvm_args(args: &str) -> String {
+    args.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn detect_jvm_preset(args: &str) -> &'static str {
+    let normalized = normalize_jvm_args(args);
+    for preset in JVM_PRESETS {
+        if normalized == normalize_jvm_args(jvm_preset_args(preset)) {
+            return preset;
+        }
+    }
+    "custom"
+}
+
+fn jvm_preset_args(preset: &str) -> &'static str {
+    match preset {
+        "recommended" => JVM_PRESET_RECOMMENDED,
+        "aikar" => JVM_PRESET_AIKAR,
+        _ => "",
+    }
+}
+
+fn jvm_preset_meta(preset: &str) -> (&'static str, &'static str) {
+    match preset {
+        "recommended" => (
+            "Recomendado",
+            "G1 afinado para el cliente; buen equilibrio.",
+        ),
+        "aikar" => ("Aikar", "Banderas para servidores y modpacks grandes."),
+        _ => ("Vanilla", "Sin argumentos extra. La opción más compatible."),
+    }
+}
+
+fn format_memory_gb(value: f32) -> String {
+    let rounded = (value * 10.0).round() / 10.0;
+    if (rounded - rounded.round()).abs() < 0.05 {
+        format!("{:.0}", rounded)
+    } else {
+        format!("{:.1}", rounded)
+    }
+}
+
+fn clamp_memory_gb(value: f32, min: f32, max: f32) -> f32 {
+    ((value.clamp(min, max)) * 10.0).round() / 10.0
+}
+
 fn ram_selector(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers) -> AnyElement {
     let stepper = |is_max: bool, entity: Entity<TextInput>| {
         let minus = handlers.on_ram_step.clone();
         let plus = handlers.on_ram_step.clone();
+        let hover = tokens.text_primary;
+        let secondary = tokens.text_secondary;
+        let minus_button = div()
+            .id(("ram-minus", usize::from(is_max)))
+            .px(px(14.0))
+            .py(px(8.0))
+            .text_size(px(17.6))
+            .line_height(px(17.6))
+            .font(tokens.font(gpui::FontWeight::BOLD))
+            .text_color(secondary)
+            .cursor_pointer()
+            .hover(move |style| style.text_color(hover))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                minus(is_max, -0.5, window, cx);
+            })
+            .child("−");
+        let plus_button = div()
+            .id(("ram-plus", usize::from(is_max)))
+            .px(px(14.0))
+            .py(px(8.0))
+            .text_size(px(17.6))
+            .line_height(px(17.6))
+            .font(tokens.font(gpui::FontWeight::BOLD))
+            .text_color(secondary)
+            .cursor_pointer()
+            .hover(move |style| style.text_color(hover))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                plus(is_max, 0.5, window, cx);
+            })
+            .child("+");
         div()
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .mb(px(12.0))
-            .flex_shrink_0()
+            .min_w(px(0.0))
+            .flex_1()
             .child(
                 div()
-                    .text_size(px(11.2))
+                    .text_size(px(12.8))
                     .text_color(tokens.text_secondary)
                     .child(if is_max {
                         "Máxima (GB)"
@@ -512,55 +616,270 @@ fn ram_selector(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                     .border_color(tokens.border)
                     .bg(tokens.bg_input)
                     .shadow(vec![tokens.shadow_inset.to_box_shadow()])
-                    .child(
-                        div()
-                            .id(("ram-minus", usize::from(is_max)))
-                            .px(px(14.0))
-                            .py(px(8.0))
-                            .text_size(px(15.4))
-                            .font(tokens.font(gpui::FontWeight(700.0)))
-                            .text_color(tokens.text_secondary)
-                            .cursor_pointer()
-                            .hover(|style| style.text_color(tokens.text_primary))
-                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation()
-                            })
-                            .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
-                                minus(is_max, -0.5, window, cx);
-                            })
-                            .child("−"),
-                    )
+                    .child(minus_button)
                     .child(div().flex_1().min_w(px(0.0)).child(entity))
-                    .child(
-                        div()
-                            .id(("ram-plus", usize::from(is_max)))
-                            .px(px(14.0))
-                            .py(px(8.0))
-                            .text_size(px(15.4))
-                            .font(tokens.font(gpui::FontWeight(700.0)))
-                            .text_color(tokens.text_secondary)
-                            .cursor_pointer()
-                            .hover(|style| style.text_color(tokens.text_primary))
-                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation()
-                            })
-                            .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
-                                plus(is_max, 0.5, window, cx);
-                            })
-                            .child("+"),
-                    ),
+                    .child(plus_button),
             )
             .into_any_element()
     };
+
+    let max_gb = state.memory_max_value;
+    let recommended = state.recommended_ram;
+    let total_gb = recommended.map(|ram| ram.total_gb);
+    let usage_percent = total_gb
+        .filter(|total| *total > 0)
+        .map(|total| ((max_gb / total as f32) * 100.0).round().clamp(0.0, 100.0))
+        .unwrap_or(0.0);
+    let warning = recommended.and_then(|ram| {
+        if max_gb >= ram.total_gb.saturating_sub(1) as f32 {
+            Some(format!(
+                "Máxima demasiado alta: deja al menos 1 GB libre para el sistema (tienes {} GB).",
+                ram.total_gb
+            ))
+        } else if max_gb < 1.0 {
+            Some("Asigna al menos 1 GB para que Minecraft pueda iniciar sin problemas.".to_string())
+        } else {
+            None
+        }
+    });
+    let bar_color = if warning.is_some() {
+        tokens.warning
+    } else {
+        tokens.accent
+    };
+
+    let recommended_on_click = handlers.on_ram_recommended.clone();
+    let recommended_disabled = state.ram_loading || recommended.is_none();
+    let recommended_text_color = tokens.accent;
+    let recommended_hover_bg = tokens.accent_rgb.with_alpha(0.15);
+    let recommended_border = tokens.accent_rgb.with_alpha(0.3);
+    let mut recommended_button = div()
+        .id("ram-recommended")
+        .px(px(12.0))
+        .py(px(6.0))
+        .rounded(tokens.radius_sm)
+        .border_1()
+        .border_color(recommended_border)
+        .bg(tokens.accent_rgb.with_alpha(0.08))
+        .text_size(px(12.48))
+        .font(tokens.font(gpui::FontWeight(600.0)))
+        .text_color(recommended_text_color)
+        .child("Usar RAM recomendada");
+    if recommended_disabled {
+        recommended_button = recommended_button
+            .opacity(tokens.disabled_opacity)
+            .cursor_not_allowed();
+    } else {
+        recommended_button = recommended_button
+            .cursor_pointer()
+            .hover(move |style| style.bg(recommended_hover_bg))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                cx.stop_propagation();
+                recommended_on_click(window, cx);
+            });
+    }
+    let recommended_hint = if state.ram_loading {
+        "Detectando RAM del sistema...".to_string()
+    } else if let Some(ram) = recommended {
+        format!(
+            "{}-{} GB recomendados · {} GB detectados",
+            ram.min_gb, ram.max_gb, ram.total_gb
+        )
+    } else {
+        String::new()
+    };
+
+    let mut summary = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .my(px(2.0))
+        .child(
+            div()
+                .flex()
+                .items_baseline()
+                .justify_between()
+                .gap(px(10.0))
+                .text_size(px(11.84))
+                .text_color(tokens.text_secondary)
+                .child("RAM asignada")
+                .when_some(total_gb, |this, total| {
+                    this.child(
+                        div()
+                            .text_size(px(11.2))
+                            .text_color(tokens.text_muted)
+                            .child(format!("{total} GB en el sistema")),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .h(px(6.0))
+                .w_full()
+                .overflow_hidden()
+                .rounded(tokens.radius_sm)
+                .bg(tokens.bg_input)
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(usage_percent / 100.0))
+                        .rounded(tokens.radius_sm)
+                        .bg(bar_color),
+                ),
+        );
+    summary = summary.child(
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(4.0))
+            .mt(px(4.0))
+            .child(recommended_button)
+            .when(!recommended_hint.is_empty(), |this| {
+                this.child(
+                    div()
+                        .text_size(px(11.2))
+                        .text_color(tokens.text_muted)
+                        .child(recommended_hint),
+                )
+            }),
+    );
+    if let Some(warning) = warning.as_ref() {
+        summary = summary.child(
+            div()
+                .mt(px(2.0))
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .text_color(tokens.warning)
+                .child(warning.clone()),
+        );
+    } else {
+        summary = summary.child(
+            div()
+                .mt(px(2.0))
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .text_color(tokens.text_muted)
+                .child("La memoria mínima es lo que Java reserva al inicio, la máxima es el límite que puede usar. Se usan dos valores para que Java pueda ajustar su uso entre ambos."),
+        );
+    }
+
+    let active_preset = detect_jvm_preset(&state.jvm_args_value);
+    let preset_cards = JVM_PRESETS.into_iter().map(|preset| {
+        let (title, hint) = jvm_preset_meta(preset);
+        let active = active_preset == preset;
+        let handler = handlers.on_jvm_preset.clone();
+        let hover_border = tokens.text_muted;
+        let hover_text = tokens.text_primary;
+        let mut card_el = div()
+            .id(SharedString::from(format!("jvm-preset-{preset}")))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(4.0))
+            .w_full()
+            .min_h(px(78.0))
+            .px(px(12.0))
+            .py(px(10.0))
+            .rounded(tokens.radius_sm)
+            .border_1()
+            .border_color(if active { tokens.accent } else { tokens.border })
+            .bg(if active {
+                tokens.surface_selected
+            } else {
+                tokens.bg_input
+            })
+            .text_color(if active {
+                tokens.text_primary
+            } else {
+                tokens.text_secondary
+            })
+            .child(
+                div()
+                    .text_size(px(12.8))
+                    .font(tokens.font(gpui::FontWeight::BOLD))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(px(11.04))
+                    .line_height(px(15.5))
+                    .text_color(tokens.text_muted)
+                    .child(hint),
+            );
+        if active {
+            card_el = card_el.shadow(vec![tokens.shadow_sm.to_box_shadow()]);
+        } else {
+            card_el = card_el
+                .cursor_pointer()
+                .hover(move |style| style.border_color(hover_border).text_color(hover_text));
+        }
+        card_el = card_el
+            .cursor_pointer()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                cx.stop_propagation();
+                handler(preset, window, cx);
+            });
+        card_el.into_any_element()
+    });
+
     div()
         .flex()
         .flex_col()
-        .child(stepper(false, state.memory_min.clone()))
-        .child(stepper(true, state.memory_max.clone()))
-        .child(hint(
-            tokens,
-            "La memoria mínima es lo que Java reserva al inicio, la máxima es el límite que puede usar.",
-        ))
+        .child(
+            div()
+                .grid()
+                .grid_cols(2)
+                .gap(px(15.0))
+                .w_full()
+                .mb(px(15.0))
+                .child(stepper(false, state.memory_min.clone()))
+                .child(stepper(true, state.memory_max.clone())),
+        )
+        .child(summary)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .mt(px(18.0))
+                .pt(px(16.0))
+                .border_t_1()
+                .border_color(tokens.border)
+                .child(
+                    div()
+                        .mb(px(4.0))
+                        .text_size(px(10.88))
+                        .font(tokens.font(gpui::FontWeight::BOLD))
+                        .text_color(tokens.text_muted)
+                        .child("Perfil de argumentos JVM"),
+                )
+                .child(
+                    div()
+                        .mb(px(10.0))
+                        .text_size(px(11.52))
+                        .line_height(px(16.7))
+                        .text_color(tokens.text_muted)
+                        .child("Aplica banderas de recolección de basura sin tocar la RAM. Los argumentos de cada instancia se siguen añadiendo después."),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .children(preset_cards),
+                )
+                .when(active_preset == "custom", |this| {
+                    this.child(
+                        div()
+                            .mt(px(8.0))
+                            .text_size(px(11.52))
+                            .text_color(tokens.text_muted)
+                            .child("Argumentos personalizados. Edítalos en Java → Avanzado."),
+                    )
+                }),
+        )
         .into_any_element()
 }
 
@@ -931,14 +1250,10 @@ fn minecraft_tab(
                 state,
                 10,
                 "icons/instance/check-square.svg",
-                "Perfiles de opciones",
+                "Perfiles de options.txt",
                 state.sections[10],
                 handlers,
-                div()
-                    .text_size(px(11.2))
-                    .text_color(tokens.text_secondary)
-                    .child("Perfiles globales de options.txt para aplicar a las instancias.")
-                    .into_any_element(),
+                settings_options::render(tokens, &state.options, &handlers.options),
             ),
         ],
     )
@@ -1662,6 +1977,7 @@ impl SettingsView {
                 .unwrap_or(default)
                 .to_string()
         };
+        let weak_view = cx.weak_entity();
         let min_gb = doc
             .get("min_memory")
             .and_then(serde_json::Value::as_u64)
@@ -1730,54 +2046,49 @@ impl SettingsView {
             .label("Servidor de descargas")
             .compact(true)
             .on_change(|value, _window, _cx| {
+                aqua::set_download_provider(aqua::DownloadProvider::from_id(value.as_ref()));
                 save_setting_value(
                     "download_provider",
                     serde_json::Value::String(value.to_string()),
                 );
             })
         });
-        let memory_min = cx.new(|cx| {
-            TextInput::new(
-                cx,
-                tokens.clone(),
-                "settings-memory-min",
-                "1",
-                format!("{min_gb}"),
-            )
-            .bare()
-            .align_center()
-            .on_change(|value, _window, _cx| {
-                if let Ok(gb) = value.trim().parse::<f32>()
-                    && gb > 0.0
-                {
-                    save_setting_value(
-                        "min_memory",
-                        serde_json::json!((gb.clamp(0.5, 64.0) * 1024.0).round() as u32),
-                    );
-                }
+        let memory_min = {
+            let weak = weak_view.clone();
+            cx.new(|cx| {
+                TextInput::new(
+                    cx,
+                    tokens.clone(),
+                    "settings-memory-min",
+                    "1",
+                    format_memory_gb(min_gb),
+                )
+                .bare()
+                .align_center()
+                .on_change(move |value, _window, cx| {
+                    weak.update(cx, |view, cx| view.memory_input(false, value, cx))
+                        .ok();
+                })
             })
-        });
-        let memory_max = cx.new(|cx| {
-            TextInput::new(
-                cx,
-                tokens.clone(),
-                "settings-memory-max",
-                "2",
-                format!("{max_gb}"),
-            )
-            .bare()
-            .align_center()
-            .on_change(|value, _window, _cx| {
-                if let Ok(gb) = value.trim().parse::<f32>()
-                    && gb > 0.0
-                {
-                    save_setting_value(
-                        "max_memory",
-                        serde_json::json!((gb.clamp(0.5, 64.0) * 1024.0).round() as u32),
-                    );
-                }
+        };
+        let memory_max = {
+            let weak = weak_view.clone();
+            cx.new(|cx| {
+                TextInput::new(
+                    cx,
+                    tokens.clone(),
+                    "settings-memory-max",
+                    "2",
+                    format_memory_gb(max_gb),
+                )
+                .bare()
+                .align_center()
+                .on_change(move |value, _window, cx| {
+                    weak.update(cx, |view, cx| view.memory_input(true, value, cx))
+                        .ok();
+                })
             })
-        });
+        };
         let console_limit_input = cx.new(|cx| {
             TextInput::new(
                 cx,
@@ -1798,18 +2109,27 @@ impl SettingsView {
             })
         });
         let jvm_args_value = get_str("jvm_args", "");
-        let jvm_args = cx.new(|cx| {
-            TextArea::new(
-                cx,
-                tokens.clone(),
-                "settings-jvm-args",
-                "-Xmx2G -Xms1G ...",
-                jvm_args_value,
-            )
-            .on_change(|value, _window, _cx| {
-                save_setting_value("jvm_args", serde_json::Value::String(value.to_string()));
+        let jvm_args_state_value = jvm_args_value.clone();
+        let jvm_args = {
+            let weak = weak_view.clone();
+            cx.new(|cx| {
+                TextArea::new(
+                    cx,
+                    tokens.clone(),
+                    "settings-jvm-args",
+                    "-Xmx2G -Xms1G ...",
+                    jvm_args_value,
+                )
+                .on_change(move |value, _window, cx| {
+                    save_setting_value("jvm_args", serde_json::Value::String(value.to_string()));
+                    weak.update(cx, |view, cx| {
+                        view.state.jvm_args_value = value.to_string();
+                        cx.notify();
+                    })
+                    .ok();
+                })
             })
-        });
+        };
         let env_map: EnvVarMap = Rc::new(RefCell::new(HashMap::new()));
         if let Some(object) = doc.get("env_vars").and_then(serde_json::Value::as_object) {
             for (index, (key, value)) in object.iter().enumerate() {
@@ -1914,7 +2234,7 @@ impl SettingsView {
             options
         };
         let font_prefs = interface_prefs.clone();
-        let weak_view = cx.weak_entity();
+        let font_weak_view = weak_view.clone();
         let font_select = cx.new(|cx| {
             Select::new(
                 cx,
@@ -1931,11 +2251,67 @@ impl SettingsView {
                 prefs.apply_appearance();
                 prefs.save();
                 cx.refresh_windows();
-                weak_view.update(cx, |_view, cx| cx.notify()).ok();
+                font_weak_view.update(cx, |_view, cx| cx.notify()).ok();
             })
         });
 
-        let state = SettingsState::new(
+        let options_callbacks = Rc::new(OptionsCallbacks {
+            on_key_value: {
+                let weak = weak_view.clone();
+                Rc::new(move |key, value, _window, cx| {
+                    weak.update(cx, |view, cx| view.options_set_option(key, value, cx))
+                        .ok();
+                })
+            },
+            on_search: {
+                let weak = weak_view.clone();
+                Rc::new(move |value, _window, cx| {
+                    weak.update(cx, |view, cx| {
+                        view.state.options.search_text = value;
+                        cx.notify();
+                    })
+                    .ok();
+                })
+            },
+            on_name: {
+                let weak = weak_view.clone();
+                Rc::new(move |value, _window, cx| {
+                    weak.update(cx, |view, cx| {
+                        if let Some(editor) = view.state.options.editing.as_mut() {
+                            editor.name = value;
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                })
+            },
+            on_content: {
+                let weak = weak_view.clone();
+                Rc::new(move |value, _window, cx| {
+                    weak.update(cx, |view, cx| {
+                        if let Some(editor) = view.state.options.editing.as_mut() {
+                            editor.content = value;
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                })
+            },
+        });
+        let options_entities = settings_options::build_entities(cx, &tokens, options_callbacks);
+        let options_state = OptionsProfilesState {
+            profiles: Vec::new(),
+            loaded: false,
+            loading: false,
+            busy: false,
+            notice: String::new(),
+            error: String::new(),
+            editing: None,
+            search_text: String::new(),
+            entities: options_entities,
+        };
+
+        let mut state = SettingsState::new(
             bools,
             language,
             theme,
@@ -1952,7 +2328,11 @@ impl SettingsView {
             jre_cards,
             interface_prefs,
             font_select,
+            options_state,
         );
+        state.memory_min_value = min_gb;
+        state.memory_max_value = max_gb;
+        state.jvm_args_value = jvm_args_state_value;
         Self {
             tokens,
             state,
@@ -1972,6 +2352,563 @@ impl SettingsView {
 
     pub fn on_open(&mut self, cx: &mut gpui::Context<Self>) {
         self.refresh_storage(cx);
+        if self.state.tab == 1 {
+            self.load_recommended_ram(cx);
+            self.refresh_options_profiles(cx);
+        }
+    }
+
+    fn memory_input(&mut self, is_max: bool, value: &str, cx: &mut gpui::Context<Self>) {
+        let normalized = value.trim().replace(',', ".");
+        let Ok(parsed) = normalized.parse::<f32>() else {
+            return;
+        };
+        if !parsed.is_finite() {
+            return;
+        }
+        if is_max {
+            let min = self.state.memory_min_value.min(64.0).max(0.5);
+            let next = clamp_memory_gb(parsed, min, 64.0);
+            self.state.memory_max_value = next;
+            save_setting_value(
+                "max_memory",
+                serde_json::json!((next * 1024.0).round() as u32),
+            );
+        } else {
+            let max = self.state.memory_max_value.clamp(0.5, 64.0);
+            let next = clamp_memory_gb(parsed, 0.5, max);
+            self.state.memory_min_value = next;
+            save_setting_value(
+                "min_memory",
+                serde_json::json!((next * 1024.0).round() as u32),
+            );
+        }
+        cx.notify();
+    }
+
+    fn set_memory_value(&mut self, is_max: bool, value: f32, cx: &mut gpui::Context<Self>) {
+        if is_max {
+            let min = self.state.memory_min_value.min(64.0).max(0.5);
+            let next = clamp_memory_gb(value, min, 64.0);
+            self.state.memory_max_value = next;
+            self.state.memory_max.update(cx, |input, cx| {
+                input.set_value(format_memory_gb(next), cx);
+            });
+            save_setting_value(
+                "max_memory",
+                serde_json::json!((next * 1024.0).round() as u32),
+            );
+        } else {
+            let max = self.state.memory_max_value.clamp(0.5, 64.0);
+            let next = clamp_memory_gb(value, 0.5, max);
+            self.state.memory_min_value = next;
+            self.state.memory_min.update(cx, |input, cx| {
+                input.set_value(format_memory_gb(next), cx);
+            });
+            save_setting_value(
+                "min_memory",
+                serde_json::json!((next * 1024.0).round() as u32),
+            );
+        }
+        cx.notify();
+    }
+
+    fn apply_ram_step(&mut self, is_max: bool, delta: f32, cx: &mut gpui::Context<Self>) {
+        let current = if is_max {
+            self.state.memory_max_value
+        } else {
+            self.state.memory_min_value
+        };
+        self.set_memory_value(is_max, current + delta, cx);
+    }
+
+    fn load_recommended_ram(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.state.ram_loading || self.state.recommended_ram.is_some() {
+            return;
+        }
+        self.state.ram_loading = true;
+        cx.notify();
+        let handle = tasks::spawn_blocking(system::recommended_ram);
+        cx.spawn(async move |this, cx| {
+            let recommended = handle.await.ok();
+            this.update(cx, |view, cx| {
+                view.state.ram_loading = false;
+                if let Some(recommended) = recommended {
+                    view.state.recommended_ram = Some(recommended);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_recommended_ram(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(ram) = self.state.recommended_ram else {
+            self.load_recommended_ram(cx);
+            return;
+        };
+        let max = clamp_memory_gb(ram.max_gb as f32, 0.5, 64.0);
+        let min = clamp_memory_gb(ram.min_gb as f32, 0.5, max);
+        self.state.memory_min_value = min;
+        self.state.memory_max_value = max;
+        self.state.memory_min.update(cx, |input, cx| {
+            input.set_value(format_memory_gb(min), cx);
+        });
+        self.state.memory_max.update(cx, |input, cx| {
+            input.set_value(format_memory_gb(max), cx);
+        });
+        save_setting_value(
+            "min_memory",
+            serde_json::json!((min * 1024.0).round() as u32),
+        );
+        save_setting_value(
+            "max_memory",
+            serde_json::json!((max * 1024.0).round() as u32),
+        );
+        cx.notify();
+    }
+
+    fn apply_jvm_preset(&mut self, preset: &'static str, cx: &mut gpui::Context<Self>) {
+        let args = jvm_preset_args(preset).to_string();
+        self.state.jvm_args_value = args.clone();
+        self.state.jvm_args.update(cx, |area, cx| {
+            area.set_value(args.clone(), cx);
+        });
+        save_setting_value("jvm_args", serde_json::Value::String(args));
+        cx.notify();
+    }
+
+    fn refresh_options_profiles(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.state.options.loading {
+            return;
+        }
+        self.state.options.loading = true;
+        cx.notify();
+        let handle = tasks::spawn_blocking(options_profiles::list_options_profiles);
+        cx.spawn(async move |this, cx| {
+            let profiles = handle.await.unwrap_or_default();
+            this.update(cx, |view, cx| {
+                view.state.options.profiles = profiles;
+                view.state.options.loading = false;
+                view.state.options.loaded = true;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn options_sync_editor(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(editor) = self.state.options.editing.clone() else {
+            return;
+        };
+        self.state
+            .options
+            .entities
+            .name_input
+            .update(cx, |input, cx| input.set_value(editor.name.clone(), cx));
+        if editor.mode == "advanced" {
+            self.state
+                .options
+                .entities
+                .content_area
+                .update(cx, |area, cx| {
+                    area.set_value(editor.content.clone(), cx);
+                });
+        }
+        let values = minecraft_options::parse_options(&editor.content);
+        for option in minecraft_options::OPTIONS {
+            match option.kind {
+                minecraft_options::OptionKind::Range { .. } => {
+                    if let Some(slider) =
+                        self.state.options.entities.sliders.get(option.key).cloned()
+                    {
+                        let display = minecraft_options::range_display_value(
+                            option,
+                            values.get(option.key).map(String::as_str),
+                        );
+                        slider.update(cx, |slider, cx| slider.set_value(display, cx));
+                    }
+                }
+                minecraft_options::OptionKind::Select { .. } => {
+                    if let Some(select) =
+                        self.state.options.entities.selects.get(option.key).cloned()
+                    {
+                        let raw = values
+                            .get(option.key)
+                            .map(String::as_str)
+                            .unwrap_or(option.default_raw);
+                        select.update(cx, |select, cx| select.set_value(raw, cx));
+                    }
+                }
+                minecraft_options::OptionKind::Toggle => {}
+            }
+        }
+    }
+
+    fn options_start_create(&mut self, preset: Option<&'static str>, cx: &mut gpui::Context<Self>) {
+        let preset_id = preset.unwrap_or("vanilla");
+        let editor = settings_options::OptionsEditor {
+            id: None,
+            name: preset
+                .map(minecraft_options::preset_name)
+                .unwrap_or("")
+                .to_string(),
+            content: minecraft_options::preset_content(preset_id),
+            mode: "visual",
+        };
+        self.state.options.editing = Some(editor);
+        self.state.options.error.clear();
+        self.state.options.notice.clear();
+        self.state.options.search_text.clear();
+        self.state
+            .options
+            .entities
+            .search_input
+            .update(cx, |input, cx| input.set_value("", cx));
+        self.options_sync_editor(cx);
+        cx.notify();
+    }
+
+    fn options_start_edit(&mut self, id: String, cx: &mut gpui::Context<Self>) {
+        let Some(profile) = self
+            .state
+            .options
+            .profiles
+            .iter()
+            .find(|profile| profile.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        self.state.options.editing = Some(settings_options::OptionsEditor {
+            id: Some(profile.id),
+            name: profile.name,
+            content: profile.content,
+            mode: "visual",
+        });
+        self.state.options.error.clear();
+        self.state.options.notice.clear();
+        self.state.options.search_text.clear();
+        self.state
+            .options
+            .entities
+            .search_input
+            .update(cx, |input, cx| input.set_value("", cx));
+        self.options_sync_editor(cx);
+        cx.notify();
+    }
+
+    fn options_cancel(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.state.options.busy {
+            return;
+        }
+        self.state.options.editing = None;
+        cx.notify();
+    }
+
+    fn options_set_mode(&mut self, mode: &'static str, cx: &mut gpui::Context<Self>) {
+        if let Some(editor) = self.state.options.editing.as_mut() {
+            editor.mode = if mode == "advanced" {
+                "advanced"
+            } else {
+                "visual"
+            };
+        }
+        self.options_sync_editor(cx);
+        cx.notify();
+    }
+
+    fn options_set_option(
+        &mut self,
+        key: &'static str,
+        value: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let next = {
+            let Some(editor) = self.state.options.editing.as_mut() else {
+                return;
+            };
+            editor.content = minecraft_options::set_option(&editor.content, key, &value);
+            (editor.content.clone(), editor.mode == "advanced")
+        };
+        if next.1 {
+            self.state
+                .options
+                .entities
+                .content_area
+                .update(cx, |area, cx| {
+                    area.set_value(next.0, cx);
+                });
+        }
+        cx.notify();
+    }
+
+    fn options_reset_option(&mut self, key: &'static str, cx: &mut gpui::Context<Self>) {
+        let next = {
+            let Some(editor) = self.state.options.editing.as_mut() else {
+                return;
+            };
+            editor.content = minecraft_options::remove_option(&editor.content, key);
+            (editor.content.clone(), editor.mode == "advanced")
+        };
+        if next.1 {
+            self.state
+                .options
+                .entities
+                .content_area
+                .update(cx, |area, cx| {
+                    area.set_value(next.0, cx);
+                });
+        }
+        if let Some(option) = minecraft_options::option_by_key(key) {
+            match option.kind {
+                minecraft_options::OptionKind::Range { .. } => {
+                    if let Some(slider) = self.state.options.entities.sliders.get(key).cloned() {
+                        let display = minecraft_options::range_display_value(option, None);
+                        slider.update(cx, |slider, cx| slider.set_value(display, cx));
+                    }
+                }
+                minecraft_options::OptionKind::Select { .. } => {
+                    if let Some(select) = self.state.options.entities.selects.get(key).cloned() {
+                        select.update(cx, |select, cx| select.set_value(option.default_raw, cx));
+                    }
+                }
+                minecraft_options::OptionKind::Toggle => {}
+            }
+        }
+        cx.notify();
+    }
+
+    fn options_clear_search(&mut self, cx: &mut gpui::Context<Self>) {
+        self.state.options.search_text.clear();
+        self.state
+            .options
+            .entities
+            .search_input
+            .update(cx, |input, cx| input.set_value("", cx));
+        cx.notify();
+    }
+
+    fn options_save(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.state.options.busy {
+            return;
+        }
+        let Some(editor) = self.state.options.editing.clone() else {
+            return;
+        };
+        let name = editor.name.trim().to_string();
+        if name.is_empty() {
+            self.state.options.error = "El nombre no puede estar vacío".to_string();
+            self.state.options.notice.clear();
+            cx.notify();
+            return;
+        }
+        self.state.options.busy = true;
+        self.state.options.error.clear();
+        self.state.options.notice.clear();
+        cx.notify();
+        let handle = tasks::spawn_blocking(move || match editor.id {
+            Some(id) => options_profiles::update_options_profile(&id, &name, &editor.content)
+                .map(|_| "Perfil actualizado"),
+            None => options_profiles::create_options_profile(&name, &editor.content)
+                .map(|_| "Perfil creado"),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await.unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |view, cx| {
+                view.state.options.busy = false;
+                match result {
+                    Ok(message) => {
+                        view.state.options.editing = None;
+                        view.state.options.notice = message.to_string();
+                        view.state.options.error.clear();
+                        view.refresh_options_profiles(cx);
+                    }
+                    Err(error) => {
+                        view.state.options.notice.clear();
+                        view.state.options.error = error;
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn options_duplicate(&mut self, id: String, cx: &mut gpui::Context<Self>) {
+        if self.state.options.busy {
+            return;
+        }
+        let Some(profile) = self
+            .state
+            .options
+            .profiles
+            .iter()
+            .find(|profile| profile.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        self.state.options.busy = true;
+        self.state.options.error.clear();
+        self.state.options.notice.clear();
+        cx.notify();
+        let name = format!("{} (copia)", profile.name);
+        let content = profile.content;
+        let handle = tasks::spawn_blocking(move || {
+            options_profiles::create_options_profile(&name, &content)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await.unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |view, cx| {
+                view.state.options.busy = false;
+                match result {
+                    Ok(_) => {
+                        view.state.options.notice = "Perfil creado".to_string();
+                        view.state.options.error.clear();
+                        view.refresh_options_profiles(cx);
+                    }
+                    Err(error) => {
+                        view.state.options.notice.clear();
+                        view.state.options.error = error;
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn options_delete_confirm(&mut self, id: String, cx: &mut gpui::Context<Self>) {
+        if self.state.options.busy {
+            return;
+        }
+        let Some(profile) = self
+            .state
+            .options
+            .profiles
+            .iter()
+            .find(|profile| profile.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        let description = format!(
+            "¿Seguro que quieres eliminar el perfil \"{}\"? Esta acción no se puede deshacer.",
+            profile.name
+        );
+        let handle = tasks::spawn_blocking(move || {
+            rfd::MessageDialog::new()
+                .set_title("Eliminar perfil")
+                .set_description(description)
+                .set_level(rfd::MessageLevel::Warning)
+                .set_buttons(rfd::MessageButtons::OkCancel)
+                .show()
+                == rfd::MessageDialogResult::Ok
+        });
+        cx.spawn(async move |this, cx| {
+            if handle.await.unwrap_or(false) {
+                this.update(cx, |view, cx| view.options_delete_confirmed(id, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn options_delete_confirmed(&mut self, id: String, cx: &mut gpui::Context<Self>) {
+        self.state.options.busy = true;
+        self.state.options.error.clear();
+        self.state.options.notice.clear();
+        cx.notify();
+        let delete_id = id.clone();
+        let handle =
+            tasks::spawn_blocking(move || options_profiles::delete_options_profile(&delete_id));
+        cx.spawn(async move |this, cx| {
+            let result = handle.await.unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |view, cx| {
+                view.state.options.busy = false;
+                match result {
+                    Ok(()) => {
+                        if view
+                            .state
+                            .options
+                            .editing
+                            .as_ref()
+                            .and_then(|editor| editor.id.as_deref())
+                            == Some(id.as_str())
+                        {
+                            view.state.options.editing = None;
+                        }
+                        view.state.options.notice = "Perfil eliminado".to_string();
+                        view.state.options.error.clear();
+                        view.refresh_options_profiles(cx);
+                    }
+                    Err(error) => {
+                        view.state.options.notice.clear();
+                        view.state.options.error = error;
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn options_import(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.state.options.busy {
+            return;
+        }
+        let handle = tasks::spawn_blocking(|| {
+            rfd::FileDialog::new()
+                .set_title("Importar desde archivo")
+                .add_filter("options.txt", &["txt"])
+                .pick_file()
+        });
+        cx.spawn(async move |this, cx| {
+            let picked = handle.await.ok().flatten();
+            if let Some(path) = picked {
+                this.update(cx, |view, cx| {
+                    view.options_import_path(path.to_string_lossy().to_string(), cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn options_import_path(&mut self, path: String, cx: &mut gpui::Context<Self>) {
+        self.state.options.busy = true;
+        self.state.options.error.clear();
+        self.state.options.notice.clear();
+        cx.notify();
+        let handle = tasks::spawn_blocking(move || {
+            options_profiles::import_options_profile_from_file(&path, "")
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await.unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |view, cx| {
+                view.state.options.busy = false;
+                match result {
+                    Ok(_) => {
+                        view.state.options.notice = "Perfil creado".to_string();
+                        view.state.options.error.clear();
+                        view.refresh_options_profiles(cx);
+                    }
+                    Err(error) => {
+                        view.state.options.notice.clear();
+                        view.state.options.error = error;
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn refresh_storage(&mut self, cx: &mut gpui::Context<Self>) {
@@ -2448,6 +3385,10 @@ impl gpui::Render for SettingsView {
                         if index == 0 {
                             view.refresh_storage(cx);
                         }
+                        if index == 1 {
+                            view.load_recommended_ram(cx);
+                            view.refresh_options_profiles(cx);
+                        }
                         if index == 3 {
                             if !view.state.jre_status_loaded {
                                 view.state.jre_status_loaded = true;
@@ -2485,25 +3426,19 @@ impl gpui::Render for SettingsView {
             on_ram_step: {
                 let entity = entity.clone();
                 Rc::new(move |is_max, delta, _window, cx| {
-                    entity.update(cx, |view, cx| {
-                        let (input, key, default) = if is_max {
-                            (view.state.memory_max.clone(), "max_memory", 2.0f32)
-                        } else {
-                            (view.state.memory_min.clone(), "min_memory", 1.0f32)
-                        };
-                        let current = input
-                            .read(cx)
-                            .value()
-                            .trim()
-                            .parse::<f32>()
-                            .unwrap_or(default);
-                        let next = (((current + delta).clamp(0.5, 64.0)) * 2.0).round() / 2.0;
-                        save_setting_value(key, serde_json::json!((next * 1024.0).round() as u32));
-                        input.update(cx, |input, cx| {
-                            input.set_value(format!("{next}"), cx);
-                        });
-                        cx.notify();
-                    });
+                    entity.update(cx, |view, cx| view.apply_ram_step(is_max, delta, cx));
+                })
+            },
+            on_ram_recommended: {
+                let entity = entity.clone();
+                Rc::new(move |_window, cx| {
+                    entity.update(cx, |view, cx| view.apply_recommended_ram(cx));
+                })
+            },
+            on_jvm_preset: {
+                let entity = entity.clone();
+                Rc::new(move |preset, _window, cx| {
+                    entity.update(cx, |view, cx| view.apply_jvm_preset(preset, cx));
                 })
             },
             on_env_add: {
@@ -2795,6 +3730,82 @@ impl gpui::Render for SettingsView {
                     let entity = entity.clone();
                     Rc::new(move |_window, cx| {
                         entity.update(cx, |view, cx| view.confirm_cache_purge(cx));
+                    })
+                },
+            },
+            options: OptionsHandlers {
+                on_new: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |view, cx| view.options_start_create(None, cx));
+                    })
+                },
+                on_preset: {
+                    let entity = entity.clone();
+                    Rc::new(move |preset, _window, cx| {
+                        entity.update(cx, |view, cx| {
+                            view.options_start_create(Some(preset), cx);
+                        });
+                    })
+                },
+                on_import: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |view, cx| view.options_import(cx));
+                    })
+                },
+                on_edit: {
+                    let entity = entity.clone();
+                    Rc::new(move |id, _window, cx| {
+                        entity.update(cx, |view, cx| view.options_start_edit(id, cx));
+                    })
+                },
+                on_duplicate: {
+                    let entity = entity.clone();
+                    Rc::new(move |id, _window, cx| {
+                        entity.update(cx, |view, cx| view.options_duplicate(id, cx));
+                    })
+                },
+                on_delete: {
+                    let entity = entity.clone();
+                    Rc::new(move |id, _window, cx| {
+                        entity.update(cx, |view, cx| view.options_delete_confirm(id, cx));
+                    })
+                },
+                on_save: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |view, cx| view.options_save(cx));
+                    })
+                },
+                on_cancel: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |view, cx| view.options_cancel(cx));
+                    })
+                },
+                on_mode: {
+                    let entity = entity.clone();
+                    Rc::new(move |mode, _window, cx| {
+                        entity.update(cx, |view, cx| view.options_set_mode(mode, cx));
+                    })
+                },
+                on_set: {
+                    let entity = entity.clone();
+                    Rc::new(move |key, value, _window, cx| {
+                        entity.update(cx, |view, cx| view.options_set_option(key, value, cx));
+                    })
+                },
+                on_reset: {
+                    let entity = entity.clone();
+                    Rc::new(move |key, _window, cx| {
+                        entity.update(cx, |view, cx| view.options_reset_option(key, cx));
+                    })
+                },
+                on_clear_search: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |view, cx| view.options_clear_search(cx));
                     })
                 },
             },

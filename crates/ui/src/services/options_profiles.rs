@@ -139,19 +139,14 @@ pub fn get_options_profile(id: &str) -> Option<OptionsProfile> {
         .find(|profile| profile.id == id)
 }
 
-pub fn create_options_profile_from_instance(
-    instance_path: &str,
-    name: &str,
-) -> Result<OptionsProfile, String> {
+pub fn create_options_profile(name: &str, content: &str) -> Result<OptionsProfile, String> {
     validate_name(name)?;
-    let content = std::fs::read_to_string(Path::new(instance_path).join("options.txt"))
-        .map_err(|_| "Esta instancia todavía no tiene un options.txt".to_string())?;
-    validate_content(&content)?;
+    validate_content(content)?;
     let now = now_secs();
     let profile = OptionsProfile {
         id: uuid::Uuid::new_v4().to_string(),
         name: name.trim().to_string(),
-        content,
+        content: content.to_string(),
         created_at: now,
         updated_at: now,
     };
@@ -161,6 +156,69 @@ pub fn create_options_profile_from_instance(
     store.profiles.push(profile.clone());
     store.persist_to(&path)?;
     Ok(profile)
+}
+
+pub fn update_options_profile(
+    id: &str,
+    name: &str,
+    content: &str,
+) -> Result<OptionsProfile, String> {
+    validate_name(name)?;
+    validate_content(content)?;
+    let _guard = lock_store();
+    let path = store_path();
+    let mut store = StoreFile::load_from(&path);
+    let profile = store
+        .profiles
+        .iter_mut()
+        .find(|profile| profile.id == id)
+        .ok_or_else(|| "Perfil no encontrado".to_string())?;
+    profile.name = name.trim().to_string();
+    profile.content = content.to_string();
+    profile.updated_at = now_secs();
+    let updated = profile.clone();
+    store.persist_to(&path)?;
+    Ok(updated)
+}
+
+pub fn delete_options_profile(id: &str) -> Result<(), String> {
+    let _guard = lock_store();
+    let path = store_path();
+    let mut store = StoreFile::load_from(&path);
+    let before = store.profiles.len();
+    store.profiles.retain(|profile| profile.id != id);
+    if store.profiles.len() == before {
+        return Err("Perfil no encontrado".to_string());
+    }
+    store.persist_to(&path)?;
+    Ok(())
+}
+
+pub fn import_options_profile_from_file(
+    file_path: &str,
+    name: &str,
+) -> Result<OptionsProfile, String> {
+    let content = std::fs::read_to_string(file_path)
+        .map_err(|error| format!("No se pudo leer el archivo: {error}"))?;
+    let name = if name.trim().is_empty() {
+        Path::new(file_path)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("options")
+            .to_string()
+    } else {
+        name.to_string()
+    };
+    create_options_profile(&name, &content)
+}
+
+pub fn create_options_profile_from_instance(
+    instance_path: &str,
+    name: &str,
+) -> Result<OptionsProfile, String> {
+    let content = std::fs::read_to_string(Path::new(instance_path).join("options.txt"))
+        .map_err(|_| "Esta instancia todavía no tiene un options.txt".to_string())?;
+    create_options_profile(name, &content)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
