@@ -2,16 +2,14 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, Animation, AnimationExt, AnyElement, App, Context, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
+    Anchor, AnimationExt, AnyElement, App, Context, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, SpringAnimation, SpringConfig,
     StatefulInteractiveElement, Styled, Window, anchored, deferred, div, px, svg,
 };
 
-use crate::components::cubic_bezier;
 use crate::theme::Tokens;
 
-const MENU_OPEN_MS: u64 = 200;
-const MENU_CLOSE_MS: u64 = 260;
+const MENU_CLOSE_MS: u64 = 300;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectStatus {
@@ -75,6 +73,10 @@ pub struct Select {
     loading: bool,
     compact: bool,
     dense: bool,
+    trigger_height: Option<gpui::Pixels>,
+    trigger_font_size: Option<gpui::Pixels>,
+    joined_left: bool,
+    joined_right: bool,
     open: bool,
     menu_mounted: bool,
     menu_closing: bool,
@@ -107,6 +109,10 @@ impl Select {
             loading: false,
             compact: false,
             dense: false,
+            trigger_height: None,
+            trigger_font_size: None,
+            joined_left: false,
+            joined_right: false,
             open: false,
             menu_mounted: false,
             menu_closing: false,
@@ -151,6 +157,26 @@ impl Select {
 
     pub fn dense(mut self, dense: bool) -> Self {
         self.dense = dense;
+        self
+    }
+
+    pub fn trigger_height(mut self, height: gpui::Pixels) -> Self {
+        self.trigger_height = Some(height);
+        self
+    }
+
+    pub fn trigger_font_size(mut self, size: gpui::Pixels) -> Self {
+        self.trigger_font_size = Some(size);
+        self
+    }
+
+    pub fn joined_left(mut self) -> Self {
+        self.joined_left = true;
+        self
+    }
+
+    pub fn joined_right(mut self) -> Self {
+        self.joined_right = true;
         self
     }
 
@@ -532,11 +558,20 @@ impl Render for Select {
                     .shadow(vec![tokens.shadow_sm.to_box_shadow()])
             })
             .when(self.dense, |this| {
-                this.min_h(px(26.0))
+                this.h(px(26.0))
                     .px(px(8.0))
                     .py(px(5.0))
                     .rounded(tokens.radius_sm)
                     .text_size(px(10.5))
+            })
+            .when_some(self.trigger_height, |this, height| this.min_h(height))
+            .when_some(self.trigger_font_size, |this, size| this.text_size(size))
+            .whitespace_nowrap()
+            .when(self.joined_left, |this| {
+                this.rounded_tr(px(0.0)).rounded_br(px(0.0)).border_r_0()
+            })
+            .when(self.joined_right, |this| {
+                this.rounded_tl(px(0.0)).rounded_bl(px(0.0))
             })
             .when(open, |this| {
                 this.shadow(vec![tokens.focus_ring.to_box_shadow()])
@@ -595,6 +630,8 @@ impl Render for Select {
         }
         let trigger_text_size = if self.dense {
             px(10.5)
+        } else if let Some(size) = self.trigger_font_size {
+            size
         } else {
             tokens.font_size_control
         };
@@ -606,6 +643,10 @@ impl Render for Select {
             .flex_1()
             .child(
                 div()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
                     .text_size(trigger_text_size)
                     .text_color(if selected.is_some() || self.loading {
                         tokens.text_primary
@@ -790,26 +831,23 @@ impl Render for Select {
                             .collect::<Vec<_>>(),
                     )
             };
-            let animated_menu = if closing {
-                menu.with_animation(
-                    ("select-menu-close-anim", self.menu_animation_id as usize),
-                    Animation::new(Duration::from_millis(MENU_CLOSE_MS))
-                        .with_easing(|t| cubic_bezier(t, 0.4, 0.0, 0.2, 1.0)),
-                    |this, progress| this.mt(px(8.0 + 10.0 * progress)).opacity(1.0 - progress),
-                )
-                .into_any_element()
-            } else {
-                menu.with_animation(
-                    ("select-menu-anim", self.menu_animation_id as usize),
-                    Animation::new(Duration::from_millis(MENU_OPEN_MS))
-                        .with_easing(|t| 1.0 - (1.0 - t).powi(3)),
+            let animated_menu = menu
+                .with_spring(
+                    gpui::ElementId::Name(SharedString::from(format!("{}-menu-spring", self.id))),
+                    SpringAnimation::new(SpringConfig::new(240.0, 31.5, 1.0))
+                        .to(if closing { 0.0 } else { 1.0 })
+                        .from(if closing { 1.0 } else { 0.0 }),
                     move |this, progress| {
-                        let offset = 8.0 * (1.0 - progress);
-                        this.mt(px(8.0 + offset)).opacity(progress)
+                        let factor = progress.clamp(0.0, 1.0);
+                        let offset = if closing {
+                            -6.0 * (1.0 - factor)
+                        } else {
+                            8.0 * (1.0 - factor)
+                        };
+                        this.mt(px(8.0 + offset)).opacity(factor)
                     },
                 )
-                .into_any_element()
-            };
+                .into_any_element();
 
             container.child(
                 deferred(

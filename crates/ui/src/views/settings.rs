@@ -12,10 +12,11 @@ use crate::services::tasks;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext, Entity, InteractiveElement, IntoElement,
-    ParentElement, SharedString, SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled,
-    Window, div, percentage, px, svg,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, percentage, px,
+    svg,
 };
 
+use crate::components::Collapsible;
 use crate::components::input::{Checkbox, TextInput};
 use crate::components::select::{Select, SelectOption};
 use crate::components::textarea::TextArea;
@@ -122,7 +123,7 @@ impl SettingsState {
 pub struct SettingsHandlers {
     pub on_close: Rc<dyn Fn(&mut Window, &mut App)>,
     pub on_tab: Rc<dyn Fn(usize, &gpui::MouseDownEvent, &mut Window, &mut App)>,
-    pub on_section: Rc<dyn Fn(usize, &gpui::MouseDownEvent, &mut Window, &mut App)>,
+    pub on_section: Rc<dyn Fn(usize, &mut Window, &mut App)>,
     pub on_bool: Rc<dyn Fn(&'static str, bool, &mut Window, &mut App)>,
     pub on_ram_step: Rc<dyn Fn(bool, f32, &mut Window, &mut App)>,
     pub on_env_add: Rc<dyn Fn(&mut Window, &mut App)>,
@@ -392,95 +393,16 @@ fn accordion(
     content: AnyElement,
 ) -> AnyElement {
     let on_section = handlers.on_section.clone();
-    let full_height = content_height + 60.0;
-    let body = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .flex_shrink_0()
-        .overflow_hidden()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_shrink_0()
-                .px(px(10.0))
-                .pt(px(4.0))
-                .pb(px(10.0))
-                .child(content),
-        )
-        .with_spring(
-            ("settings-section-height", index),
-            SpringAnimation::new(SpringConfig::new(560.0, 47.0, 1.0))
-                .to(if open { full_height } else { 0.0 })
-                .from(if open { full_height } else { 0.0 }),
-            move |this, height| this.max_h(px(height.clamp(0.0, full_height))),
-        )
-        .into_any_element();
-
-    div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .flex_shrink_0()
-        .bg(tokens.bg_card)
-        .border_b_1()
-        .border_color(tokens.border)
-        .child(
-            div()
-                .id(("settings-section", index))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_between()
-                .w_full()
-                .px(px(10.0))
-                .py(px(8.0))
-                .rounded(tokens.radius_sm)
-                .cursor_pointer()
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .hover(|style| style.bg(tokens.surface_selected))
-                .when(open, |this| this.border_b_1().border_color(tokens.border))
-                .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
-                    on_section(index, event, window, cx);
-                })
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(7.0))
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(
-                            svg()
-                                .path(icon.to_string())
-                                .size(px(18.0))
-                                .text_color(tokens.text_secondary),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .font(tokens.font(tokens.font_weight_bold))
-                                .text_color(tokens.text_primary)
-                                .whitespace_nowrap()
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .child(title),
-                        ),
-                )
-                .child(
-                    svg()
-                        .path(if open {
-                            "icons/ui/chevron-down.svg"
-                        } else {
-                            "icons/ui/chevron-right.svg"
-                        })
-                        .size(px(16.0))
-                        .text_color(tokens.accent),
-                ),
-        )
-        .child(body)
-        .into_any_element()
+    Collapsible::new(
+        SharedString::from(format!("settings-section-{index}")),
+        title,
+    )
+    .icon(icon)
+    .open(open)
+    .content_height(content_height + 60.0)
+    .divider(true)
+    .on_toggle(move |_next_open, _event, window, cx| on_section(index, window, cx))
+    .render(tokens, content)
 }
 
 fn section_group(tokens: &Tokens, children: Vec<AnyElement>) -> AnyElement {
@@ -1996,7 +1918,7 @@ impl gpui::Render for SettingsView {
             },
             on_section: {
                 let entity = entity.clone();
-                Rc::new(move |index, _event, _window, cx| {
+                Rc::new(move |index, _window, cx| {
                     entity.update(cx, |view, cx| {
                         if let Some(open) = view.state.sections.get_mut(index) {
                             *open = !*open;

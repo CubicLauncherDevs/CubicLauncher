@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px, svg,
+    AnimationExt, AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, SpringAnimation, SpringConfig, Styled, Window, div, px, svg,
 };
 
 use crate::theme::Tokens;
@@ -11,7 +11,9 @@ pub struct Collapsible {
     title: SharedString,
     icon: Option<SharedString>,
     open: bool,
-    on_toggle: Option<Box<dyn Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static>>,
+    content_height: f32,
+    divider: bool,
+    on_toggle: Option<Box<dyn Fn(bool, &gpui::MouseDownEvent, &mut Window, &mut App) + 'static>>,
 }
 
 impl Collapsible {
@@ -21,6 +23,8 @@ impl Collapsible {
             title: title.into(),
             icon: None,
             open: true,
+            content_height: 320.0,
+            divider: false,
             on_toggle: None,
         }
     }
@@ -40,9 +44,19 @@ impl Collapsible {
         self
     }
 
+    pub fn content_height(mut self, height: f32) -> Self {
+        self.content_height = height.max(1.0);
+        self
+    }
+
+    pub fn divider(mut self, divider: bool) -> Self {
+        self.divider = divider;
+        self
+    }
+
     pub fn on_toggle(
         mut self,
-        handler: impl Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static,
+        handler: impl Fn(bool, &gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_toggle = Some(Box::new(handler));
         self
@@ -51,6 +65,7 @@ impl Collapsible {
     pub fn render(self, tokens: &Tokens, content: impl IntoElement) -> AnyElement {
         let next_open = !self.open;
         let open = self.open;
+        let divider = self.divider;
         let on_toggle = self.on_toggle;
         let id = self.id.clone();
         let title = self.title.clone();
@@ -64,11 +79,22 @@ impl Collapsible {
             .w_full()
             .px(px(10.0))
             .py(px(8.0))
-            .rounded(tokens.radius_sm)
             .cursor_pointer()
             .hover(|style| style.bg(tokens.surface_selected))
-            .when(open, |this| this.border_b_1().border_color(tokens.border))
-            .on_click(move |event, window, cx| {
+            .when(open, |this| {
+                this.rounded_tl(tokens.radius_sm)
+                    .rounded_tr(tokens.radius_sm)
+                    .border_b_1()
+                    .border_color(tokens.border)
+            })
+            .when(!open, |this| {
+                this.rounded_tl(tokens.radius_sm)
+                    .rounded_tr(tokens.radius_sm)
+                    .rounded_bl(tokens.radius_sm)
+                    .rounded_br(tokens.radius_sm)
+            })
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                cx.stop_propagation();
                 if let Some(handler) = on_toggle.as_ref() {
                     handler(next_open, event, window, cx);
                 }
@@ -85,32 +111,44 @@ impl Collapsible {
                             svg()
                                 .path(icon.to_string())
                                 .size(px(18.0))
+                                .flex_shrink_0()
                                 .text_color(tokens.text_secondary),
                         )
                     })
                     .child(
                         div()
+                            .min_w(px(0.0))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
                             .text_size(px(12.0))
                             .font(tokens.font(tokens.font_weight_bold))
                             .text_color(tokens.text_primary)
-                            .child(title),
+                            .child(title.to_uppercase()),
                     ),
             )
             .child(
                 svg()
                     .path(if open {
-                        "icons/ui/chevron-down.svg"
+                        "icons/log/chevron-up.svg"
                     } else {
-                        "icons/ui/chevron-right.svg"
+                        "icons/ui/chevron-down.svg"
                     })
                     .size(px(16.0))
+                    .flex_shrink_0()
                     .text_color(tokens.accent),
             );
 
         let root = div()
             .flex()
             .flex_col()
+            .w_full()
+            .flex_shrink_0()
+            .overflow_hidden()
             .bg(tokens.bg_card)
+            .when(divider, |this| {
+                this.border_b_1().border_color(tokens.border)
+            })
             .when_some(tokens.card_gradient.clone(), |this, gradient| {
                 if gradient.stops.len() >= 2 {
                     this.bg(gpui::linear_gradient(
@@ -127,12 +165,24 @@ impl Collapsible {
             })
             .child(header);
 
-        if open {
-            root.child(div().px(px(10.0)).pt(px(4.0)).pb(px(10.0)).child(content))
-                .into_any_element()
-        } else {
-            root.into_any_element()
-        }
+        let full_height = self.content_height;
+        let body = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .flex_shrink_0()
+            .min_h(px(0.0))
+            .overflow_hidden()
+            .child(div().px(px(10.0)).pt(px(4.0)).pb(px(10.0)).child(content))
+            .with_spring(
+                ElementId::Name(SharedString::from(format!("{id}-height"))),
+                SpringAnimation::new(SpringConfig::new(420.0, 41.0, 1.0))
+                    .to(if open { full_height } else { 0.0 })
+                    .from(if open { full_height } else { 0.0 }),
+                move |this, height| this.max_h(px(height.clamp(0.0, full_height))),
+            );
+
+        root.child(body).into_any_element()
     }
 }
 

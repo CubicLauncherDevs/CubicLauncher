@@ -825,7 +825,6 @@ fn render_manual(
         .child(
             div()
                 .flex()
-                .gap(px(12.0))
                 .w_full()
                 .child(div().flex_1().min_w(px(0.0)).child(state.mc_select.clone()))
                 .child(
