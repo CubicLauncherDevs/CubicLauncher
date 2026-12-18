@@ -89,7 +89,20 @@ pub async fn versions(state: &PackState) -> Result<Vec<PackVersion>> {
             })
             .collect()
     } else if state.source == "curseforge" {
-        Err("La actualización de packs de CurseForge no está disponible todavía".into())
+        let project_id: u32 = project
+            .parse()
+            .map_err(|_| "Proyecto CurseForge inválido")?;
+        let api_key = super::curseforge::resolve_api_key(None)?;
+        let files = super::curseforge::get_all_project_files(project_id, &api_key).await?;
+        Ok(files
+            .into_iter()
+            .filter(|file| file.is_available && !file.is_server_pack)
+            .map(|file| PackVersion {
+                id: file.id.to_string(),
+                name: file.display_name.clone(),
+                version: file.display_name,
+            })
+            .collect())
     } else {
         Err("Seleccioná un archivo local para actualizar este pack".into())
     }
@@ -132,7 +145,25 @@ async fn download_archive(state: &PackState, version: &str, destination: &Path) 
             file["hashes"]["sha1"].as_str().map(str::to_owned),
         )
     } else if state.source == "curseforge" {
-        return Err("La actualización de packs de CurseForge no está disponible todavía".into());
+        let file_id: u32 = version.parse().map_err(|_| "Versión CurseForge inválida")?;
+        let api_key = super::curseforge::resolve_api_key(None)?;
+        let files = super::curseforge::get_mod_files_by_ids(&[file_id], &api_key).await?;
+        let file = files.first().ok_or("Versión no disponible")?;
+        if file.mod_id.map(|id| id.to_string()).as_deref() != Some(project) || file.is_server_pack {
+            return Err("La versión no pertenece al modpack de cliente seleccionado".into());
+        }
+        let url = file
+            .download_url
+            .clone()
+            .filter(|url| !url.trim().is_empty())
+            .unwrap_or_else(|| super::curseforge::curseforge_cdn_url(file.id, &file.file_name));
+        (
+            url,
+            file.hashes
+                .iter()
+                .find(|hash| hash.algo == 1)
+                .map(|hash| hash.value.clone()),
+        )
     } else {
         return Err("Pack sin origen remoto".into());
     };
@@ -191,20 +222,46 @@ async fn stage_archive(
     destination: &Path,
     reuse: Option<&Path>,
 ) -> Result<PackState> {
+    // Validate all paths, including overrides, before the installer writes anything.
     let mut state = modpack::inspect_archive(archive).await?;
-    let shared = super::instances::cubic_home().join("shared");
-    if let Some(source_root) = reuse {
-        let source_root = source_root.to_path_buf();
-        let destination_path = destination.to_path_buf();
-        let paths: Vec<String> = state.files.keys().cloned().collect();
-        let _ = tokio::task::spawn_blocking(move || {
-            seed_staging(&destination_path, &source_root, &paths)
-        })
-        .await;
+    let archive_path = archive.to_path_buf();
+    let mrpack = tokio::task::spawn_blocking(move || -> Result<bool> {
+        let archive = zip::ZipArchive::new(File::open(archive_path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        Ok(archive
+            .file_names()
+            .filter_map(|name| name.ok())
+            .any(|name| name == "modrinth.index.json"))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let shared = super::java::shared_dir();
+    if mrpack {
+        // install_mrpack downloads straight into `destination`, so seeding it lets
+        // the downloader skip files that are already installed.
+        if let Some(source_root) = reuse {
+            let source_root = source_root.to_path_buf();
+            let destination_path = destination.to_path_buf();
+            let paths: Vec<String> = state.files.keys().cloned().collect();
+            let _ = tokio::task::spawn_blocking(move || {
+                seed_staging(&destination_path, &source_root, &paths)
+            })
+            .await;
+        }
+        cubrinth::mrpack::install_mrpack(archive, destination, &shared, None)
+            .await
+            .map_err(|e| e.to_string())?;
+    } else {
+        super::curseforge_modpack::install_curseforge_modpack(
+            archive,
+            destination,
+            &shared,
+            None,
+            reuse,
+            None,
+        )
+        .await?;
     }
-    cubrinth::mrpack::install_mrpack(archive, destination, &shared, None)
-        .await
-        .map_err(|e| e.to_string())?;
     let root = destination.to_path_buf();
     tokio::task::spawn_blocking(move || {
         modpack::verify_files(&root, &mut state)?;

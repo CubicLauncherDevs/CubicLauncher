@@ -226,54 +226,96 @@ struct IndexFile {
     env: Option<BTreeMap<String, String>>,
 }
 
-fn archive_data(path: &Path) -> Result<PackState, String> {
+struct ArchiveData {
+    state: PackState,
+    curseforge_files: Vec<(u32, u32)>,
+    overrides: BTreeMap<String, PackFile>,
+}
+
+fn archive_data(path: &Path) -> Result<ArchiveData, String> {
     let mut archive = zip::ZipArchive::new(File::open(path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    if !archive
+    let mrpack = archive
         .file_names()
         .filter_map(|name| name.ok())
-        .any(|n| n == "modrinth.index.json")
-    {
-        return Err("El archivo no es un modpack de Modrinth (.mrpack)".into());
-    }
-    let metadata = cubrinth::mrpack::parse_mrpack(path).map_err(|e| e.to_string())?;
-    let json: serde_json::Value = serde_json::from_reader(
-        archive
-            .by_name("modrinth.index.json")
-            .map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    let entries: Vec<IndexFile> =
-        serde_json::from_value(json["files"].clone()).map_err(|e| e.to_string())?;
+        .any(|n| n == "modrinth.index.json");
     let mut files = BTreeMap::new();
-    for entry in entries {
-        valid_path(&entry.path)?;
-        if entry
-            .env
-            .as_ref()
-            .and_then(|e| e.get("client"))
-            .is_some_and(|e| e == "unsupported")
-        {
-            continue;
+    let mut curseforge_files = Vec::new();
+    let (name, version, author, game_version, overrides_prefix) = if mrpack {
+        let metadata = cubrinth::mrpack::parse_mrpack(path).map_err(|e| e.to_string())?;
+        let json: serde_json::Value = serde_json::from_reader(
+            archive
+                .by_name("modrinth.index.json")
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let entries: Vec<IndexFile> =
+            serde_json::from_value(json["files"].clone()).map_err(|e| e.to_string())?;
+        for entry in entries {
+            valid_path(&entry.path)?;
+            if entry
+                .env
+                .as_ref()
+                .and_then(|e| e.get("client"))
+                .is_some_and(|e| e == "unsupported")
+            {
+                continue;
+            }
+            if entry.downloads.is_empty() {
+                return Err(format!("Archivo sin descarga: {}", entry.path));
+            }
+            files.insert(
+                entry.path,
+                PackFile {
+                    sha1: entry.hashes.get("sha1").cloned().unwrap_or_default(),
+                    downloads: entry.downloads,
+                    size: entry.file_size,
+                },
+            );
         }
-        if entry.downloads.is_empty() {
-            return Err(format!("Archivo sin descarga: {}", entry.path));
-        }
-        files.insert(
-            entry.path,
-            PackFile {
-                sha1: entry.hashes.get("sha1").cloned().unwrap_or_default(),
-                downloads: entry.downloads,
-                size: entry.file_size,
-            },
-        );
-    }
-    let game_version = metadata
-        .game_version
+        (
+            metadata.name,
+            metadata.version_id,
+            metadata.author,
+            metadata.game_version,
+            "overrides/".to_string(),
+        )
+    } else {
+        let metadata = super::curseforge_modpack::parse_curseforge_modpack(path)?;
+        let manifest: super::curseforge_modpack::CurseForgeModpackManifest =
+            serde_json::from_reader(
+                archive
+                    .by_name("manifest.json")
+                    .map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+        valid_path(&manifest.overrides)?;
+        curseforge_files = manifest
+            .files
+            .into_iter()
+            .filter(|file| file.required)
+            .map(|file| (file.project_id, file.file_id))
+            .collect();
+        (
+            metadata.name,
+            metadata.version,
+            Some(manifest.author).filter(|author| !author.trim().is_empty()),
+            metadata.game_version,
+            format!("{}/", manifest.overrides),
+        )
+    };
+    let game_version = game_version
         .ok_or("El pack no indica una versión de Minecraft")?
         .to_version_id();
+    let mut overrides = BTreeMap::new();
     // Client overrides always win, regardless of archive entry order.
-    for prefix in ["overrides/", "client-overrides/"] {
+    for prefix in [
+        overrides_prefix.as_str(),
+        if mrpack { "client-overrides/" } else { "" },
+    ] {
+        if prefix.is_empty() {
+            continue;
+        }
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
             let name = entry.name().map_err(|e| e.to_string())?;
@@ -295,7 +337,7 @@ fn archive_data(path: &Path) -> Result<PackState, String> {
                 hash.update(&buffer[..n]);
                 size += n as u64;
             }
-            files.insert(
+            overrides.insert(
                 relative,
                 PackFile {
                     sha1: hash.finalize().iter().map(|b| format!("{b:02x}")).collect(),
@@ -305,28 +347,82 @@ fn archive_data(path: &Path) -> Result<PackState, String> {
             );
         }
     }
-    Ok(PackState {
-        schema_version: 1,
-        source: "local".into(),
-        project_id: None,
-        version_id: None,
-        name: metadata.name,
-        author: metadata.author,
-        icon_url: None,
-        version: metadata.version_id,
-        game_version,
-        locked: true,
-        files,
-        identities: BTreeMap::new(),
-        needs_inventory: false,
+    Ok(ArchiveData {
+        state: PackState {
+            schema_version: 1,
+            source: "local".into(),
+            project_id: None,
+            version_id: None,
+            name,
+            author,
+            icon_url: None,
+            version,
+            game_version,
+            locked: true,
+            files,
+            identities: BTreeMap::new(),
+            needs_inventory: false,
+        },
+        curseforge_files,
+        overrides,
     })
 }
 
 pub async fn inspect_archive(path: &Path) -> Result<PackState, String> {
     let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || archive_data(&path))
+    let mut data = tokio::task::spawn_blocking(move || archive_data(&path))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    if !data.curseforge_files.is_empty() {
+        let api_key = super::curseforge::resolve_api_key(None)?;
+        let mut file_ids: Vec<u32> = data
+            .curseforge_files
+            .iter()
+            .map(|(_, file_id)| *file_id)
+            .collect();
+        file_ids.sort_unstable();
+        file_ids.dedup();
+        let mut project_ids: Vec<u32> = data
+            .curseforge_files
+            .iter()
+            .map(|(project_id, _)| *project_id)
+            .collect();
+        project_ids.sort_unstable();
+        project_ids.dedup();
+        let files = super::curseforge::get_mod_files_by_ids(&file_ids, &api_key).await?;
+        let classes = super::curseforge::get_project_classes(&project_ids, &api_key).await?;
+        for (project_id, file_id) in &data.curseforge_files {
+            let file = files
+                .iter()
+                .find(|file| file.id == u64::from(*file_id))
+                .ok_or_else(|| format!("Archivo CurseForge no disponible: {file_id}"))?;
+            let folder = match classes.get(project_id).copied() {
+                Some(super::curseforge::RESOURCE_PACKS_CLASS_ID) => "resourcepacks",
+                Some(super::curseforge::SHADERS_CLASS_ID) => "shaderpacks",
+                _ => "mods",
+            };
+            let relative = format!("{folder}/{}", file.file_name);
+            valid_path(&relative)?;
+            data.state.files.insert(
+                relative,
+                PackFile {
+                    sha1: file
+                        .hashes
+                        .iter()
+                        .find(|hash| hash.algo == 1)
+                        .map(|hash| hash.value.clone())
+                        .unwrap_or_default(),
+                    downloads: vec![super::curseforge::curseforge_cdn_url(
+                        file.id,
+                        &file.file_name,
+                    )],
+                    size: file.file_length,
+                },
+            );
+        }
+    }
+    data.state.files.extend(data.overrides);
+    Ok(data.state)
 }
 
 pub(super) fn verify_files(root: &Path, state: &mut PackState) -> Result<(), String> {
@@ -390,4 +486,53 @@ pub async fn restore_inventory(root: &Path) -> Result<PackSummary, String> {
         .ok_or("La instancia no está basada en un modpack")?;
     let restored = super::modpack_update::restore_legacy(root, state).await?;
     Ok(restored.summary())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn curseforge_archive_inventory_reads_manifest_overrides_and_loader() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("pack.zip");
+        let mut archive = zip::ZipWriter::new(File::create(&path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        archive.start_file("manifest.json", options).unwrap();
+        serde_json::to_writer(
+            &mut archive,
+            &serde_json::json!({
+                "manifestType": "minecraftModpack", "manifestVersion": 1,
+                "name": "Pack", "version": "2.0", "author": "Author",
+                "description": "Summary", "files": [],
+                "overrides": "overrides",
+                "minecraft": {
+                    "version": "1.21.1",
+                    "modLoaders": [{"id": "neoforge-21.1.0", "primary": true}]
+                }
+            }),
+        )
+        .unwrap();
+        archive
+            .start_file("overrides/config/settings.txt", options)
+            .unwrap();
+        archive.write_all(b"settings").unwrap();
+        archive.finish().unwrap();
+
+        let state = inspect_archive(&path).await.unwrap();
+        assert_eq!(state.source, "local");
+        assert_eq!(state.name, "Pack");
+        assert_eq!(state.version, "2.0");
+        assert_eq!(state.author.as_deref(), Some("Author"));
+        assert_eq!(state.game_version, "1.21.1-neoforge-21.1.0");
+        assert!(state.locked);
+        assert!(!state.needs_inventory);
+        assert_eq!(state.files.len(), 1);
+        let expected: String = Sha1::digest(b"settings")
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(state.files["config/settings.txt"].sha1, expected);
+        assert!(state.files["config/settings.txt"].downloads.is_empty());
+    }
 }
