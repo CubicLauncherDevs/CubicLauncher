@@ -68,6 +68,7 @@ impl SegmentedControl {
 
         div()
             .flex()
+            .w_full()
             .gap(px(3.0))
             .p(px(3.0))
             .border_1()
@@ -100,12 +101,8 @@ impl SegmentedControl {
                     } else {
                         gpui::hsla(0.0, 0.0, 0.0, 0.0)
                     })
-                    .text_size(tokens.font_size_sm)
-                    .font(tokens.font(if selected {
-                        tokens.font_weight_medium
-                    } else {
-                        tokens.font_weight_medium
-                    }))
+                    .text_size(px(11.2))
+                    .font(tokens.font(tokens.font_weight_medium))
                     .text_color(if selected {
                         tokens.text_primary
                     } else {

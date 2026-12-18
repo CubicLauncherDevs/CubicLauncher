@@ -6,6 +6,7 @@ use std::time::Duration;
 use crate::services::instances::{save_setting_bool, save_setting_value};
 use crate::services::interface::{
     FONT_THEME, INTERFACE_DENSITIES, INTERFACE_SCALES, InterfacePreferences, PROJECT_FONTS,
+    density_spacing,
 };
 use crate::services::java::{
     self, DEFAULT_JRE_VENDORS, JRE_VERSIONS, JreInfo, vendor_hint, vendor_label,
@@ -16,13 +17,13 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext, Entity, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, percentage, px,
-    svg,
+    relative, svg,
 };
 
-use crate::components::Collapsible;
 use crate::components::input::{Checkbox, TextInput};
 use crate::components::select::{Select, SelectOption};
 use crate::components::textarea::TextArea;
+use crate::components::{Collapsible, SegmentedControl, SegmentedOption};
 use crate::theme::Tokens;
 
 pub const SECTION_COUNT: usize = 15;
@@ -430,7 +431,7 @@ fn section_group(tokens: &Tokens, children: Vec<AnyElement>) -> AnyElement {
         .flex_col()
         .w_full()
         .flex_shrink_0()
-        .mb(px(16.0))
+        .mb(density_spacing(16.0))
         .border_1()
         .border_color(tokens.border)
         .overflow_hidden()
@@ -934,83 +935,29 @@ fn minecraft_tab(
     )
 }
 
-fn interface_segmented(
-    tokens: &Tokens,
-    id_prefix: &'static str,
-    options: Vec<(String, String)>,
-    selected: &str,
-    on_select: &Rc<dyn Fn(String, &mut Window, &mut App)>,
-) -> AnyElement {
-    let buttons: Vec<AnyElement> = options
-        .into_iter()
-        .enumerate()
-        .map(|(index, (value, label))| {
-            let active = selected == value;
-            let handler = on_select.clone();
-            let on_click_value = value.clone();
-            div()
-                .id((id_prefix, index))
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_1()
-                .py(px(5.0))
-                .rounded(tokens.radius_sm)
-                .border_1()
-                .border_color(if active { tokens.accent } else { tokens.border })
-                .bg(if active {
-                    tokens.accent
-                } else {
-                    tokens.bg_input
-                })
-                .text_size(px(11.2))
-                .font(tokens.font(tokens.font_weight_medium))
-                .text_color(if active {
-                    tokens.accent_text
-                } else {
-                    tokens.text_secondary
-                })
-                .cursor_pointer()
-                .hover(move |style| {
-                    if active {
-                        style
-                    } else {
-                        style.text_color(tokens.text_primary)
-                    }
-                })
-                .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
-                    cx.stop_propagation();
-                    handler(on_click_value.clone(), window, cx);
-                })
-                .child(label)
-                .into_any_element()
-        })
-        .collect();
-    div()
-        .flex()
-        .gap(px(6.0))
-        .w_full()
-        .children(buttons)
-        .into_any_element()
-}
-
 fn interface_settings_content(
     tokens: &Tokens,
     state: &SettingsState,
     handlers: &SettingsHandlers,
 ) -> AnyElement {
     let prefs = state.interface_prefs.borrow().clone();
-    let scale_handler: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+    let scale_handler: Rc<dyn Fn(SharedString, &gpui::ClickEvent, &mut Window, &mut App)> = {
         let handler = handlers.on_interface_scale.clone();
-        Rc::new(move |value, window, cx| {
+        Rc::new(move |value, _event, window, cx| {
             if let Ok(scale) = value.parse::<u32>() {
                 handler(scale, window, cx);
             }
         })
     };
+    let density_handler: Rc<dyn Fn(SharedString, &gpui::ClickEvent, &mut Window, &mut App)> = {
+        let handler = handlers.on_interface_density.clone();
+        Rc::new(move |value, _event, window, cx| {
+            handler(value.to_string(), window, cx);
+        })
+    };
     let scale_options = INTERFACE_SCALES
         .into_iter()
-        .map(|scale| (scale.to_string(), format!("{scale} %")))
+        .map(|scale| SegmentedOption::new(scale.to_string(), format!("{scale} %")))
         .collect();
     let density_options = INTERFACE_DENSITIES
         .into_iter()
@@ -1020,7 +967,7 @@ fn interface_settings_content(
                 "comfortable" => "Cómoda",
                 _ => "Del tema",
             };
-            (density.to_string(), label.to_string())
+            SegmentedOption::new(density, label)
         })
         .collect();
     let field_label = |label: &'static str| {
@@ -1034,6 +981,7 @@ fn interface_settings_content(
         div()
             .mt(px(6.0))
             .text_size(px(10.5))
+            .line_height(relative(1.5))
             .text_color(tokens.text_muted)
             .whitespace_normal()
             .child(hint)
@@ -1042,20 +990,25 @@ fn interface_settings_content(
     div()
         .flex()
         .flex_col()
-        .gap(px(14.0))
+        .gap(density_spacing(14.0))
         .pt(px(10.0))
         .child(
             div()
                 .flex()
                 .flex_col()
+                .min_w(px(0.0))
                 .child(field_label("Escala de interfaz"))
-                .child(interface_segmented(
-                    tokens,
-                    "interface-scale",
-                    scale_options,
-                    &prefs.scale.to_string(),
-                    &scale_handler,
-                ))
+                .child(
+                    SegmentedControl::new(
+                        "interface-scale",
+                        prefs.scale.to_string(),
+                        scale_options,
+                    )
+                    .on_change(move |value, event, window, cx| {
+                        scale_handler(value, event, window, cx)
+                    })
+                    .render(tokens),
+                )
                 .child(field_hint(
                     "Cambia el tamaño de toda la ventana. 100 % es el tamaño original.",
                 )),
@@ -1064,14 +1017,19 @@ fn interface_settings_content(
             div()
                 .flex()
                 .flex_col()
+                .min_w(px(0.0))
                 .child(field_label("Densidad"))
-                .child(interface_segmented(
-                    tokens,
-                    "interface-density",
-                    density_options,
-                    &prefs.density,
-                    &handlers.on_interface_density,
-                ))
+                .child(
+                    SegmentedControl::new(
+                        "interface-density",
+                        prefs.density.clone(),
+                        density_options,
+                    )
+                    .on_change(move |value, event, window, cx| {
+                        density_handler(value, event, window, cx)
+                    })
+                    .render(tokens),
+                )
                 .child(field_hint(
                     "Separación entre tarjetas, listas y opciones, sin alterar su tamaño ni la tipografía.",
                 )),
@@ -1080,8 +1038,16 @@ fn interface_settings_content(
             div()
                 .flex()
                 .flex_col()
+                .min_w(px(0.0))
                 .child(field_label("Fuente"))
-                .child(select_control(state.font_select.clone()))
+                .child(
+                    div()
+                        .w_full()
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation()
+                        })
+                        .child(state.font_select.clone()),
+                )
                 .child(field_hint(
                     "Tipografía de toda la interfaz. «Del tema» usa la que define el tema activo.",
                 )),
@@ -1094,17 +1060,21 @@ fn interface_settings_content(
                 .child(
                     div()
                         .id("interface-reset")
-                        .px(px(10.0))
-                        .py(px(5.0))
+                        .px(px(12.0))
+                        .py(px(6.0))
                         .rounded(tokens.radius_sm)
                         .border_1()
                         .border_color(tokens.border)
                         .bg(tokens.bg_input)
-                        .text_size(px(11.2))
+                        .text_size(px(9.8))
                         .font(tokens.font(tokens.font_weight_medium))
-                        .text_color(tokens.text_primary)
+                        .text_color(tokens.text_secondary)
                         .cursor_pointer()
-                        .hover(|style| style.bg(tokens.surface_hover))
+                        .hover(|style| {
+                            style
+                                .text_color(tokens.text_primary)
+                                .border_color(tokens.text_muted)
+                        })
                         .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
                             cx.stop_propagation();
                             reset(window, cx);
@@ -1114,6 +1084,7 @@ fn interface_settings_content(
         )
         .into_any_element()
 }
+
 fn personalize_tab(
     tokens: &Tokens,
     state: &SettingsState,
@@ -1932,7 +1903,7 @@ impl SettingsView {
                 font_options,
             )
             .label("Fuente")
-            .compact(true)
+            .trigger_font_size(px(11.9))
             .on_change(move |value, _window, cx| {
                 font_prefs.borrow_mut().font = value.to_string();
                 let prefs = font_prefs.borrow().clone();

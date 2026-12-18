@@ -7,6 +7,10 @@ pub const INTERFACE_DENSITIES: [&str; 3] = ["theme", "compact", "comfortable"];
 pub const PROJECT_FONTS: [&str; 1] = ["Cantarell"];
 pub const FONT_THEME: &str = "theme";
 
+pub fn density_spacing(px_value: f32) -> gpui::Pixels {
+    gpui::px(px_value * gpui::ui_density_factor())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InterfacePreferences {
     pub scale: u32,

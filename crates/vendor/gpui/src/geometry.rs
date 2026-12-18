@@ -3865,28 +3865,6 @@ pub fn ui_density_factor() -> f32 {
     f32::from_bits(UI_DENSITY_FACTOR.load(Ordering::Relaxed))
 }
 
-/// Scales a definite pixel length by the global UI density factor.
-pub fn scale_spacing_definite(length: impl Into<DefiniteLength>) -> DefiniteLength {
-    match length.into() {
-        DefiniteLength::Absolute(AbsoluteLength::Pixels(pixels)) => DefiniteLength::Absolute(
-            AbsoluteLength::Pixels(px(pixels.0 * ui_density_factor())),
-        ),
-        other => other,
-    }
-}
-
-/// Scales a pixel length by the global UI density factor.
-pub fn scale_spacing(length: impl Into<Length>) -> Length {
-    match length.into() {
-        Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(pixels))) => {
-            Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(
-                pixels.0 * ui_density_factor(),
-            ))))
-        }
-        other => other,
-    }
-}
-
 /// Returns a `Length` representing an automatic length.
 ///
 /// The `auto` length is often used in layout calculations where the length should be determined
