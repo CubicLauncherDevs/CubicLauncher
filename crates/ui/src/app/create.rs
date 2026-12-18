@@ -1,0 +1,1722 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::Duration;
+
+use gpui::Context;
+
+use crate::components::select::SelectOption;
+use crate::services::curseforge;
+use crate::services::modpack;
+use crate::services::modrinth;
+use crate::services::versions::{self, McVersion};
+use crate::views::create_instance::{InstanceImportData, LocalPackInfo};
+
+use super::CubicApp;
+use super::sort_instances;
+
+impl CubicApp {
+    pub(super) fn open_create_modal(&mut self, cx: &mut Context<Self>) {
+        self.create_modal_open = true;
+        self.create_mode = "choose".to_string();
+        self.create_loader = "vanilla".to_string();
+        self.create_icon = None;
+        self.create_custom_icon = None;
+        self.create_icon_picker_open = false;
+        self.create_name_value.clear();
+        self.create_name_error = None;
+        self.create_mc = None;
+        self.create_loader_version = None;
+        self.create_loader_versions_key.clear();
+        self.create_loader_versions_loading = false;
+        self.create_busy = false;
+        self.create_error = None;
+        self.create_tab = "manual".to_string();
+        self.modrinth_results.clear();
+        self.modrinth_selected_project = None;
+        self.modrinth_versions.clear();
+        self.modrinth_selected_version = None;
+        self.modrinth_readme = None;
+        self.modrinth_readme_loading = false;
+        self.modrinth_readme_images.clear();
+        self.modrinth_loading = false;
+        self.modrinth_versions_loading = false;
+        self.modrinth_busy = false;
+        self.modrinth_error = None;
+        self.modrinth_request_id = self.modrinth_request_id.wrapping_add(1);
+        self.modrinth_search_debounce = self.modrinth_search_debounce.wrapping_add(1);
+        self.modrinth_top_requested = false;
+        self.curseforge_request_id = self.curseforge_request_id.wrapping_add(1);
+        self.curseforge_search_debounce = self.curseforge_search_debounce.wrapping_add(1);
+        self.curseforge_top_requested = false;
+        self.curseforge_results.clear();
+        self.curseforge_selected_project = None;
+        self.curseforge_versions.clear();
+        self.curseforge_selected_version = None;
+        self.curseforge_loading = false;
+        self.curseforge_versions_loading = false;
+        self.curseforge_busy = false;
+        self.curseforge_error = None;
+        self.curseforge_description = None;
+        self.curseforge_description_loading = false;
+        self.curseforge_description_images.clear();
+        self.local_pack_name_value.clear();
+        self.local_pack_path = None;
+        self.local_pack_info = None;
+        self.local_pack_parsing = false;
+        self.instance_import_name_value.clear();
+        self.instance_import = None;
+        self.instance_import_loading = false;
+        self.migration_provider = "official".to_string();
+        self.migration_rows.clear();
+        self.migration_issues.clear();
+        self.migration_scanned = false;
+        self.migration_scanning = false;
+        self.migration_importing = false;
+        self.migration_cancelling = false;
+        self.migration_location = None;
+        self.migration_progress = None;
+        self.migration_results.clear();
+        self.create_name
+            .update(cx, |input, cx| input.set_value("", cx));
+        self.modrinth_query
+            .update(cx, |input, cx| input.set_value("", cx));
+        self.curseforge_query
+            .update(cx, |input, cx| input.set_value("", cx));
+        self.local_pack_name
+            .update(cx, |input, cx| input.set_value("", cx));
+        self.instance_import_name
+            .update(cx, |input, cx| input.set_value("", cx));
+        self.modpack_custom_name
+            .update(cx, |input, cx| input.set_value("", cx));
+        self.modpack_custom_name_value.clear();
+        self.pack_needs_custom_name = false;
+        self.pack_custom_name_error = None;
+        self.modrinth_version_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+            select.set_loading(false, cx);
+        });
+        self.curseforge_version_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+            select.set_loading(false, cx);
+        });
+        let saved = crate::services::instances::load_saved_settings();
+        self.create_show_snapshots = saved.get("show_snapshots").copied().unwrap_or(false);
+        self.create_show_alpha = saved.get("show_alpha").copied().unwrap_or(false);
+        self.create_loader_select.update(cx, |select, cx| {
+            select.set_value("", cx);
+            select.set_options(Vec::new(), cx);
+            select.set_loading(false, cx);
+            select.set_disabled(true, cx);
+            select.set_placeholder("No se necesita loader", cx);
+        });
+        if self.create_versions_loaded {
+            let versions = self.create_versions.clone();
+            self.apply_create_mc_options(versions, cx);
+        } else if !self.create_versions_loading {
+            self.load_create_versions(cx);
+        }
+        self.ensure_modrinth_top(cx);
+        self.ensure_curseforge_top(cx);
+        cx.notify();
+    }
+
+    pub(super) fn create_modal_busy(&self) -> bool {
+        self.create_busy
+            || self.modrinth_busy
+            || self.curseforge_busy
+            || self.local_pack_parsing
+            || self.instance_import_loading
+            || self.migration_importing
+    }
+
+    pub(super) fn close_create_modal(&mut self, cx: &mut Context<Self>) {
+        if self.create_modal_busy() {
+            return;
+        }
+        self.create_modal_open = false;
+        self.create_error = None;
+        self.create_icon_picker_open = false;
+        self.modrinth_request_id = self.modrinth_request_id.wrapping_add(1);
+        self.curseforge_request_id = self.curseforge_request_id.wrapping_add(1);
+        self.modrinth_results.clear();
+        self.curseforge_results.clear();
+        self.modrinth_versions.clear();
+        self.curseforge_versions.clear();
+        self.modrinth_readme = None;
+        self.modrinth_readme_loading = false;
+        self.modrinth_readme_images.clear();
+        self.reset_pack_custom_name(cx);
+        cx.notify();
+    }
+
+    pub(super) fn select_create_mode(&mut self, mode: String, cx: &mut Context<Self>) {
+        if self.create_modal_busy() && mode != self.create_mode {
+            return;
+        }
+        match mode.as_str() {
+            "manual" => self.create_tab = "manual".to_string(),
+            "pack" => {
+                if self.create_tab == "manual" || self.create_tab.is_empty() {
+                    self.create_tab = "modrinth".to_string();
+                }
+            }
+            "choose" => {
+                self.create_error = None;
+                self.create_icon_picker_open = false;
+            }
+            _ => {}
+        }
+        self.create_mode = mode;
+        if self.create_mode == "pack" {
+            match self.create_tab.as_str() {
+                "curseforge" => self.ensure_curseforge_top(cx),
+                "modrinth" => self.ensure_modrinth_top(cx),
+                _ => {}
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn select_create_tab(&mut self, tab: String, cx: &mut Context<Self>) {
+        self.create_tab = tab;
+        self.create_error = None;
+        self.reset_pack_custom_name(cx);
+        if self.create_mode == "pack" {
+            match self.create_tab.as_str() {
+                "curseforge" => self.ensure_curseforge_top(cx),
+                "modrinth" => self.ensure_modrinth_top(cx),
+                _ => {}
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_create_icon_picker(&mut self, cx: &mut Context<Self>) {
+        self.create_icon_picker_open = !self.create_icon_picker_open;
+        cx.notify();
+    }
+
+    pub(super) fn select_modrinth_back(&mut self, cx: &mut Context<Self>) {
+        self.reset_pack_custom_name(cx);
+        self.modrinth_selected_project = None;
+        self.modrinth_versions.clear();
+        self.modrinth_selected_version = None;
+        self.modrinth_readme = None;
+        self.modrinth_readme_loading = false;
+        self.modrinth_versions_loading = false;
+        self.modrinth_error = None;
+        self.modrinth_version_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+            select.set_loading(false, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn reset_pack_custom_name(&mut self, cx: &mut Context<Self>) {
+        self.pack_needs_custom_name = false;
+        self.pack_custom_name_error = None;
+        self.modpack_custom_name_value.clear();
+        self.modpack_custom_name
+            .update(cx, |input, cx| input.set_value("", cx));
+    }
+
+    pub(super) fn cancel_pack_custom_name(&mut self, cx: &mut Context<Self>) {
+        self.reset_pack_custom_name(cx);
+        cx.notify();
+    }
+
+    pub(super) fn default_pack_name(&self, base: &str) -> String {
+        let mut clean: String = base
+            .chars()
+            .filter(|c| !matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+            .collect();
+        clean = clean.trim().to_string();
+        if clean.is_empty() {
+            clean = "Instancia".to_string();
+        }
+        if clean.chars().count() > 24 {
+            clean = clean.chars().take(24).collect();
+        }
+        clean
+    }
+
+    pub(super) fn validate_create_name_value(&self, name: &str) -> Option<String> {
+        let trimmed = name.trim();
+        if let Err(message) = crate::services::instances::validate_instance_name(trimmed) {
+            return Some(message.to_string());
+        }
+        if self
+            .instances
+            .iter()
+            .any(|instance| instance.name.eq_ignore_ascii_case(trimmed))
+        {
+            return Some("Ya existe una instancia con ese nombre".to_string());
+        }
+        None
+    }
+
+    pub(super) fn schedule_modrinth_search(&mut self, cx: &mut Context<Self>) {
+        self.modrinth_search_debounce = self.modrinth_search_debounce.wrapping_add(1);
+        let token = self.modrinth_search_debounce;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(280))
+                .await;
+            this.update(cx, |app, cx| {
+                if token == app.modrinth_search_debounce
+                    && app.create_modal_open
+                    && app.create_mode == "pack"
+                    && app.create_tab == "modrinth"
+                {
+                    app.search_modrinth_modpacks(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn ensure_modrinth_top(&mut self, cx: &mut Context<Self>) {
+        if self.modrinth_top_requested || !self.modrinth_results.is_empty() || self.modrinth_loading
+        {
+            return;
+        }
+        self.modrinth_top_requested = true;
+        self.search_modrinth_modpacks(cx);
+    }
+
+    pub(super) fn load_modrinth_icons(&mut self, cx: &mut Context<Self>) {
+        let urls: Vec<String> = self
+            .modrinth_results
+            .iter()
+            .filter_map(|project| project.icon_url.clone())
+            .collect();
+        if urls.is_empty() {
+            return;
+        }
+        let handle = crate::services::tasks::spawn(async move {
+            let results = futures::future::join_all(urls.into_iter().map(|url| async move {
+                let image = crate::services::modpack_icons::fetch_image(&url).await;
+                (url, image)
+            }))
+            .await;
+            let mut map = HashMap::new();
+            for (url, image) in results {
+                if let Some(image) = image {
+                    map.insert(url, image);
+                }
+            }
+            map
+        });
+        cx.spawn(async move |this, cx| {
+            let map = handle.await.unwrap_or_default();
+            this.update(cx, |app, cx| {
+                if !app.create_modal_open {
+                    return;
+                }
+                for project in &mut app.modrinth_results {
+                    if let Some(url) = project.icon_url.as_ref()
+                        && let Some(image) = map.get(url)
+                    {
+                        project.icon_image = Some(image.clone());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn search_modrinth_modpacks(&mut self, cx: &mut Context<Self>) {
+        let query = self.modrinth_query.read(cx).value().trim().to_string();
+        let top = query.is_empty();
+        let limit = if top { 10 } else { 20 };
+        self.modrinth_request_id = self.modrinth_request_id.wrapping_add(1);
+        let request_id = self.modrinth_request_id;
+        self.modrinth_loading = true;
+        self.modrinth_error = None;
+        self.modrinth_selected_project = None;
+        self.reset_pack_custom_name(cx);
+        self.modrinth_versions.clear();
+        self.modrinth_selected_version = None;
+        self.modrinth_readme = None;
+        self.modrinth_readme_loading = false;
+        self.modrinth_readme_images.clear();
+        self.modrinth_version_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+            select.set_loading(false, cx);
+        });
+        cx.notify();
+        let handle = crate::services::tasks::spawn(async move {
+            modrinth::search_modpacks(&query, "downloads", limit, 0).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                if request_id != app.modrinth_request_id {
+                    return;
+                }
+                app.modrinth_loading = false;
+                match result {
+                    Ok(Ok(results)) => {
+                        app.modrinth_results = results;
+                        app.modrinth_top_requested = top;
+                        app.load_modrinth_icons(cx);
+                    }
+                    Ok(Err(error)) => {
+                        app.modrinth_error = Some(error);
+                        if top {
+                            app.modrinth_top_requested = false;
+                        }
+                    }
+                    Err(error) => {
+                        app.modrinth_error = Some(error.to_string());
+                        if top {
+                            app.modrinth_top_requested = false;
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn select_modrinth_project(&mut self, id: String, cx: &mut Context<Self>) {
+        self.reset_pack_custom_name(cx);
+        self.modrinth_selected_project = Some(id.clone());
+        self.modrinth_versions.clear();
+        self.modrinth_selected_version = None;
+        self.modrinth_versions_loading = true;
+        self.modrinth_error = None;
+        self.modrinth_readme = None;
+        self.modrinth_readme_loading = true;
+        self.modrinth_readme_images.clear();
+        let readme_id = id.clone();
+        let selected_id = id.clone();
+        let readme_handle =
+            crate::services::tasks::spawn(
+                async move { modrinth::get_project_body(&readme_id).await },
+            );
+        cx.spawn(async move |this, cx| {
+            let result = readme_handle.await;
+            let body = match result {
+                Ok(Ok(body)) => Some(body),
+                _ => None,
+            };
+            let updated = this
+                .update(cx, |app, cx| {
+                    if app.modrinth_selected_project.as_deref() != Some(selected_id.as_str()) {
+                        return false;
+                    }
+                    app.modrinth_readme_loading = false;
+                    app.modrinth_readme = body.clone();
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !updated {
+                return;
+            }
+            let Some(body) = body else {
+                return;
+            };
+            let urls = crate::components::markdown::extract_image_urls(&body);
+            if urls.is_empty() {
+                return;
+            }
+            let images = crate::services::tasks::spawn(async move {
+                let fetched = futures::future::join_all(urls.into_iter().map(|url| async move {
+                    let image = crate::services::modpack_icons::fetch_image(&url).await;
+                    (url, image)
+                }))
+                .await;
+                let mut map = HashMap::new();
+                for (url, image) in fetched {
+                    if let Some(image) = image {
+                        map.insert(url, image);
+                    }
+                }
+                map
+            })
+            .await
+            .unwrap_or_default();
+            this.update(cx, |app, cx| {
+                if app.modrinth_selected_project.as_deref() == Some(selected_id.as_str()) {
+                    app.modrinth_readme_images = images;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        self.modrinth_version_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+            select.set_loading(true, cx);
+        });
+        cx.notify();
+        let handle =
+            crate::services::tasks::spawn(async move { modrinth::get_project_versions(&id).await });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                app.modrinth_versions_loading = false;
+                match result {
+                    Ok(Ok(versions)) => {
+                        app.modrinth_selected_version =
+                            versions.first().map(|version| version.id.clone());
+                        let options = versions
+                            .iter()
+                            .map(|version| {
+                                SelectOption::new(
+                                    version.id.clone(),
+                                    format!("{} ({})", version.name, version.version_number),
+                                )
+                            })
+                            .collect();
+                        let selected = app.modrinth_selected_version.clone().unwrap_or_default();
+                        app.modrinth_version_select.update(cx, |select, cx| {
+                            select.set_loading(false, cx);
+                            select.set_options(options, cx);
+                            select.set_value(selected, cx);
+                        });
+                        app.modrinth_versions = versions;
+                    }
+                    Ok(Err(error)) => {
+                        app.modrinth_error = Some(error);
+                        app.modrinth_version_select
+                            .update(cx, |select, cx| select.set_loading(false, cx));
+                    }
+                    Err(error) => {
+                        app.modrinth_error = Some(error.to_string());
+                        app.modrinth_version_select
+                            .update(cx, |select, cx| select.set_loading(false, cx));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn install_modrinth_modpack(&mut self, cx: &mut Context<Self>) {
+        if self.modrinth_busy || self.pack_needs_custom_name {
+            return;
+        }
+        let Some(project_id) = self.modrinth_selected_project.clone() else {
+            return;
+        };
+        if self.modrinth_selected_version.is_none() || self.modrinth_versions.is_empty() {
+            return;
+        }
+        let Some(project) = self
+            .modrinth_results
+            .iter()
+            .find(|project| project.id == project_id)
+            .cloned()
+        else {
+            return;
+        };
+        let name = self.default_pack_name(&project.title);
+        self.modpack_custom_name_value = name.clone();
+        self.modpack_custom_name
+            .update(cx, |input, cx| input.set_value(name, cx));
+        self.pack_needs_custom_name = true;
+        self.pack_custom_name_error = None;
+        self.modrinth_error = None;
+        cx.notify();
+    }
+
+    pub(super) fn confirm_modrinth_install_modpack(&mut self, cx: &mut Context<Self>) {
+        if self.modrinth_busy || !self.pack_needs_custom_name {
+            return;
+        }
+        let name = self.modpack_custom_name.read(cx).value().trim().to_string();
+        if let Some(error) = self.validate_create_name_value(&name) {
+            self.pack_custom_name_error = Some(error);
+            cx.notify();
+            return;
+        }
+        let Some(project_id) = self.modrinth_selected_project.clone() else {
+            return;
+        };
+        let Some(version_id) = self.modrinth_selected_version.clone() else {
+            return;
+        };
+        let Some(project) = self
+            .modrinth_results
+            .iter()
+            .find(|project| project.id == project_id)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(version) = self
+            .modrinth_versions
+            .iter()
+            .find(|version| version.id == version_id)
+            .cloned()
+        else {
+            return;
+        };
+        self.modrinth_busy = true;
+        self.modrinth_error = None;
+        self.pack_custom_name_error = None;
+        cx.notify();
+        let handle = crate::services::tasks::spawn(async move {
+            modrinth::install_modpack_named(&project, &version, Some(name)).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                app.modrinth_busy = false;
+                match result {
+                    Ok(Ok(instance)) => {
+                        let uuid = instance.uuid.clone();
+                        app.instances.push(instance);
+                        sort_instances(&mut app.instances);
+                        app.create_modal_open = false;
+                        app.create_error = None;
+                        app.pack_needs_custom_name = false;
+                        app.reset_pack_custom_name(cx);
+                        app.select_instance(uuid, cx);
+                    }
+                    Ok(Err(error)) => app.modrinth_error = Some(error),
+                    Err(error) => app.modrinth_error = Some(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn apply_create_mc_options(
+        &mut self,
+        versions: Vec<McVersion>,
+        cx: &mut Context<Self>,
+    ) {
+        self.create_versions = versions;
+        let filtered: Vec<&McVersion> = self
+            .create_versions
+            .iter()
+            .filter(|version| match version.version_type.as_str() {
+                "snapshot" => self.create_show_snapshots,
+                "old_alpha" | "old_beta" => self.create_show_alpha,
+                _ => true,
+            })
+            .collect();
+        let options: Vec<SelectOption> = filtered
+            .iter()
+            .map(|version| SelectOption::new(version.id.clone(), version.id.clone()))
+            .collect();
+        let first = filtered.first().map(|version| version.id.clone());
+        self.create_mc = first.clone();
+        self.create_loader_version = None;
+        self.create_mc_select.update(cx, |select, cx| {
+            select.set_loading(false, cx);
+            select.set_options(options, cx);
+            match first {
+                Some(id) => {
+                    select.set_disabled(false, cx);
+                    select.set_value(id, cx);
+                }
+                None => {
+                    select.set_disabled(true, cx);
+                }
+            }
+        });
+        self.load_create_loader_versions(cx);
+    }
+
+    pub(super) fn load_create_versions(&mut self, cx: &mut Context<Self>) {
+        self.create_versions_loading = true;
+        self.create_error = None;
+        self.create_mc_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+            select.set_loading(true, cx);
+        });
+        let handle = crate::services::tasks::spawn(versions::fetch_vanilla_versions());
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                app.create_versions_loading = false;
+                match result {
+                    Ok(Ok(versions)) => {
+                        app.create_versions_loaded = true;
+                        app.apply_create_mc_options(versions, cx);
+                    }
+                    Ok(Err(error)) => {
+                        app.create_error = Some(error);
+                        app.create_mc_select.update(cx, |select, cx| {
+                            select.set_loading(false, cx);
+                            select.set_disabled(true, cx);
+                        });
+                    }
+                    Err(error) => {
+                        app.create_error = Some(error.to_string());
+                        app.create_mc_select.update(cx, |select, cx| {
+                            select.set_loading(false, cx);
+                            select.set_disabled(true, cx);
+                        });
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn select_create_loader(&mut self, loader: String, cx: &mut Context<Self>) {
+        if self.create_loader == loader {
+            return;
+        }
+        self.create_loader = loader.clone();
+        self.create_loader_version = None;
+        self.create_loader_versions_key.clear();
+        self.create_loader_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+            if loader == "vanilla" {
+                select.set_loading(false, cx);
+                select.set_disabled(true, cx);
+                select.set_placeholder("No se necesita loader", cx);
+            } else {
+                select.set_disabled(false, cx);
+                select.set_placeholder("Seleccionar versión del loader", cx);
+            }
+        });
+        self.load_create_loader_versions(cx);
+        cx.notify();
+    }
+
+    pub(super) fn select_create_mc(&mut self, mc: String, cx: &mut Context<Self>) {
+        self.create_mc = Some(mc);
+        self.create_loader_version = None;
+        self.create_loader_versions_key.clear();
+        self.create_loader_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+        });
+        self.load_create_loader_versions(cx);
+        cx.notify();
+    }
+
+    pub(super) fn load_create_loader_versions(&mut self, cx: &mut Context<Self>) {
+        if self.create_loader == "vanilla" {
+            return;
+        }
+        let Some(mc) = self.create_mc.clone() else {
+            return;
+        };
+        let loader = self.create_loader.clone();
+        let key = format!("{loader}:{mc}");
+        if self.create_loader_versions_key == key && self.create_loader_versions_loading {
+            return;
+        }
+        self.create_loader_versions_key = key.clone();
+        self.create_loader_versions_loading = true;
+        self.create_loader_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+            select.set_disabled(false, cx);
+            select.set_loading(true, cx);
+        });
+        let handle = crate::services::tasks::spawn(async move {
+            versions::fetch_loader_versions(&loader, &mc).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                if !app.create_modal_open || app.create_loader_versions_key != key {
+                    return;
+                }
+                app.create_loader_versions_loading = false;
+                match result {
+                    Ok(Ok(versions)) => {
+                        let first = versions.first().cloned();
+                        app.create_loader_version = first.clone();
+                        let options: Vec<SelectOption> = versions
+                            .into_iter()
+                            .map(|version| SelectOption::new(version.clone(), version))
+                            .collect();
+                        app.create_loader_select.update(cx, |select, cx| {
+                            select.set_loading(false, cx);
+                            select.set_options(options, cx);
+                            match first {
+                                Some(version) => {
+                                    select.set_disabled(false, cx);
+                                    select.set_value(version, cx);
+                                }
+                                None => {
+                                    select.set_disabled(true, cx);
+                                }
+                            }
+                        });
+                    }
+                    Ok(Err(error)) => {
+                        app.create_error = Some(error);
+                        app.create_loader_select.update(cx, |select, cx| {
+                            select.set_loading(false, cx);
+                            select.set_disabled(true, cx);
+                        });
+                    }
+                    Err(error) => {
+                        app.create_error = Some(error.to_string());
+                        app.create_loader_select.update(cx, |select, cx| {
+                            select.set_loading(false, cx);
+                            select.set_disabled(true, cx);
+                        });
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn schedule_curseforge_search(&mut self, cx: &mut Context<Self>) {
+        self.curseforge_search_debounce = self.curseforge_search_debounce.wrapping_add(1);
+        let token = self.curseforge_search_debounce;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(280))
+                .await;
+            this.update(cx, |app, cx| {
+                if token == app.curseforge_search_debounce
+                    && app.create_modal_open
+                    && app.create_mode == "pack"
+                    && app.create_tab == "curseforge"
+                {
+                    app.search_curseforge_modpacks(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn ensure_curseforge_top(&mut self, cx: &mut Context<Self>) {
+        if self.curseforge_top_requested
+            || !self.curseforge_results.is_empty()
+            || self.curseforge_loading
+        {
+            return;
+        }
+        self.curseforge_top_requested = true;
+        self.search_curseforge_modpacks(cx);
+    }
+
+    pub(super) fn load_curseforge_icons(&mut self, cx: &mut Context<Self>) {
+        let urls: Vec<String> = self
+            .curseforge_results
+            .iter()
+            .filter_map(|project| project.logo.clone())
+            .collect();
+        if urls.is_empty() {
+            return;
+        }
+        let handle = crate::services::tasks::spawn(async move {
+            let results = futures::future::join_all(urls.into_iter().map(|url| async move {
+                let image = crate::services::modpack_icons::fetch_image(&url).await;
+                (url, image)
+            }))
+            .await;
+            let mut map = HashMap::new();
+            for (url, image) in results {
+                if let Some(image) = image {
+                    map.insert(url, image);
+                }
+            }
+            map
+        });
+        cx.spawn(async move |this, cx| {
+            let map = handle.await.unwrap_or_default();
+            this.update(cx, |app, cx| {
+                if !app.create_modal_open {
+                    return;
+                }
+                for project in &mut app.curseforge_results {
+                    if let Some(url) = project.logo.as_ref()
+                        && let Some(image) = map.get(url)
+                    {
+                        project.icon_image = Some(image.clone());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn search_curseforge_modpacks(&mut self, cx: &mut Context<Self>) {
+        let query = self.curseforge_query.read(cx).value().trim().to_string();
+        let top = query.is_empty();
+        let limit = if top { 10 } else { 20 };
+        self.curseforge_request_id = self.curseforge_request_id.wrapping_add(1);
+        let request_id = self.curseforge_request_id;
+        self.curseforge_loading = true;
+        self.curseforge_error = None;
+        self.curseforge_selected_project = None;
+        self.reset_pack_custom_name(cx);
+        self.curseforge_versions.clear();
+        self.curseforge_selected_version = None;
+        self.curseforge_description = None;
+        self.curseforge_description_loading = false;
+        self.curseforge_version_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+            select.set_loading(false, cx);
+        });
+        cx.notify();
+        let handle = crate::services::tasks::spawn(async move {
+            curseforge::search_modpacks(&query, limit, 0, None).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                if request_id != app.curseforge_request_id {
+                    return;
+                }
+                app.curseforge_loading = false;
+                match result {
+                    Ok(Ok(results)) => {
+                        app.curseforge_results = results;
+                        app.curseforge_top_requested = top;
+                        app.load_curseforge_icons(cx);
+                    }
+                    Ok(Err(error)) => {
+                        app.curseforge_error = Some(error);
+                        if top {
+                            app.curseforge_top_requested = false;
+                        }
+                    }
+                    Err(error) => {
+                        app.curseforge_error = Some(error.to_string());
+                        if top {
+                            app.curseforge_top_requested = false;
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn select_curseforge_back(&mut self, cx: &mut Context<Self>) {
+        self.reset_pack_custom_name(cx);
+        self.curseforge_selected_project = None;
+        self.curseforge_versions.clear();
+        self.curseforge_selected_version = None;
+        self.curseforge_versions_loading = false;
+        self.curseforge_description = None;
+        self.curseforge_description_loading = false;
+        self.curseforge_description_images.clear();
+        self.curseforge_version_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+            select.set_loading(false, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn select_curseforge_project(&mut self, id: String, cx: &mut Context<Self>) {
+        self.reset_pack_custom_name(cx);
+        self.curseforge_selected_project = Some(id.clone());
+        self.curseforge_versions.clear();
+        self.curseforge_selected_version = None;
+        self.curseforge_versions_loading = true;
+        self.curseforge_error = None;
+        self.curseforge_description = None;
+        self.curseforge_description_loading = true;
+        self.curseforge_description_images.clear();
+        let description_id = id.clone();
+        let selected_id = id.clone();
+        let description_handle = crate::services::tasks::spawn(async move {
+            curseforge::get_project_description(&description_id, None).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = description_handle.await;
+            let description = match result {
+                Ok(Ok(body)) => Some(crate::components::markdown::html_to_markdown(&body)),
+                _ => None,
+            };
+            let updated = this
+                .update(cx, |app, cx| {
+                    if app.curseforge_selected_project.as_deref() != Some(selected_id.as_str()) {
+                        return false;
+                    }
+                    app.curseforge_description_loading = false;
+                    app.curseforge_description = description.clone();
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !updated {
+                return;
+            }
+            let Some(description) = description else {
+                return;
+            };
+            let urls = crate::components::markdown::extract_image_urls(&description);
+            if urls.is_empty() {
+                return;
+            }
+            let images = crate::services::tasks::spawn(async move {
+                let fetched = futures::future::join_all(urls.into_iter().map(|url| async move {
+                    let image = crate::services::modpack_icons::fetch_image(&url).await;
+                    (url, image)
+                }))
+                .await;
+                let mut map = HashMap::new();
+                for (url, image) in fetched {
+                    if let Some(image) = image {
+                        map.insert(url, image);
+                    }
+                }
+                map
+            })
+            .await
+            .unwrap_or_default();
+            this.update(cx, |app, cx| {
+                if app.curseforge_selected_project.as_deref() == Some(selected_id.as_str()) {
+                    app.curseforge_description_images = images;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        self.curseforge_version_select.update(cx, |select, cx| {
+            select.set_options(Vec::new(), cx);
+            select.set_value("", cx);
+            select.set_loading(true, cx);
+        });
+        cx.notify();
+        let handle =
+            crate::services::tasks::spawn(async move { curseforge::get_files(&id, None).await });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                app.curseforge_versions_loading = false;
+                match result {
+                    Ok(Ok(versions)) => {
+                        app.curseforge_selected_version =
+                            versions.first().map(|version| version.id.clone());
+                        let options = versions
+                            .iter()
+                            .map(|version| {
+                                SelectOption::new(
+                                    version.id.clone(),
+                                    format!("{} ({})", version.display_name, version.name),
+                                )
+                            })
+                            .collect();
+                        let selected = app.curseforge_selected_version.clone().unwrap_or_default();
+                        app.curseforge_version_select.update(cx, |select, cx| {
+                            select.set_loading(false, cx);
+                            select.set_options(options, cx);
+                            select.set_value(selected, cx);
+                        });
+                        app.curseforge_versions = versions;
+                    }
+                    Ok(Err(error)) => {
+                        app.curseforge_error = Some(error);
+                        app.curseforge_version_select
+                            .update(cx, |select, cx| select.set_loading(false, cx));
+                    }
+                    Err(error) => {
+                        app.curseforge_error = Some(error.to_string());
+                        app.curseforge_version_select
+                            .update(cx, |select, cx| select.set_loading(false, cx));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn select_curseforge_version(&mut self, id: String, cx: &mut Context<Self>) {
+        self.curseforge_selected_version = Some(id);
+        cx.notify();
+    }
+
+    pub(super) fn install_curseforge_modpack(&mut self, cx: &mut Context<Self>) {
+        if self.curseforge_busy
+            || self.create_busy
+            || self.modrinth_busy
+            || self.pack_needs_custom_name
+        {
+            return;
+        }
+        let Some(project_id) = self.curseforge_selected_project.clone() else {
+            return;
+        };
+        if self.curseforge_selected_version.is_none() || self.curseforge_versions.is_empty() {
+            return;
+        }
+        let Some(project) = self
+            .curseforge_results
+            .iter()
+            .find(|project| project.id == project_id)
+            .cloned()
+        else {
+            return;
+        };
+        let name = self.default_pack_name(&project.name);
+        self.modpack_custom_name_value = name.clone();
+        self.modpack_custom_name
+            .update(cx, |input, cx| input.set_value(name, cx));
+        self.pack_needs_custom_name = true;
+        self.pack_custom_name_error = None;
+        self.curseforge_error = None;
+        cx.notify();
+    }
+
+    pub(super) fn confirm_curseforge_install_modpack(&mut self, cx: &mut Context<Self>) {
+        if self.curseforge_busy
+            || self.create_busy
+            || self.modrinth_busy
+            || !self.pack_needs_custom_name
+        {
+            return;
+        }
+        let name = self.modpack_custom_name.read(cx).value().trim().to_string();
+        if let Some(error) = self.validate_create_name_value(&name) {
+            self.pack_custom_name_error = Some(error);
+            cx.notify();
+            return;
+        }
+        let Some(project_id) = self.curseforge_selected_project.clone() else {
+            return;
+        };
+        let Some(version_id) = self.curseforge_selected_version.clone() else {
+            return;
+        };
+        let Some(project) = self
+            .curseforge_results
+            .iter()
+            .find(|project| project.id == project_id)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(file) = self
+            .curseforge_versions
+            .iter()
+            .find(|file| file.id == version_id)
+            .cloned()
+        else {
+            return;
+        };
+        self.curseforge_busy = true;
+        self.curseforge_error = None;
+        self.pack_custom_name_error = None;
+        cx.notify();
+        let handle = crate::services::tasks::spawn(async move {
+            curseforge::install_modpack_named(&project, &file, None, Some(name)).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            this.update(cx, |app, cx| {
+                app.curseforge_busy = false;
+                match result {
+                    Ok(Ok(instance)) => {
+                        let uuid = instance.uuid.clone();
+                        app.instances.push(instance);
+                        sort_instances(&mut app.instances);
+                        app.create_modal_open = false;
+                        app.create_error = None;
+                        app.pack_needs_custom_name = false;
+                        app.reset_pack_custom_name(cx);
+                        app.select_instance(uuid, cx);
+                    }
+                    Ok(Err(error)) => app.curseforge_error = Some(error),
+                    Err(error) => app.curseforge_error = Some(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn choose_local_modpack(&mut self, cx: &mut Context<Self>) {
+        if self.local_pack_parsing || self.create_modal_busy() {
+            return;
+        }
+        let handle = crate::services::tasks::spawn_blocking(move || {
+            rfd::FileDialog::new()
+                .add_filter("Modpack", &["mrpack", "zip"])
+                .pick_file()
+                .map(|path| path.to_string_lossy().to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Some(path)) = handle.await else {
+                return;
+            };
+            this.update(cx, |app, cx| {
+                app.local_pack_path = Some(path.clone());
+                app.local_pack_info = None;
+                app.local_pack_parsing = true;
+                app.create_error = None;
+                cx.notify();
+            })
+            .ok();
+            let inspect_path = path.clone();
+            let result = crate::services::tasks::spawn(async move {
+                let state = modpack::inspect_archive(Path::new(&inspect_path)).await?;
+                let meta_path = inspect_path.clone();
+                let curseforge = tokio::task::spawn_blocking(move || {
+                    crate::services::curseforge_modpack::parse_curseforge_modpack(Path::new(
+                        &meta_path,
+                    ))
+                    .ok()
+                })
+                .await
+                .ok()
+                .flatten();
+                Ok::<_, String>((state, curseforge))
+            })
+            .await;
+            this.update(cx, |app, cx| {
+                app.local_pack_parsing = false;
+                match result {
+                    Ok(Ok((state, curseforge))) => {
+                        let game = zellkern::GameVersion::from_version_id(&state.game_version);
+                        let (loader, loader_version) = match &game.loader {
+                            zellkern::Loader::Fabric(version) => {
+                                ("fabric".to_string(), Some(version.clone()))
+                            }
+                            zellkern::Loader::Quilt(version) => {
+                                ("quilt".to_string(), Some(version.clone()))
+                            }
+                            zellkern::Loader::Forge(version) => {
+                                ("forge".to_string(), Some(version.clone()))
+                            }
+                            zellkern::Loader::NeoForge(version) => {
+                                ("neoforge".to_string(), Some(version.clone()))
+                            }
+                            zellkern::Loader::OptiFine(version) => {
+                                ("optifine".to_string(), Some(version.clone()))
+                            }
+                            zellkern::Loader::Vanilla => ("vanilla".to_string(), None),
+                        };
+                        let info = LocalPackInfo {
+                            name: curseforge
+                                .as_ref()
+                                .map(|meta| meta.name.clone())
+                                .unwrap_or_else(|| state.name.clone()),
+                            version: curseforge
+                                .as_ref()
+                                .map(|meta| meta.version.clone())
+                                .unwrap_or_else(|| state.version.clone()),
+                            author: state.author.clone(),
+                            summary: curseforge.as_ref().and_then(|meta| meta.summary.clone()),
+                            icon: state.icon_url.clone(),
+                            minecraft_version: Some(game.mc_version.clone()),
+                            loader: Some(loader),
+                            loader_version,
+                            format: if curseforge.is_some() {
+                                "curseforge".to_string()
+                            } else {
+                                "modrinth".to_string()
+                            },
+                            file_count: curseforge
+                                .as_ref()
+                                .map(|meta| meta.file_count)
+                                .unwrap_or(state.files.len()),
+                        };
+                        app.local_pack_name_value = info.name.clone();
+                        app.local_pack_name
+                            .update(cx, |input, cx| input.set_value(info.name.clone(), cx));
+                        app.local_pack_info = Some(info);
+                    }
+                    Ok(Err(error)) => {
+                        app.create_error = Some(error);
+                        app.local_pack_path = None;
+                    }
+                    Err(error) => {
+                        app.create_error = Some(error.to_string());
+                        app.local_pack_path = None;
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn confirm_local_modpack(&mut self, cx: &mut Context<Self>) {
+        if self.create_modal_busy() {
+            return;
+        }
+        let Some(path) = self.local_pack_path.clone() else {
+            return;
+        };
+        let name = self.local_pack_name_value.trim().to_string();
+        if let Some(error) = self.validate_create_name_value(&name) {
+            self.create_error = Some(error);
+            cx.notify();
+            return;
+        }
+        self.create_busy = true;
+        self.create_error = None;
+        cx.notify();
+        let format = self
+            .local_pack_info
+            .as_ref()
+            .map(|info| info.format.clone())
+            .unwrap_or_else(|| "modrinth".to_string());
+        let handle = crate::services::tasks::spawn(async move {
+            let meta = Some(versions::PackInstallMeta {
+                source: "local".to_string(),
+                project_id: None,
+                version_id: None,
+                icon_url: None,
+            });
+            if format == "curseforge" {
+                crate::services::curseforge_modpack::import_curseforge_modpack_named(
+                    path,
+                    Some(name),
+                    meta,
+                    None,
+                )
+                .await
+            } else {
+                versions::import_mrpack_named(path, Some(name), meta).await
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            let instance = match result {
+                Ok(Ok(instance)) => instance,
+                Ok(Err(error)) => {
+                    this.update(cx, |app, cx| {
+                        app.create_busy = false;
+                        app.create_error = Some(error);
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+                Err(error) => {
+                    this.update(cx, |app, cx| {
+                        app.create_busy = false;
+                        app.create_error = Some(error.to_string());
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+            };
+            this.update(cx, |app, cx| {
+                let uuid = instance.uuid.clone();
+                app.instances.push(instance);
+                sort_instances(&mut app.instances);
+                app.create_busy = false;
+                app.create_modal_open = false;
+                app.create_error = None;
+                app.select_instance(uuid, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn choose_instance_zip(&mut self, cx: &mut Context<Self>) {
+        if self.instance_import_loading || self.create_modal_busy() {
+            return;
+        }
+        let handle = crate::services::tasks::spawn_blocking(move || {
+            rfd::FileDialog::new()
+                .add_filter("Instancia ZIP", &["zip"])
+                .pick_file()
+                .map(|path| path.to_string_lossy().to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Some(path)) = handle.await else {
+                return;
+            };
+            this.update(cx, |app, cx| {
+                app.instance_import_loading = true;
+                app.create_error = None;
+                app.instance_import = None;
+                cx.notify();
+            })
+            .ok();
+            let analyze_path = path.clone();
+            let result = crate::services::tasks::spawn_blocking(move || {
+                let file = std::fs::File::open(&analyze_path).map_err(|e| e.to_string())?;
+                let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+                let mut cub_name = None;
+                for index in 0..archive.len() {
+                    let entry = archive.by_index(index).map_err(|e| e.to_string())?;
+                    let name = entry
+                        .name()
+                        .map(|name| name.replace('\\', "/"))
+                        .unwrap_or_default();
+                    if name == "instance.cub" || name.ends_with("/instance.cub") {
+                        cub_name = Some(name);
+                        break;
+                    }
+                }
+                let mut detected_name = std::path::Path::new(&analyze_path)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Instancia importada".to_string());
+                let mut version_id = String::new();
+                let mut warnings = Vec::new();
+                let format_name = if let Some(cub_name) = cub_name {
+                    let mut entry = archive
+                        .by_name(&cub_name)
+                        .map_err(|e| e.to_string())?;
+                    let mut content = String::new();
+                    std::io::Read::read_to_string(&mut entry, &mut content)
+                        .map_err(|e| e.to_string())?;
+                    let value: serde_json::Value =
+                        serde_json::from_str(&content).map_err(|e| e.to_string())?;
+                    if let Some(name) = value.get("name").and_then(|v| v.as_str()) {
+                        detected_name = name.to_string();
+                    }
+                    if let Some(version) = value.get("version").and_then(|v| v.as_str()) {
+                        version_id = version.to_string();
+                    }
+                    "CubicLauncher".to_string()
+                } else {
+                    warnings.push(
+                        "El ZIP no contiene instance.cub; puede que no se pueda importar como instancia de CubicLauncher."
+                            .to_string(),
+                    );
+                    "ZIP".to_string()
+                };
+                let game = if version_id.is_empty() {
+                    None
+                } else {
+                    Some(zellkern::GameVersion::from_version_id(&version_id))
+                };
+                let loader = game.as_ref().map(|game| game.loader.name().to_string());
+                let loader_version = game.as_ref().and_then(|game| match &game.loader {
+                    zellkern::Loader::Fabric(v)
+                    | zellkern::Loader::Quilt(v)
+                    | zellkern::Loader::Forge(v)
+                    | zellkern::Loader::NeoForge(v)
+                    | zellkern::Loader::OptiFine(v) => Some(v.clone()),
+                    zellkern::Loader::Vanilla => None,
+                });
+                Ok::<_, String>((
+                    InstanceImportData {
+                        file_path: Some(analyze_path),
+                        format_name,
+                        minecraft_version: game.map(|game| game.mc_version),
+                        loader,
+                        loader_version,
+                        warnings,
+                    },
+                    detected_name,
+                ))
+            })
+            .await;
+            this.update(cx, |app, cx| {
+                app.instance_import_loading = false;
+                match result {
+                    Ok(Ok((data, name))) => {
+                        app.instance_import_name_value = name.clone();
+                        app.instance_import_name
+                            .update(cx, |input, cx| input.set_value(name, cx));
+                        app.instance_import = Some(data);
+                    }
+                    Ok(Err(error)) => app.create_error = Some(error),
+                    Err(error) => app.create_error = Some(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn confirm_instance_import(&mut self, cx: &mut Context<Self>) {
+        if self.create_modal_busy() {
+            return;
+        }
+        let Some(data) = self.instance_import.clone() else {
+            return;
+        };
+        let Some(path) = data.file_path.clone() else {
+            return;
+        };
+        let name = self.instance_import_name_value.trim().to_string();
+        if let Some(error) = self.validate_create_name_value(&name) {
+            self.create_error = Some(error);
+            cx.notify();
+            return;
+        }
+        self.create_busy = true;
+        self.create_error = None;
+        cx.notify();
+        let handle = crate::services::tasks::spawn(versions::import_instance_zip(path));
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            let instance = match result {
+                Ok(Ok(mut instance)) => {
+                    if instance.name != name {
+                        if let Ok(renamed) =
+                            crate::services::instances::rename_instance(&instance.path, &name)
+                        {
+                            instance = renamed;
+                        }
+                    }
+                    instance
+                }
+                Ok(Err(error)) => {
+                    this.update(cx, |app, cx| {
+                        app.create_busy = false;
+                        app.create_error = Some(error);
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+                Err(error) => {
+                    this.update(cx, |app, cx| {
+                        app.create_busy = false;
+                        app.create_error = Some(error.to_string());
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+            };
+            this.update(cx, |app, cx| {
+                app.instances.push(instance);
+                sort_instances(&mut app.instances);
+                app.create_busy = false;
+                app.create_modal_open = false;
+                app.create_error = None;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn cancel_instance_import(&mut self, cx: &mut Context<Self>) {
+        self.instance_import = None;
+        self.instance_import_loading = false;
+        self.instance_import_name_value.clear();
+        self.instance_import_name
+            .update(cx, |input, cx| input.set_value("", cx));
+        self.create_error = None;
+        cx.notify();
+    }
+
+    pub(super) fn select_migration_provider(&mut self, provider: String, cx: &mut Context<Self>) {
+        if self.migration_importing || self.migration_scanning {
+            return;
+        }
+        self.migration_provider = provider;
+        self.migration_rows.clear();
+        self.migration_issues.clear();
+        self.migration_results.clear();
+        self.migration_scanned = false;
+        self.migration_location = None;
+        cx.notify();
+    }
+
+    pub(super) fn scan_migration_provider(&mut self, cx: &mut Context<Self>) {
+        if self.migration_scanning || self.migration_importing {
+            return;
+        }
+        self.migration_scanning = true;
+        self.migration_scanned = false;
+        self.migration_rows.clear();
+        self.migration_issues.clear();
+        self.migration_results.clear();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
+            this.update(cx, |app, cx| {
+                app.migration_scanning = false;
+                app.migration_scanned = true;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn browse_migration_provider(&mut self, cx: &mut Context<Self>) {
+        if self.migration_importing || self.migration_scanning {
+            return;
+        }
+        let handle = crate::services::tasks::spawn_blocking(move || {
+            rfd::FileDialog::new()
+                .pick_folder()
+                .map(|path| path.to_string_lossy().to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Some(path)) = handle.await {
+                this.update(cx, |app, cx| {
+                    app.migration_location = Some(path);
+                    app.migration_scanned = true;
+                    app.migration_rows.clear();
+                    app.migration_issues.clear();
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn toggle_migration_row(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(row) = self.migration_rows.iter_mut().find(|row| row.id == id) {
+            row.selected = !row.selected;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn toggle_all_migration_rows(&mut self, cx: &mut Context<Self>) {
+        let all_selected = self.migration_rows.iter().all(|row| row.selected);
+        for row in &mut self.migration_rows {
+            row.selected = !all_selected && row.error.is_none();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn import_migration_rows(&mut self, cx: &mut Context<Self>) {
+        if self.migration_importing || self.migration_rows.is_empty() {
+            return;
+        }
+        self.migration_results.clear();
+        cx.notify();
+    }
+
+    pub(super) fn finish_migration(&mut self, cx: &mut Context<Self>) {
+        self.migration_results.clear();
+        self.migration_rows.clear();
+        self.migration_scanned = false;
+        self.create_mode = "choose".to_string();
+        cx.notify();
+    }
+
+    pub(super) fn submit_create_instance(&mut self, cx: &mut Context<Self>) {
+        if self.create_busy {
+            return;
+        }
+        let name = self.create_name.read(cx).value().trim().to_string();
+        if let Some(message) = self.validate_create_name_value(&name) {
+            self.create_name_error = Some(message.clone());
+            self.create_error = Some(message);
+            cx.notify();
+            return;
+        }
+        let Some(mc_version) = self.create_mc.clone() else {
+            self.create_error = Some("Selecciona una versión de Minecraft".to_string());
+            cx.notify();
+            return;
+        };
+        let loader = self.create_loader.clone();
+        let loader_version = self.create_loader_version.clone();
+        if loader != "vanilla" && loader_version.is_none() {
+            self.create_error = Some("Selecciona una versión del loader".to_string());
+            cx.notify();
+            return;
+        }
+        let version_id =
+            versions::final_version_id(&loader, &mc_version, loader_version.as_deref());
+        let custom_icon = self.create_custom_icon.clone();
+        let icon = if custom_icon.is_some() {
+            None
+        } else {
+            self.create_icon.clone().or_else(|| {
+                Some(match loader.as_str() {
+                    "fabric" => "/images/instances/fabric.png".to_string(),
+                    "forge" => "/images/instances/forge.png".to_string(),
+                    "neoforge" => "/images/instances/neoforged.png".to_string(),
+                    "quilt" => "/images/instances/quilt.png".to_string(),
+                    "optifine" => "/images/instances/optifine.png".to_string(),
+                    _ => "/images/instances/vanilla.png".to_string(),
+                })
+            })
+        };
+        self.create_busy = true;
+        self.create_error = None;
+        cx.notify();
+        let handle =
+            crate::services::tasks::spawn(versions::create_instance(name, version_id, icon));
+        cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            let created = match result {
+                Ok(Ok(mut instance)) => {
+                    if let Some(source) = custom_icon.as_ref()
+                        && let Ok(updated) =
+                            crate::services::instances::upload_instance_icon(&instance.path, source)
+                    {
+                        instance = updated;
+                    }
+                    instance
+                }
+                Ok(Err(error)) => {
+                    this.update(cx, |app, cx| {
+                        app.create_busy = false;
+                        app.create_error = Some(error);
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+                Err(error) => {
+                    this.update(cx, |app, cx| {
+                        app.create_busy = false;
+                        app.create_error = Some(error.to_string());
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+            };
+            this.update(cx, |app, cx| {
+                app.instances.push(created);
+                app.instances.sort_by(|a, b| {
+                    b.pinned
+                        .cmp(&a.pinned)
+                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                });
+                app.create_busy = false;
+                app.create_modal_open = false;
+                app.create_error = None;
+                cx.notify();
+            })
+            .ok();
+            crate::services::tasks::spawn(versions::install_version(
+                loader,
+                mc_version,
+                loader_version,
+            ));
+        })
+        .detach();
+    }
+}
