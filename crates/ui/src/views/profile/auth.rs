@@ -65,6 +65,8 @@ pub(super) struct MicrosoftAuth {
     pub(super) error: Option<String>,
     pub(super) success: bool,
     pub(super) device_code: Option<(String, String)>,
+    pub(super) code_copied: bool,
+    pub(super) copy_token: u64,
     pub(super) attempt: u64,
 }
 
@@ -76,6 +78,8 @@ impl MicrosoftAuth {
             error: None,
             success: false,
             device_code: None,
+            code_copied: false,
+            copy_token: 0,
             attempt: 0,
         }
     }
@@ -219,6 +223,8 @@ impl ProfileView {
         auth.error = None;
         auth.success = false;
         auth.device_code = None;
+        auth.code_copied = false;
+        auth.copy_token = auth.copy_token.wrapping_add(1);
         auth.attempt = auth.attempt.wrapping_add(1);
         let attempt = auth.attempt;
         cx.notify();
@@ -378,22 +384,82 @@ pub(super) fn render_microsoft_modal(
             "auth-loading",
         ));
         if let Some((uri, code)) = auth.device_code.as_ref() {
-            container = container.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.5))
-                    .mt(px(14.0))
-                    .text_size(px(12.6))
-                    .text_color(tokens.text_primary)
-                    .child(div().child(uri.clone()))
-                    .child(
-                        div()
-                            .text_size(px(19.6))
-                            .font(tokens.font(tokens.font_weight_bold))
-                            .child(code.clone()),
-                    ),
-            );
+            let copied = auth.code_copied;
+            let code_for_copy = code.clone();
+            let code_box = div()
+                .id("microsoft-device-code")
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(8.0))
+                .mt(px(14.0))
+                .w_full()
+                .max_w(px(340.0))
+                .p(px(14.0))
+                .rounded(tokens.radius)
+                .border_1()
+                .border_color(if copied { tokens.accent } else { tokens.border })
+                .bg(tokens.bg_input)
+                .cursor_pointer()
+                .hover(|style| style.border_color(tokens.accent).bg(tokens.surface_hover))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _event: &MouseDownEvent, _window, cx| {
+                        cx.stop_propagation();
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                            code_for_copy.clone(),
+                        ));
+                        let Some(AccountSetup::Microsoft(auth)) = &mut this.setup else {
+                            return;
+                        };
+                        auth.code_copied = true;
+                        auth.copy_token = auth.copy_token.wrapping_add(1);
+                        let token = auth.copy_token;
+                        cx.notify();
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(Duration::from_secs(2)).await;
+                            this.update(cx, |view, cx| {
+                                if let Some(AccountSetup::Microsoft(auth)) = &mut view.setup
+                                    && auth.copy_token == token
+                                {
+                                    auth.code_copied = false;
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    }),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.9))
+                        .text_color(tokens.text_secondary)
+                        .child(uri.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(25.2))
+                        .font(tokens.font(tokens.font_weight_bold))
+                        .text_color(tokens.text_primary)
+                        .child(code.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .font(tokens.font(tokens.font_weight_medium))
+                        .text_color(if copied {
+                            tokens.success
+                        } else {
+                            tokens.text_secondary
+                        })
+                        .child(if copied {
+                            "¡Código copiado!"
+                        } else {
+                            "Haz clic para copiar el código"
+                        }),
+                );
+            container = container.child(code_box);
         }
     } else if let Some(error) = auth.error.as_ref() {
         let message = format!("Error al iniciar sesión: {error}");
