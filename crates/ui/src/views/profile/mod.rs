@@ -1564,6 +1564,9 @@ impl ProfileView {
             }
             _ => return,
         });
+        if matches!(&self.setup, Some(AccountSetup::Microsoft(_))) {
+            self.start_microsoft_auth(window, cx);
+        }
         let handle = match &self.setup {
             Some(AccountSetup::Offline(auth)) => Some(auth.input.read(cx).focus_handle(cx)),
             Some(AccountSetup::Yggdrasil(auth)) => {

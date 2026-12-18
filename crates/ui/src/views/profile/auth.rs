@@ -4,7 +4,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     Animation, AnimationExt, AnyElement, AppContext, Context, ElementId, Entity,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
-    SharedString, Stateful, Styled, Transformation, Window, div, percentage, px, svg,
+    SharedString, Styled, Transformation, Window, div, percentage, px, svg,
 };
 
 use crate::components::Modal;
@@ -59,15 +59,8 @@ impl OfflineAuth {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum AuthMethod {
-    Launcher,
-    Code,
-}
-
 pub(super) struct MicrosoftAuth {
     pub(super) seq: u64,
-    pub(super) method: Option<AuthMethod>,
     pub(super) loading: bool,
     pub(super) error: Option<String>,
     pub(super) success: bool,
@@ -79,7 +72,6 @@ impl MicrosoftAuth {
     pub(super) fn new(seq: u64) -> Self {
         Self {
             seq,
-            method: None,
             loading: false,
             error: None,
             success: false,
@@ -219,16 +211,10 @@ impl ProfileView {
         .detach();
     }
 
-    pub(super) fn start_microsoft_auth(
-        &mut self,
-        method: AuthMethod,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn start_microsoft_auth(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(AccountSetup::Microsoft(auth)) = &mut self.setup else {
             return;
         };
-        auth.method = Some(method);
         auth.loading = true;
         auth.error = None;
         auth.success = false;
@@ -316,7 +302,6 @@ impl ProfileView {
                                 auth.loading = false;
                                 auth.error = None;
                                 auth.success = true;
-                                auth.method = Some(method);
                             }
                             view.finish_setup_success(snapshot, window, cx);
                             true
@@ -349,17 +334,6 @@ impl ProfileView {
             }
         })
         .detach();
-    }
-
-    fn reset_microsoft_auth(&mut self, cx: &mut Context<Self>) {
-        if let Some(AccountSetup::Microsoft(auth)) = &mut self.setup {
-            auth.method = None;
-            auth.error = None;
-            auth.device_code = None;
-            auth.success = false;
-            auth.loading = false;
-        }
-        cx.notify();
     }
 }
 
@@ -427,23 +401,13 @@ pub(super) fn render_microsoft_modal(
             cx.stop_propagation();
             this.retry_microsoft_auth(window, cx);
         });
-        container = container
-            .child(auth_error_view(
-                tokens,
-                "Error de autenticación",
-                &message,
-                "auth-error",
-                retry,
-            ))
-            .child(
-                method_button(tokens, "auth-other-method", "Elegir otro método").on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
-                        cx.stop_propagation();
-                        this.reset_microsoft_auth(cx);
-                    }),
-                ),
-            );
+        container = container.child(auth_error_view(
+            tokens,
+            "Error de autenticación",
+            &message,
+            "auth-error",
+            retry,
+        ));
     } else if auth.success {
         container = container.child(auth_success_view(
             tokens,
@@ -452,33 +416,12 @@ pub(super) fn render_microsoft_modal(
             "auth-success",
         ));
     } else {
-        let launcher = method_button(tokens, "auth-from-launcher", "Desde el launcher")
-            .w_full()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.start_microsoft_auth(AuthMethod::Launcher, window, cx);
-                }),
-            );
-        let code = method_button(tokens, "auth-with-code", "Con código de autenticación")
-            .w_full()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.start_microsoft_auth(AuthMethod::Code, window, cx);
-                }),
-            );
-        container = container.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.5))
-                .w_full()
-                .child(launcher)
-                .child(code),
-        );
+        container = container.child(auth_loading(
+            tokens,
+            "Conectando con Microsoft...",
+            Some("Esperando autenticación..."),
+            "auth-loading",
+        ));
     }
 
     modal.render(tokens, container, None, None)
@@ -486,13 +429,7 @@ pub(super) fn render_microsoft_modal(
 
 impl ProfileView {
     fn retry_microsoft_auth(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let method = match &self.setup {
-            Some(AccountSetup::Microsoft(auth)) => auth.method,
-            _ => None,
-        };
-        if let Some(method) = method {
-            self.start_microsoft_auth(method, window, cx);
-        }
+        self.start_microsoft_auth(window, cx);
     }
 }
 
@@ -663,28 +600,4 @@ pub(super) fn auth_success_view(
                 .child(subtitle.to_string()),
         );
     state_fade(id, content.into_any_element())
-}
-
-fn method_button(
-    tokens: &Tokens,
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-) -> Stateful<gpui::Div> {
-    div()
-        .id(id.into())
-        .flex()
-        .items_center()
-        .justify_center()
-        .px(px(14.0))
-        .py(px(9.8))
-        .border_1()
-        .border_color(tokens.border)
-        .rounded(tokens.radius_sm)
-        .bg(tokens.bg_input)
-        .text_size(px(14.0))
-        .font(tokens.font(tokens.font_weight_normal))
-        .text_color(tokens.text_primary)
-        .cursor_pointer()
-        .hover(|style| style.border_color(tokens.accent))
-        .child(label.into())
 }
