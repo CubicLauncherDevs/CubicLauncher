@@ -8465,7 +8465,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
             .unwrap_or_else(|| "0.0.0".to_string());
             let saved_settings = load_saved_settings();
             let settings_doc = load_settings_document();
-            cx.open_window(
+            let open_window = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(gpui::TitlebarOptions {
@@ -9463,8 +9463,14 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                     });
                     view
                 },
-            )
-            .detach_and_log_err(cx);
+            );
+            cx.spawn(async move |cx| {
+                if let Err(error) = open_window.await {
+                    eprintln!("No se pudo abrir la ventana: {error:#}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
             cx.activate(true);
         });
 }
