@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use aqua::{
     DownloadHandle, DownloadManager, DownloadProgress, DownloadStage, FabricBatch, ForgeBatch,
@@ -6,10 +6,9 @@ use aqua::{
 };
 use serde::Deserialize;
 
-use super::instances::{Instance, cubic_home, load_settings_document};
+pub use super::instances::validate_instance_name;
+use super::instances::{Instance, instance_root as instances_root};
 use super::java;
-
-pub const MAX_INSTANCE_NAME_LEN: usize = 24;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct McVersion {
@@ -103,6 +102,16 @@ pub async fn fetch_loader_versions(loader: &str, mc_version: &str) -> Result<Vec
             versions.reverse();
             Ok(versions)
         }
+        "optifine" => {
+            let versions = aqua::optifine::fetch_optifine_versions()
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(versions
+                .into_iter()
+                .filter(|version| version.game_version == mc_version)
+                .map(|version| version.optifine_version)
+                .collect())
+        }
         _ => Ok(Vec::new()),
     }
 }
@@ -190,40 +199,11 @@ fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     a.cmp(b)
 }
 
-pub fn instances_root() -> PathBuf {
-    let doc = load_settings_document();
-    if let Some(custom) = doc
-        .get("custom_instances_dir")
-        .and_then(serde_json::Value::as_str)
-        .filter(|path| !path.is_empty())
-    {
-        let path = PathBuf::from(custom);
-        if path.is_absolute() {
-            return path;
-        }
-    }
-    cubic_home().join("instances")
-}
-
-pub fn validate_instance_name(name: &str) -> Result<(), &'static str> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return Err("Escribe un nombre para la instancia");
-    }
-    if trimmed.chars().count() > MAX_INSTANCE_NAME_LEN {
-        return Err("El nombre es demasiado largo");
-    }
-    if trimmed.contains("..")
-        || trimmed
-            .chars()
-            .any(|c| matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*'))
-    {
-        return Err("El nombre tiene caracteres inválidos");
-    }
-    Ok(())
-}
-
-pub async fn create_instance(name: String, version: String) -> Result<Instance, String> {
+pub async fn create_instance(
+    name: String,
+    version: String,
+    icon: Option<String>,
+) -> Result<Instance, String> {
     let name = name.trim().to_string();
     validate_instance_name(&name).map_err(str::to_string)?;
     zellkern::path_security::validate_version(&version).map_err(|error| error.to_string())?;
@@ -248,7 +228,7 @@ pub async fn create_instance(name: String, version: String) -> Result<Instance, 
         "min_memory": null,
         "max_memory": null,
         "cover_image": null,
-        "icon": null,
+        "icon": icon,
         "uuid": uuid,
         "overrides": null,
         "pinned": false,
@@ -259,18 +239,252 @@ pub async fn create_instance(name: String, version: String) -> Result<Instance, 
         return Err(error.to_string());
     }
     let game = zellkern::GameVersion::from_version_id(&version);
+    let icon = data["icon"].as_str().map(|icon| {
+        if icon.starts_with("/images/") {
+            super::instances::InstanceIcon::Asset(icon.trim_start_matches('/').to_string())
+        } else {
+            super::instances::InstanceIcon::File(PathBuf::from(icon))
+        }
+    });
     Ok(Instance {
         uuid,
         name,
         version,
         mc_version: game.mc_version,
         loader: game.loader.name().to_string(),
-        icon: None,
+        icon,
         pinned: false,
         running: false,
         path: dir.to_string_lossy().to_string(),
         playtime_seconds: 0,
     })
+}
+
+fn unique_instance_name(base: &str) -> String {
+    let mut clean: String = base
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        .collect();
+    clean = clean.trim().to_string();
+    if clean.is_empty() {
+        clean = "Instancia".to_string();
+    }
+    if clean.chars().count() > 24 {
+        clean = clean.chars().take(24).collect();
+    }
+    let existing = super::instances::load_all_instances();
+    let mut candidate = clean.clone();
+    let mut suffix = 2;
+    while existing.iter().any(|instance| instance.name == candidate) {
+        let base_name: String = clean.chars().take(18).collect();
+        candidate = format!("{base_name} {suffix}");
+        suffix += 1;
+    }
+    candidate
+}
+
+#[derive(Clone, Debug)]
+pub struct PackInstallMeta {
+    pub source: String,
+    pub project_id: Option<String>,
+    pub version_id: Option<String>,
+    pub icon_url: Option<String>,
+}
+
+pub async fn import_mrpack(path: String) -> Result<Instance, String> {
+    import_mrpack_named(
+        path,
+        None,
+        Some(PackInstallMeta {
+            source: "local".to_string(),
+            project_id: None,
+            version_id: None,
+            icon_url: None,
+        }),
+    )
+    .await
+}
+
+pub async fn import_mrpack_named(
+    path: String,
+    custom_name: Option<String>,
+    meta: Option<PackInstallMeta>,
+) -> Result<Instance, String> {
+    let metadata = cubrinth::mrpack::parse_mrpack(Path::new(&path))
+        .map_err(|error| format!("No se pudo leer el modpack: {error}"))?;
+    let game = metadata
+        .game_version
+        .clone()
+        .ok_or_else(|| "El modpack no especifica una versión de Minecraft".to_string())?;
+    let version_id = game.to_version_id();
+    let name = custom_name
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| unique_instance_name(&metadata.name));
+    let instance = create_instance(name, version_id, None).await?;
+    let instance_dir = PathBuf::from(&instance.path);
+    let shared_dir = java::shared_dir();
+    let key = format!("modpack-{}", instance.uuid);
+    let modpack_name = metadata.name.clone();
+    let instance_for_task = instance.clone();
+    crate::services::tasks::spawn(async move {
+        super::downloads::start(key.clone(), format!("Modpack {modpack_name}"));
+        let (progress_tx, mut progress_rx) =
+            tokio::sync::watch::channel(DownloadProgress::empty(0));
+        let progress_key = key.clone();
+        let progress_task = tokio::spawn(async move {
+            while progress_rx.changed().await.is_ok() {
+                let progress = progress_rx.borrow().clone();
+                let percent = download_percent(&progress);
+                super::downloads::progress(
+                    &progress_key,
+                    percent,
+                    Some(stage_label(&progress.stage).to_string()),
+                );
+            }
+        });
+        let result = cubrinth::mrpack::install_mrpack(
+            Path::new(&path),
+            &instance_dir,
+            &shared_dir,
+            Some(progress_tx),
+        )
+        .await;
+        progress_task.abort();
+        if result.is_err() {
+            super::downloads::fail(&key, format!("No se pudo instalar el modpack"));
+            return;
+        }
+        if let Some(meta) = meta.as_ref() {
+            let _ = super::modpack::record_install(
+                &instance_dir,
+                Path::new(&path),
+                &meta.source,
+                meta.project_id.clone(),
+                meta.version_id.clone(),
+                meta.icon_url.clone(),
+            )
+            .await;
+        }
+        if instance_dir.join("icon.png").is_file() {
+            let _ = super::instances::set_instance_icon(&instance_for_task.path, Some("icon.png"));
+        }
+        super::downloads::finish(&key);
+        let (loader, loader_version) = match &game.loader {
+            zellkern::Loader::Fabric(version) => ("fabric", Some(version.clone())),
+            zellkern::Loader::Quilt(version) => ("quilt", Some(version.clone())),
+            zellkern::Loader::Forge(version) => ("forge", Some(version.clone())),
+            zellkern::Loader::NeoForge(version) => ("neoforge", Some(version.clone())),
+            zellkern::Loader::OptiFine(version) => ("optifine", Some(version.clone())),
+            zellkern::Loader::Vanilla => ("vanilla", None),
+        };
+        let _ = install_version(loader.to_string(), game.mc_version, loader_version).await;
+    });
+    Ok(instance)
+}
+
+pub async fn import_instance_zip(path: String) -> Result<Instance, String> {
+    let file = std::fs::File::open(&path).map_err(|error| error.to_string())?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
+    let mut instance_cub = None;
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index).map_err(|error| error.to_string())?;
+        let name = entry
+            .name()
+            .map_err(|error| error.to_string())?
+            .replace('\\', "/");
+        if name == "instance.cub" || name.ends_with("/instance.cub") {
+            instance_cub = Some(name);
+            break;
+        }
+    }
+    let cub_path = instance_cub.ok_or_else(|| "El ZIP no contiene instance.cub".to_string())?;
+    let prefix = cub_path
+        .strip_suffix("instance.cub")
+        .unwrap_or("")
+        .to_string();
+    let cub_content = {
+        let mut entry = archive
+            .by_name(if prefix.is_empty() {
+                "instance.cub"
+            } else {
+                &cub_path
+            })
+            .map_err(|error| error.to_string())?;
+        let mut content = String::new();
+        std::io::Read::read_to_string(&mut entry, &mut content)
+            .map_err(|error| error.to_string())?;
+        content
+    };
+    let value: serde_json::Value =
+        serde_json::from_str(&cub_content).map_err(|error| error.to_string())?;
+    let base_name = value
+        .get("name")
+        .and_then(|name| name.as_str())
+        .unwrap_or("Instancia importada");
+    let name = unique_instance_name(base_name);
+    let root = instances_root();
+    let dir = root.join(&name);
+    if dir.exists() {
+        return Err("Ya existe una instancia con ese nombre".to_string());
+    }
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|error| error.to_string())?;
+        let raw_name = entry
+            .name()
+            .map_err(|error| error.to_string())?
+            .replace('\\', "/");
+        if !raw_name.starts_with(&prefix) || entry.is_dir() {
+            continue;
+        }
+        let relative = raw_name.trim_start_matches(&prefix);
+        if relative.is_empty() {
+            continue;
+        }
+        let Some(relative_path) = entry.enclosed_name().map(|path| path.to_path_buf()) else {
+            continue;
+        };
+        let Some(clean_relative) = relative_path
+            .to_str()
+            .and_then(|path| path.strip_prefix(prefix.trim_end_matches('/')))
+            .map(|path| path.trim_start_matches('/'))
+        else {
+            continue;
+        };
+        let target = dir.join(clean_relative);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        let mut out = std::fs::File::create(&target).map_err(|error| error.to_string())?;
+        std::io::copy(&mut entry, &mut out).map_err(|error| error.to_string())?;
+    }
+    let content =
+        std::fs::read_to_string(dir.join("instance.cub")).map_err(|error| error.to_string())?;
+    let mut value: serde_json::Value =
+        serde_json::from_str(&content).map_err(|error| error.to_string())?;
+    if let Some(object) = value.as_object_mut() {
+        object.insert("name".to_string(), serde_json::Value::String(name.clone()));
+        if !object.contains_key("uuid")
+            || !object
+                .get("uuid")
+                .and_then(|uuid| uuid.as_str())
+                .is_some_and(|uuid| uuid::Uuid::parse_str(uuid).is_ok())
+        {
+            object.insert(
+                "uuid".to_string(),
+                serde_json::Value::String(uuid::Uuid::new_v4().to_string()),
+            );
+        }
+    }
+    std::fs::write(
+        dir.join("instance.cub"),
+        serde_json::to_vec_pretty(&value).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
+    let instance = super::instances::load_instance_at(&dir.to_string_lossy())
+        .ok_or_else(|| "La instancia importada no es válida".to_string())?;
+    Ok(instance)
 }
 
 pub async fn install_version(
@@ -296,6 +510,7 @@ pub fn final_version_id(loader: &str, mc_version: &str, loader_version: Option<&
         ("quilt", Some(version)) => format!("quilt-loader-{version}-{mc_version}"),
         ("forge", Some(version)) => format!("{mc_version}-forge-{version}"),
         ("neoforge", Some(version)) => format!("{mc_version}-neoforge-{version}"),
+        ("optifine", Some(version)) => format!("{mc_version}-OptiFine_{version}"),
         _ => mc_version.to_string(),
     }
 }
@@ -315,7 +530,8 @@ async fn install_inner(
             .map_err(|error| error.to_string())?;
         return download_with_progress(handle, key, 0.0, 100.0).await;
     }
-    let loader_version = loader_version.ok_or_else(|| "Selecciona una versión del loader".to_string())?;
+    let loader_version =
+        loader_version.ok_or_else(|| "Selecciona una versión del loader".to_string())?;
     let base = manager
         .prepare(mc_version)
         .await
@@ -362,15 +578,37 @@ async fn install_inner(
                 .await
                 .map_err(|error| error.to_string())?
         }
+        "optifine" => {
+            let release = aqua::optifine::fetch_optifine_versions()
+                .await
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .find(|version| {
+                    version.game_version == mc_version && version.optifine_version == loader_version
+                })
+                .ok_or_else(|| "No se encontró la versión de OptiFine".to_string())?;
+            let (base, _) = aqua::resolve_version_data(&release.game_version)
+                .await
+                .map_err(|error| error.to_string())?;
+            let major = base.java_version;
+            if !java::runtime_binary(major).is_file() {
+                java::install(major, None).await?;
+            }
+            let batch = aqua::OptiFineBatch::new(&shared, release, java::runtime_binary(major))
+                .await
+                .map_err(|error| error.to_string())?;
+            manager
+                .prepare_batch(Box::new(batch))
+                .await
+                .map_err(|error| error.to_string())?
+        }
         _ => return Err("Loader no soportado".to_string()),
     };
     download_with_progress(handle, key, 45.0, 100.0).await
 }
 
 fn managed_java_path(mc_version: &str) -> Option<PathBuf> {
-    let major = infer_java_version(
-        &zellkern::GameVersion::from_version_id(mc_version).mc_version,
-    );
+    let major = infer_java_version(&zellkern::GameVersion::from_version_id(mc_version).mc_version);
     let path = java::runtime_binary(major);
     path.is_file().then_some(path)
 }
@@ -381,8 +619,7 @@ async fn download_with_progress(
     start: f32,
     end: f32,
 ) -> Result<(), String> {
-    let (progress_tx, mut progress_rx) =
-        tokio::sync::watch::channel(DownloadProgress::empty(0));
+    let (progress_tx, mut progress_rx) = tokio::sync::watch::channel(DownloadProgress::empty(0));
     let progress_key = key.to_string();
     let progress_task = tokio::spawn(async move {
         while progress_rx.changed().await.is_ok() {
