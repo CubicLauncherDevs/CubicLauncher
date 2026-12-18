@@ -1418,6 +1418,7 @@ impl SettingsView {
                 jvm_args_value,
             )
             .small()
+            .mono()
             .on_change(|value, _window, _cx| {
                 save_setting_value("jvm_args", serde_json::Value::String(value.to_string()));
             })
@@ -1592,14 +1593,12 @@ impl gpui::Render for SettingsView {
                         cx.background_executor()
                             .timer(Duration::from_millis(1000))
                             .await;
-                        entity
-                            .update(cx, |view, cx| {
-                                if view.state.saving {
-                                    view.state.saving = false;
-                                    cx.notify();
-                                }
-                            })
-                            .ok();
+                        entity.update(cx, |view, cx| {
+                            if view.state.saving {
+                                view.state.saving = false;
+                                cx.notify();
+                            }
+                        });
                     })
                     .detach();
                 })

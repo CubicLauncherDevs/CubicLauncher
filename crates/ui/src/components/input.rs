@@ -74,6 +74,7 @@ pub struct TextInput {
     bare: bool,
     align: InputAlign,
     small: bool,
+    mono: bool,
     on_change: Option<Box<dyn Fn(&str, &mut Window, &mut App) + 'static>>,
 }
 
@@ -102,6 +103,7 @@ impl TextInput {
             bare: false,
             align: InputAlign::Left,
             small: false,
+            mono: false,
             on_change: None,
         }
     }
@@ -114,6 +116,11 @@ impl TextInput {
     pub fn small(mut self) -> Self {
         self.bare = true;
         self.small = true;
+        self
+    }
+
+    pub fn mono(mut self) -> Self {
+        self.mono = true;
         self
     }
 
@@ -821,7 +828,9 @@ impl Render for TextInput {
                 tokens.font_size_control
             })
             .text_color(tokens.text_primary)
-            .font(if self.small {
+            .font(if self.mono {
+                tokens.mono_font()
+            } else if self.small {
                 tokens.font(tokens.font_weight_normal)
             } else if self.bare {
                 tokens.font(gpui::FontWeight(600.0))

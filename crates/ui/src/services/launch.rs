@@ -186,9 +186,10 @@ async fn launch_async(
         .map_err(|error| format!("No se encontró la versión instalada: {error}"))?;
 
     let overrides = raw_instance.overrides.unwrap_or_default();
+    let game_version = zellkern::GameVersion::from_version_id(&raw_instance.version);
     let java_major = overrides
         .java_version
-        .unwrap_or_else(|| infer_java_major(&raw_instance.version));
+        .unwrap_or_else(|| aqua::infer_java_version(&game_version.mc_version));
     let java_path = resolve_java(&shared_dir, &settings, java_major);
 
     let (min_memory, max_memory) = match overrides.memory.as_ref() {
@@ -367,50 +368,39 @@ fn strip_ansi(input: &str) -> String {
     output
 }
 
-fn infer_java_major(version: &str) -> u8 {
-    let lower = version.to_lowercase();
-    let mc = zellkern::GameVersion::from_version_id(&lower).mc_version;
-    let mut parts = mc.split('.');
-    let major: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-    let minor: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-    let patch: u32 = parts
-        .next()
-        .and_then(|p| p.split('-').next())
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(0);
-    if major == 1 && (minor > 20 || (minor == 20 && patch >= 5)) || major > 1 {
-        21
-    } else if major == 1 && minor >= 17 {
-        17
-    } else {
-        8
-    }
-}
-
 fn resolve_java(shared: &Path, settings: &RawSettings, major: u8) -> PathBuf {
-    let candidates = [
+    let runtime_bin = |version: u8| {
         shared
             .join("runtimes")
-            .join(format!("jre{major}"))
+            .join(format!("jre{version}"))
             .join("bin")
-            .join(java_binary_name()),
-        PathBuf::from(match major {
+            .join(java_binary_name())
+    };
+    let settings_bin = |version: u8| -> PathBuf {
+        let raw = match version {
             8 => &settings.jre8_path,
             17 => &settings.jre17_path,
             21 => &settings.jre21_path,
             25 => &settings.jre25_path,
             _ => &settings.jre21_path,
-        }),
-    ];
-    for candidate in candidates {
-        if candidate.is_file() {
-            return candidate;
+        };
+        let path = PathBuf::from(raw);
+        if path.is_dir() {
+            path.join("bin").join(java_binary_name())
+        } else {
+            path
         }
-        if candidate.is_dir() {
-            let nested = candidate.join("bin").join(java_binary_name());
-            if nested.is_file() {
-                return nested;
-            }
+    };
+
+    if runtime_bin(major).is_file() {
+        return runtime_bin(major);
+    }
+    if settings_bin(major).is_file() {
+        return settings_bin(major);
+    }
+    for version in [25u8, 21, 17, 8] {
+        if version > major && runtime_bin(version).is_file() {
+            return runtime_bin(version);
         }
     }
     if let Some(java_home) = std::env::var_os("JAVA_HOME") {
