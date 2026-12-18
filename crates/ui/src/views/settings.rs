@@ -91,6 +91,7 @@ pub struct JreCardState {
 pub struct SettingsState {
     pub tab: usize,
     pub sections: Vec<bool>,
+    pub section_heights: Vec<f32>,
     pub bools: HashMap<String, bool>,
     pub language: Entity<Select>,
     pub theme: Entity<Select>,
@@ -140,6 +141,7 @@ impl SettingsState {
         Self {
             tab: 0,
             sections: vec![true; SECTION_COUNT],
+            section_heights: vec![0.0; SECTION_COUNT],
             bools,
             language,
             theme,
@@ -189,6 +191,7 @@ pub struct SettingsHandlers {
     pub on_jre_detect: Rc<dyn Fn(&mut Window, &mut App)>,
     pub on_notification_pref: Rc<dyn Fn(NotificationPrefChange, &mut Window, &mut App)>,
     pub on_test_notification: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_measure_section: Rc<dyn Fn(usize, f32, &mut Window, &mut App)>,
 }
 
 fn jre_vendor_options(vendors: &[String]) -> Vec<SelectOption> {
@@ -440,22 +443,26 @@ impl SpringConfigWeight {
 
 fn accordion(
     tokens: &Tokens,
+    state: &SettingsState,
     index: usize,
     icon: &'static str,
     title: &'static str,
     open: bool,
     handlers: &SettingsHandlers,
-    content_height: f32,
     content: AnyElement,
 ) -> AnyElement {
     let on_section = handlers.on_section.clone();
+    let on_measure_section = handlers.on_measure_section.clone();
     Collapsible::new(
         SharedString::from(format!("settings-section-{index}")),
         title,
     )
     .icon(icon)
     .open(open)
-    .content_height(content_height + 60.0)
+    .content_height(state.section_heights[index])
+    .on_measure(move |height, window, cx| {
+        on_measure_section(index, height, window, cx);
+    })
     .divider(true)
     .on_toggle(move |_next_open, _event, window, cx| on_section(index, window, cx))
     .render(tokens, content)
@@ -676,12 +683,12 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
         vec![
             accordion(
                 tokens,
+                state,
                 0,
                 "icons/nav/sliders.svg",
                 "General",
                 state.sections[0],
                 handlers,
-                157.0,
                 div()
                     .flex()
                     .flex_col()
@@ -693,12 +700,12 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
             ),
             accordion(
                 tokens,
+                state,
                 1,
                 "icons/instance/database.svg",
                 "Almacenamiento",
                 state.sections[1],
                 handlers,
-                95.0,
                 div()
                     .flex()
                     .flex_col()
@@ -708,12 +715,12 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
             ),
             accordion(
                 tokens,
+                state,
                 2,
                 "icons/nav/pencil.svg",
                 "Temas",
                 state.sections[2],
                 handlers,
-                95.0,
                 div()
                     .flex()
                     .flex_col()
@@ -723,12 +730,12 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
             ),
             accordion(
                 tokens,
+                state,
                 4,
                 "icons/ui/download.svg",
                 "Actualizaciones",
                 state.sections[4],
                 handlers,
-                58.0,
                 div()
                     .flex()
                     .flex_col()
@@ -738,12 +745,12 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
             ),
             accordion(
                 tokens,
+                state,
                 5,
                 "icons/brand/cubic.svg",
                 "Sobre Nosotros",
                 state.sections[5],
                 handlers,
-                220.0,
                 about_content(tokens),
             ),
         ],
@@ -888,22 +895,22 @@ fn minecraft_tab(
         vec![
             accordion(
                 tokens,
+                state,
                 6,
                 "icons/instance/database.svg",
                 "Rendimiento (RAM)",
                 state.sections[6],
                 handlers,
-                330.0,
                 ram_selector(tokens, state, handlers),
             ),
             accordion(
                 tokens,
+                state,
                 7,
                 "icons/instance/check-square.svg",
                 "Opciones de Minecraft",
                 state.sections[7],
                 handlers,
-                90.0,
                 div()
                     .flex()
                     .flex_col()
@@ -914,12 +921,12 @@ fn minecraft_tab(
             ),
             accordion(
                 tokens,
+                state,
                 8,
                 "icons/ui/download.svg",
                 "Proveedor de descargas",
                 state.sections[8],
                 handlers,
-                67.0,
                 div()
                     .flex()
                     .flex_col()
@@ -928,12 +935,12 @@ fn minecraft_tab(
             ),
             accordion(
                 tokens,
+                state,
                 9,
                 "icons/instance/terminal.svg",
                 "Opciones de Consola",
                 state.sections[9],
                 handlers,
-                220.0,
                 div()
                     .flex()
                     .flex_col()
@@ -995,12 +1002,12 @@ fn minecraft_tab(
             ),
             accordion(
                 tokens,
+                state,
                 10,
                 "icons/instance/check-square.svg",
                 "Perfiles de opciones",
                 state.sections[10],
                 handlers,
-                20.0,
                 div()
                     .text_size(px(11.2))
                     .text_color(tokens.text_secondary)
@@ -1558,22 +1565,17 @@ fn personalize_tab(
     state: &SettingsState,
     handlers: &SettingsHandlers,
 ) -> AnyElement {
-    let notification_height = if state.notification_prefs.borrow().enabled {
-        1100.0
-    } else {
-        220.0
-    };
     section_group(
         tokens,
         vec![
             accordion(
                 tokens,
+                state,
                 11,
                 "icons/ui/interface.svg",
                 "Interfaz",
                 state.sections[11],
                 handlers,
-                201.0,
                 div()
                     .flex()
                     .flex_col()
@@ -1584,12 +1586,12 @@ fn personalize_tab(
             ),
             accordion(
                 tokens,
+                state,
                 12,
                 "icons/ui/bell.svg",
                 "Notificaciones",
                 state.sections[12],
                 handlers,
-                notification_height,
                 notification_settings_content(tokens, state, handlers),
             ),
         ],
@@ -2024,12 +2026,12 @@ fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers)
         vec![
             accordion(
                 tokens,
+                state,
                 13,
                 "icons/instance/terminal.svg",
                 "Entornos Java (Runtimes)",
                 state.sections[13],
                 handlers,
-                1100.0,
                 div()
                     .flex()
                     .flex_col()
@@ -2099,12 +2101,12 @@ fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers)
             ),
             accordion(
                 tokens,
+                state,
                 14,
                 "icons/nav/settings.svg",
                 "Avanzado",
                 state.sections[14],
                 handlers,
-                360.0,
                 advanced_content(tokens, state, handlers),
             ),
         ],
@@ -2800,6 +2802,23 @@ impl gpui::Render for SettingsView {
                 );
                 cx.refresh_windows();
             }),
+            on_measure_section: {
+                let entity = entity.clone();
+                Rc::new(move |index, height, window, cx| {
+                    let entity = entity.clone();
+                    window.defer(cx, move |_window, cx| {
+                        entity.update(cx, |view, cx| {
+                            let Some(slot) = view.state.section_heights.get_mut(index) else {
+                                return;
+                            };
+                            if (*slot - height).abs() > 0.5 {
+                                *slot = height;
+                                cx.notify();
+                            }
+                        });
+                    });
+                })
+            },
         };
         render(&self.tokens, &self.state, &handlers, &self.version)
     }

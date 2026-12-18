@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnimationExt, AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton,
@@ -14,6 +16,7 @@ pub struct Collapsible {
     content_height: f32,
     divider: bool,
     on_toggle: Option<Box<dyn Fn(bool, &gpui::MouseDownEvent, &mut Window, &mut App) + 'static>>,
+    on_measure: Option<Rc<dyn Fn(f32, &mut Window, &mut App)>>,
 }
 
 impl Collapsible {
@@ -26,6 +29,7 @@ impl Collapsible {
             content_height: 320.0,
             divider: false,
             on_toggle: None,
+            on_measure: None,
         }
     }
 
@@ -45,7 +49,12 @@ impl Collapsible {
     }
 
     pub fn content_height(mut self, height: f32) -> Self {
-        self.content_height = height.max(1.0);
+        self.content_height = height.max(0.0);
+        self
+    }
+
+    pub fn on_measure(mut self, handler: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
+        self.on_measure = Some(Rc::new(handler));
         self
     }
 
@@ -166,21 +175,44 @@ impl Collapsible {
             .child(header);
 
         let full_height = self.content_height;
-        let body = div()
+        let on_measure = self.on_measure;
+        let mut body = div()
             .flex()
             .flex_col()
             .w_full()
             .flex_shrink_0()
             .min_h(px(0.0))
             .overflow_hidden()
-            .child(div().px(px(10.0)).pt(px(4.0)).pb(px(10.0)).child(content))
-            .with_spring(
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(10.0))
+                    .pt(px(4.0))
+                    .pb(px(10.0))
+                    .child(content),
+            );
+        if let Some(on_measure) = on_measure {
+            body = body.on_children_prepainted(move |bounds, window, cx| {
+                if let Some(bounds) = bounds.first() {
+                    let height = f32::from(bounds.size.height);
+                    if (height - full_height).abs() > 0.5 {
+                        on_measure(height, window, cx);
+                    }
+                }
+            });
+        }
+        let body = if open && full_height <= 0.0 {
+            body.into_any_element()
+        } else {
+            body.with_spring(
                 ElementId::Name(SharedString::from(format!("{id}-height"))),
                 SpringAnimation::new(SpringConfig::new(420.0, 41.0, 1.0))
                     .to(if open { full_height } else { 0.0 })
                     .from(if open { full_height } else { 0.0 }),
                 move |this, height| this.max_h(px(height.clamp(0.0, full_height))),
-            );
+            )
+            .into_any_element()
+        };
 
         root.child(body).into_any_element()
     }
