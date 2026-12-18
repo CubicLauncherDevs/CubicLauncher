@@ -291,3 +291,402 @@ pub async fn delete_instance(path: String) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub const MAX_INSTANCE_NAME_LEN: usize = 24;
+
+pub fn validate_instance_name(name: &str) -> Result<(), &'static str> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Escribe un nombre para la instancia");
+    }
+    if trimmed.chars().count() > MAX_INSTANCE_NAME_LEN {
+        return Err("El nombre es demasiado largo");
+    }
+    if trimmed.contains("..")
+        || trimmed
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+    {
+        return Err("El nombre tiene caracteres inválidos");
+    }
+    Ok(())
+}
+
+pub fn instance_root() -> PathBuf {
+    let doc = load_settings_document();
+    if let Some(custom) = doc
+        .get("custom_instances_dir")
+        .and_then(serde_json::Value::as_str)
+        .filter(|path| !path.is_empty())
+    {
+        let path = PathBuf::from(custom);
+        if path.is_absolute() {
+            return path;
+        }
+    }
+    cubic_home().join("instances")
+}
+
+pub fn load_all_instances() -> Vec<Instance> {
+    load_instances(&instance_root())
+}
+
+fn nbt_u16(data: &[u8], pos: &mut usize) -> Option<u16> {
+    let bytes = data.get(*pos..*pos + 2)?;
+    *pos += 2;
+    Some(u16::from_be_bytes([bytes[0], bytes[1]]))
+}
+
+fn nbt_i32(data: &[u8], pos: &mut usize) -> Option<i32> {
+    let bytes = data.get(*pos..*pos + 4)?;
+    *pos += 4;
+    Some(i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+fn nbt_string(data: &[u8], pos: &mut usize) -> Option<String> {
+    let len = nbt_u16(data, pos)? as usize;
+    let bytes = data.get(*pos..*pos + len)?;
+    *pos += len;
+    Some(String::from_utf8_lossy(bytes).to_string())
+}
+
+fn nbt_skip(data: &[u8], pos: &mut usize, tag: u8, depth: usize) -> Option<()> {
+    if depth > 16 {
+        return None;
+    }
+    match tag {
+        1 => *pos += 1,
+        2 => *pos += 2,
+        3 | 5 => *pos += 4,
+        4 | 6 => *pos += 8,
+        7 => {
+            let len = nbt_i32(data, pos)?;
+            if len < 0 {
+                return None;
+            }
+            *pos += len as usize;
+        }
+        8 => {
+            let len = nbt_u16(data, pos)? as usize;
+            *pos += len;
+        }
+        9 => {
+            let element = *data.get(*pos)?;
+            *pos += 1;
+            let len = nbt_i32(data, pos)?;
+            if len < 0 {
+                return None;
+            }
+            for _ in 0..len {
+                nbt_skip(data, pos, element, depth + 1)?;
+            }
+        }
+        10 => loop {
+            let nested = *data.get(*pos)?;
+            *pos += 1;
+            if nested == 0 {
+                break;
+            }
+            let _ = nbt_string(data, pos)?;
+            nbt_skip(data, pos, nested, depth + 1)?;
+        },
+        11 => {
+            let len = nbt_i32(data, pos)?;
+            if len < 0 {
+                return None;
+            }
+            *pos += (len as usize) * 4;
+        }
+        12 => {
+            let len = nbt_i32(data, pos)?;
+            if len < 0 {
+                return None;
+            }
+            *pos += (len as usize) * 8;
+        }
+        _ => return None,
+    }
+    if *pos > data.len() {
+        return None;
+    }
+    Some(())
+}
+
+pub fn read_servers(instance_path: &str) -> Vec<(String, String)> {
+    let Ok(data) = std::fs::read(Path::new(instance_path).join("servers.dat")) else {
+        return Vec::new();
+    };
+    let mut pos = 0usize;
+    let Some(root_tag) = data.get(pos).copied() else {
+        return Vec::new();
+    };
+    pos += 1;
+    if root_tag != 10 || nbt_string(&data, &mut pos).is_none() {
+        return Vec::new();
+    }
+    let mut servers = Vec::new();
+    while let Some(tag) = data.get(pos).copied() {
+        pos += 1;
+        if tag == 0 {
+            break;
+        }
+        let Some(name) = nbt_string(&data, &mut pos) else {
+            break;
+        };
+        if tag == 9 && name == "servers" {
+            let element = data.get(pos).copied().unwrap_or(10);
+            pos += 1;
+            let len = nbt_i32(&data, &mut pos).unwrap_or(0).max(0);
+            for _ in 0..len {
+                if element != 10 || data.get(pos).copied() != Some(10) {
+                    if nbt_skip(&data, &mut pos, element, 1).is_none() {
+                        break;
+                    }
+                    continue;
+                }
+                pos += 1;
+                let mut display_name = String::new();
+                let mut ip = String::new();
+                loop {
+                    let Some(field_tag) = data.get(pos).copied() else {
+                        break;
+                    };
+                    pos += 1;
+                    if field_tag == 0 {
+                        break;
+                    }
+                    let Some(field_name) = nbt_string(&data, &mut pos) else {
+                        break;
+                    };
+                    if field_tag == 8 {
+                        if let Some(value) = nbt_string(&data, &mut pos) {
+                            match field_name.as_str() {
+                                "name" => display_name = value,
+                                "ip" => ip = value,
+                                _ => {}
+                            }
+                        }
+                    } else if nbt_skip(&data, &mut pos, field_tag, 1).is_none() {
+                        break;
+                    }
+                }
+                if !display_name.is_empty() || !ip.is_empty() {
+                    servers.push((display_name, ip));
+                }
+            }
+        } else if nbt_skip(&data, &mut pos, tag, 0).is_none() {
+            break;
+        }
+    }
+    servers
+}
+
+pub fn load_instance_at(path: &str) -> Option<Instance> {
+    let dir = PathBuf::from(path);
+    let name = dir.file_name()?.to_str()?.to_string();
+    let root = dir.parent().unwrap_or(Path::new("."));
+    load_instance(root, &dir, &name)
+}
+
+fn update_instance_file(
+    dir: &Path,
+    mutate: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> Result<(), String>,
+) -> Result<(), String> {
+    let file = dir.join("instance.cub");
+    let content = std::fs::read_to_string(&file).map_err(|error| error.to_string())?;
+    let mut value: serde_json::Value =
+        serde_json::from_str(&content).map_err(|error| error.to_string())?;
+    let Some(object) = value.as_object_mut() else {
+        return Err("instance.cub inválido".to_string());
+    };
+    mutate(object)?;
+    let serialized = serde_json::to_vec_pretty(&value).map_err(|error| error.to_string())?;
+    let temp = dir.join("instance.cub.tmp");
+    std::fs::write(&temp, serialized).map_err(|error| error.to_string())?;
+    std::fs::rename(&temp, &file).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+pub fn set_instance_pinned(path: &str, pinned: bool) -> Result<Instance, String> {
+    let dir = PathBuf::from(path);
+    update_instance_file(&dir, |object| {
+        object.insert("pinned".to_string(), serde_json::Value::Bool(pinned));
+        Ok(())
+    })?;
+    let name = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "Ruta de instancia inválida".to_string())?
+        .to_string();
+    let root = dir.parent().unwrap_or(Path::new("."));
+    load_instance(root, &dir, &name).ok_or_else(|| "No se pudo recargar la instancia".to_string())
+}
+
+pub fn rename_instance(path: &str, new_name: &str) -> Result<Instance, String> {
+    let new_name = new_name.trim().to_string();
+    validate_instance_name(&new_name).map_err(str::to_string)?;
+    let old_dir = PathBuf::from(path);
+    let parent = old_dir
+        .parent()
+        .ok_or_else(|| "Ruta de instancia inválida".to_string())?
+        .to_path_buf();
+    let new_dir = parent.join(&new_name);
+    if new_dir.exists() && new_dir != old_dir {
+        return Err("Ya existe una instancia con ese nombre".to_string());
+    }
+    if old_dir != new_dir {
+        std::fs::rename(&old_dir, &new_dir).map_err(|error| error.to_string())?;
+    }
+    if let Err(error) = update_instance_file(&new_dir, |object| {
+        object.insert(
+            "name".to_string(),
+            serde_json::Value::String(new_name.clone()),
+        );
+        Ok(())
+    }) {
+        if old_dir != new_dir {
+            let _ = std::fs::rename(&new_dir, &old_dir);
+        }
+        return Err(error);
+    }
+    load_instance(&parent, &new_dir, &new_name)
+        .ok_or_else(|| "No se pudo recargar la instancia".to_string())
+}
+
+pub fn set_instance_icon(path: &str, icon: Option<&str>) -> Result<Instance, String> {
+    let dir = PathBuf::from(path);
+    update_instance_file(&dir, |object| {
+        match icon {
+            Some(icon) => {
+                object.insert(
+                    "icon".to_string(),
+                    serde_json::Value::String(icon.to_string()),
+                );
+            }
+            None => {
+                object.insert("icon".to_string(), serde_json::Value::Null);
+            }
+        }
+        Ok(())
+    })?;
+    let name = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "Ruta de instancia inválida".to_string())?
+        .to_string();
+    let root = dir.parent().unwrap_or(Path::new("."));
+    load_instance(root, &dir, &name).ok_or_else(|| "No se pudo recargar la instancia".to_string())
+}
+
+pub fn upload_instance_icon(path: &str, source: &str) -> Result<Instance, String> {
+    let dir = PathBuf::from(path);
+    let source = PathBuf::from(source);
+    let extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("png")
+        .to_lowercase();
+    let file_name = format!("icon.{extension}");
+    std::fs::copy(&source, dir.join(&file_name)).map_err(|error| error.to_string())?;
+    set_instance_icon(path, Some(&file_name))
+}
+
+pub fn set_instance_playtime(path: &str, seconds: u64) -> Result<(), String> {
+    update_instance_file(Path::new(path), |object| {
+        object.insert(
+            "playtime_seconds".to_string(),
+            serde_json::Value::from(seconds),
+        );
+        Ok(())
+    })
+}
+
+fn copy_dir_all(source: &Path, destination: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(destination).map_err(|error| error.to_string())?;
+    for entry in std::fs::read_dir(source).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let file_type = entry.file_type().map_err(|error| error.to_string())?;
+        let target = destination.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_all(&entry.path(), &target)?;
+        } else if file_type.is_file() {
+            std::fs::copy(entry.path(), target).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn duplicate_instance(path: &str, new_name: &str) -> Result<Instance, String> {
+    let new_name = new_name.trim().to_string();
+    validate_instance_name(&new_name).map_err(str::to_string)?;
+    let source_dir = PathBuf::from(path);
+    let parent = source_dir
+        .parent()
+        .ok_or_else(|| "Ruta de instancia inválida".to_string())?
+        .to_path_buf();
+    let new_dir = parent.join(&new_name);
+    if new_dir.exists() {
+        return Err("Ya existe una instancia con ese nombre".to_string());
+    }
+    copy_dir_all(&source_dir, &new_dir)?;
+    let uuid = uuid::Uuid::new_v4().to_string();
+    if let Err(error) = update_instance_file(&new_dir, |object| {
+        object.insert(
+            "name".to_string(),
+            serde_json::Value::String(new_name.clone()),
+        );
+        object.insert("uuid".to_string(), serde_json::Value::String(uuid.clone()));
+        object.insert("pinned".to_string(), serde_json::Value::Bool(false));
+        Ok(())
+    }) {
+        let _ = std::fs::remove_dir_all(&new_dir);
+        return Err(error);
+    }
+    load_instance(&parent, &new_dir, &new_name)
+        .ok_or_else(|| "No se pudo recargar la instancia".to_string())
+}
+
+fn add_zip_dir(
+    zip: &mut zip::ZipWriter<std::fs::File>,
+    base: &Path,
+    current: &Path,
+) -> Result<(), String> {
+    use std::io::Write;
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for entry in std::fs::read_dir(current).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = entry.path();
+        let relative = path
+            .strip_prefix(base)
+            .map_err(|error| error.to_string())?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let file_type = entry.file_type().map_err(|error| error.to_string())?;
+        if file_type.is_dir() {
+            zip.add_directory(format!("{relative}/"), options)
+                .map_err(|error| error.to_string())?;
+            add_zip_dir(zip, base, &path)?;
+        } else if file_type.is_file() {
+            zip.start_file(relative, options)
+                .map_err(|error| error.to_string())?;
+            let mut file = std::fs::File::open(&path).map_err(|error| error.to_string())?;
+            std::io::copy(&mut file, zip).map_err(|error| error.to_string())?;
+            zip.flush().map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn export_instance_zip(path: &str, destination: &str) -> Result<(), String> {
+    let source_dir = PathBuf::from(path);
+    let destination = PathBuf::from(destination);
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let file = std::fs::File::create(&destination).map_err(|error| error.to_string())?;
+    let mut zip = zip::ZipWriter::new(file);
+    add_zip_dir(&mut zip, &source_dir, &source_dir)?;
+    zip.finish().map_err(|error| error.to_string())?;
+    Ok(())
+}

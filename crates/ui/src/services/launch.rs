@@ -138,13 +138,20 @@ struct RawInstance {
 pub fn start_launch(
     instance_name: String,
     instance_dir: PathBuf,
+    server_address: Option<String>,
 ) -> Result<LaunchHandle, String> {
     let (event_tx, event_rx) = mpsc::unbounded_channel();
     let (kill_tx, kill_rx) = oneshot::channel();
     let instance_path = instance_dir.clone();
     crate::services::tasks::spawn(async move {
-        let result =
-            launch_async(instance_name, instance_path, event_tx.clone(), Some(kill_rx)).await;
+        let result = launch_async(
+            instance_name,
+            instance_path,
+            server_address,
+            event_tx.clone(),
+            Some(kill_rx),
+        )
+        .await;
         if let Err(message) = result {
             let _ = event_tx.send(LaunchEvent::Failed(message));
         }
@@ -158,6 +165,7 @@ pub fn start_launch(
 async fn launch_async(
     instance_name: String,
     instance_dir: PathBuf,
+    server_address: Option<String>,
     event_tx: mpsc::UnboundedSender<LaunchEvent>,
     kill_rx: Option<oneshot::Receiver<()>>,
 ) -> Result<(), String> {
@@ -214,7 +222,9 @@ async fn launch_async(
     let user_type = user
         .map(|user| user.user_type.as_str())
         .unwrap_or("Cracked");
-    let access_token = user.map(|user| user.access_token.clone()).unwrap_or_default();
+    let access_token = user
+        .map(|user| user.access_token.clone())
+        .unwrap_or_default();
 
     let mut builder = LaunchConfig::builder()
         .java_path(java_path)
@@ -260,6 +270,13 @@ async fn launch_async(
         );
     }
     builder = builder.extra_jvm_args(extra_args);
+    if let Some(address) = server_address {
+        let (authority, host, port) =
+            crate::services::servers::resolve_launch_target(&address).await?;
+        builder = builder
+            .quick_play(launchwerk::QuickPlay::Multiplayer(authority))
+            .legacy_server(host, port);
+    }
     for (key, value) in settings.env_vars {
         if !key.is_empty() {
             builder = builder.env(key, value);
@@ -315,7 +332,10 @@ async fn launch_async(
             if let Some(file) = file.as_mut() {
                 let _ = writeln!(file, "{line}");
             }
-            if log_tx.send(LaunchEvent::Log { line: line.clone() }).is_err() {
+            if log_tx
+                .send(LaunchEvent::Log { line: line.clone() })
+                .is_err()
+            {
                 break;
             }
         }
@@ -370,11 +390,7 @@ fn strip_ansi(input: &str) -> String {
     output
 }
 
-fn resolve_java_major(
-    shared: &Path,
-    manifest: &VersionManifest,
-    override_major: Option<u8>,
-) -> u8 {
+fn resolve_java_major(shared: &Path, manifest: &VersionManifest, override_major: Option<u8>) -> u8 {
     if let Some(major) = override_major {
         return major;
     }
@@ -454,7 +470,9 @@ fn resolve_java(shared: &Path, settings: &RawSettings, major: u8) -> PathBuf {
         }
     }
     if let Some(java_home) = std::env::var_os("JAVA_HOME") {
-        let candidate = PathBuf::from(java_home).join("bin").join(java_binary_name());
+        let candidate = PathBuf::from(java_home)
+            .join("bin")
+            .join(java_binary_name());
         if candidate.is_file() {
             return candidate;
         }

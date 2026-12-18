@@ -65,9 +65,7 @@ pub fn runtime_dir(version: u8) -> PathBuf {
 }
 
 pub fn runtime_binary(version: u8) -> PathBuf {
-    runtime_dir(version)
-        .join("bin")
-        .join(java_binary_name())
+    runtime_dir(version).join("bin").join(java_binary_name())
 }
 
 fn java_binary_name() -> &'static str {
@@ -79,10 +77,7 @@ fn java_binary_name() -> &'static str {
 }
 
 pub fn detect_statuses() -> Vec<JreInfo> {
-    JRE_VERSIONS
-        .into_iter()
-        .map(detect_status)
-        .collect()
+    JRE_VERSIONS.into_iter().map(detect_status).collect()
 }
 
 pub fn detect_status(version: u8) -> JreInfo {
@@ -97,9 +92,7 @@ pub fn detect_status(version: u8) -> JreInfo {
         };
     }
     let version_output = java_version_output(&binary);
-    let java_version = version_output
-        .as_deref()
-        .and_then(parse_java_version);
+    let java_version = version_output.as_deref().and_then(parse_java_version);
     let vendor = version_output
         .as_deref()
         .and_then(JreVendor::detect)
@@ -152,8 +145,7 @@ async fn install_inner(version: u8, vendor: Option<String>, key: &str) -> Result
         .prepare_batch(Box::new(batch))
         .await
         .map_err(|error| error.to_string())?;
-    let (progress_tx, mut progress_rx) =
-        tokio::sync::watch::channel(DownloadProgress::empty(0));
+    let (progress_tx, mut progress_rx) = tokio::sync::watch::channel(DownloadProgress::empty(0));
     let progress_key = key.to_string();
     let progress_task = tokio::spawn(async move {
         while progress_rx.changed().await.is_ok() {
