@@ -71,7 +71,7 @@ impl Collapsible {
         self
     }
 
-    pub fn render(self, tokens: &Tokens, content: impl IntoElement) -> AnyElement {
+    pub fn render(self, tokens: &Tokens, content: impl FnOnce() -> AnyElement) -> AnyElement {
         let next_open = !self.open;
         let open = self.open;
         let divider = self.divider;
@@ -182,24 +182,27 @@ impl Collapsible {
             .w_full()
             .flex_shrink_0()
             .min_h(px(0.0))
-            .overflow_hidden()
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .px(px(10.0))
-                    .pt(px(4.0))
-                    .pb(px(10.0))
-                    .child(content),
-            );
-        if let Some(on_measure) = on_measure {
-            body = body.on_children_prepainted(move |bounds, window, cx| {
-                if let Some(bounds) = bounds.first() {
-                    let height = f32::from(bounds.size.height);
-                    if (height - full_height).abs() > 0.5 {
-                        on_measure(height, window, cx);
-                    }
-                }
-            });
+            .overflow_hidden();
+        if open {
+            body = body
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .px(px(10.0))
+                        .pt(px(4.0))
+                        .pb(px(10.0))
+                        .child(content()),
+                )
+                .when_some(on_measure, |this, on_measure| {
+                    this.on_children_prepainted(move |bounds, window, cx| {
+                        if let Some(bounds) = bounds.first() {
+                            let height = f32::from(bounds.size.height);
+                            if (height - full_height).abs() > 0.5 {
+                                on_measure(height, window, cx);
+                            }
+                        }
+                    })
+                });
         }
         let body = if open && full_height <= 0.0 {
             body.into_any_element()

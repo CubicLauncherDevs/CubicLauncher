@@ -357,7 +357,7 @@ fn section_shell(
         .content_height(section_height(index, state))
         .divider(index + 1 < SECTION_TITLES.len())
         .on_toggle(move |_new_open, _event, window, cx| on_toggle(index, window, cx))
-        .render(tokens, content);
+        .render(tokens, || content);
     div()
         .w_full()
         .flex_shrink_0()

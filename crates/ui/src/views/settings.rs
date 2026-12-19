@@ -444,7 +444,7 @@ fn accordion(
     title: &'static str,
     open: bool,
     handlers: &SettingsHandlers,
-    content: AnyElement,
+    content: impl FnOnce() -> AnyElement,
 ) -> AnyElement {
     let on_section = handlers.on_section.clone();
     let on_measure_section = handlers.on_measure_section.clone();
@@ -911,7 +911,7 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 "General",
                 state.sections[0],
                 handlers,
-                div()
+                || div()
                     .flex()
                     .flex_col()
                     .child(select_control(state.language.clone()))
@@ -949,7 +949,7 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 "Almacenamiento",
                 state.sections[1],
                 handlers,
-                settings_storage::render(tokens, &state.storage, &handlers.storage),
+                || settings_storage::render(tokens, &state.storage, &handlers.storage),
             ),
             accordion(
                 tokens,
@@ -959,12 +959,14 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 "Temas",
                 state.sections[2],
                 handlers,
-                settings_theme::render(
-                    tokens,
-                    &state.theme_id,
-                    handlers.on_theme_select.clone(),
-                    handlers.on_theme_delete.clone(),
-                ),
+                || {
+                    settings_theme::render(
+                        tokens,
+                        &state.theme_id,
+                        handlers.on_theme_select.clone(),
+                        handlers.on_theme_delete.clone(),
+                    )
+                },
             ),
             accordion(
                 tokens,
@@ -974,7 +976,7 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 "Actualizaciones",
                 state.sections[4],
                 handlers,
-                div()
+                || div()
                     .flex()
                     .flex_col()
                     .child(checkbox_row(
@@ -999,7 +1001,7 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 "Sobre Nosotros",
                 state.sections[5],
                 handlers,
-                about_content(tokens),
+                || about_content(tokens),
             ),
         ],
     )
@@ -1149,7 +1151,7 @@ fn minecraft_tab(
                 "Rendimiento (RAM)",
                 state.sections[6],
                 handlers,
-                ram_selector(tokens, state, handlers),
+                || ram_selector(tokens, state, handlers),
             ),
             accordion(
                 tokens,
@@ -1159,7 +1161,7 @@ fn minecraft_tab(
                 "Opciones de Minecraft",
                 state.sections[7],
                 handlers,
-                div()
+                || div()
                     .flex()
                     .flex_col()
                     .child(checkbox_row(tokens, state, handlers, "show_snapshots", "Mostrar versiones Snapshots", false))
@@ -1175,11 +1177,13 @@ fn minecraft_tab(
                 "Proveedor de descargas",
                 state.sections[8],
                 handlers,
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(select_control(state.provider.clone()))
-                    .into_any_element(),
+                || {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(select_control(state.provider.clone()))
+                        .into_any_element()
+                },
             ),
             accordion(
                 tokens,
@@ -1189,7 +1193,7 @@ fn minecraft_tab(
                 "Opciones de Consola",
                 state.sections[9],
                 handlers,
-                div()
+                || div()
                     .flex()
                     .flex_col()
                     .child(
@@ -1256,7 +1260,7 @@ fn minecraft_tab(
                 "Perfiles de options.txt",
                 state.sections[10],
                 handlers,
-                settings_options::render(tokens, &state.options, &handlers.options),
+                || settings_options::render(tokens, &state.options, &handlers.options),
             ),
         ],
     )
@@ -1427,7 +1431,7 @@ fn personalize_tab(
             "Interfaz",
             state.sections[11],
             handlers,
-            interface_settings_content(tokens, state, handlers),
+            || interface_settings_content(tokens, state, handlers),
         )],
     )
 }
@@ -1866,7 +1870,7 @@ fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers)
                 "Entornos Java (Runtimes)",
                 state.sections[13],
                 handlers,
-                div()
+                || div()
                     .flex()
                     .flex_col()
                     .children(cards)
@@ -1941,7 +1945,7 @@ fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers)
                 "Avanzado",
                 state.sections[14],
                 handlers,
-                advanced_content(tokens, state, handlers),
+                || advanced_content(tokens, state, handlers),
             ),
         ],
     )
@@ -2356,6 +2360,16 @@ impl SettingsView {
         state.memory_max_value = max_gb;
         state.jvm_args_value = jvm_args_state_value;
         state.theme_id = theme_id_value;
+        if let Some(saved) = doc
+            .get("settings_sections")
+            .and_then(serde_json::Value::as_array)
+        {
+            for (index, value) in saved.iter().enumerate().take(SECTION_COUNT) {
+                if let Some(open) = value.as_bool() {
+                    state.sections[index] = open;
+                }
+            }
+        }
         Self {
             tokens,
             state,
@@ -2405,10 +2419,16 @@ impl SettingsView {
     }
 
     pub fn on_open(&mut self, cx: &mut gpui::Context<Self>) {
-        self.refresh_storage(cx);
+        if self.state.sections.get(1).copied().unwrap_or(true) {
+            self.refresh_storage(cx);
+        }
         if self.state.tab == 1 {
-            self.load_recommended_ram(cx);
-            self.refresh_options_profiles(cx);
+            if self.state.sections.get(6).copied().unwrap_or(true) {
+                self.load_recommended_ram(cx);
+            }
+            if self.state.sections.get(10).copied().unwrap_or(true) {
+                self.refresh_options_profiles(cx);
+            }
         }
     }
 
@@ -3460,10 +3480,19 @@ impl gpui::Render for SettingsView {
                 let entity = entity.clone();
                 Rc::new(move |index, _window, cx| {
                     entity.update(cx, |view, cx| {
-                        if let Some(open) = view.state.sections.get_mut(index) {
-                            *open = !*open;
-                            cx.notify();
+                        let Some(open) = view.state.sections.get_mut(index) else {
+                            return;
+                        };
+                        *open = !*open;
+                        let now_open = *open;
+                        save_setting_value(
+                            "settings_sections",
+                            serde_json::json!(view.state.sections),
+                        );
+                        if now_open && index == 1 {
+                            view.refresh_storage(cx);
                         }
+                        cx.notify();
                     });
                 })
             },
