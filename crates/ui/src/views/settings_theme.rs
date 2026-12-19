@@ -90,7 +90,7 @@ pub fn render(
 
     let themes = theme::list_themes();
     let mut groups: Vec<(String, Vec<ThemeInfo>)> = Vec::new();
-    for info in themes {
+    for info in themes.iter().cloned() {
         let author = if info.author.trim().is_empty() {
             i18n::t("settings.launcher.themesUnknownAuthor")
         } else {

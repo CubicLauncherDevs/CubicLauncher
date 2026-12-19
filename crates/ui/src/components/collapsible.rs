@@ -15,6 +15,7 @@ pub struct Collapsible {
     icon: Option<SharedString>,
     open: bool,
     content_visible: bool,
+    content_fixed: bool,
     content_height: f32,
     divider: bool,
     on_toggle: Option<Box<dyn Fn(bool, &gpui::MouseDownEvent, &mut Window, &mut App) + 'static>>,
@@ -29,6 +30,7 @@ impl Collapsible {
             icon: None,
             open: true,
             content_visible: false,
+            content_fixed: false,
             content_height: 320.0,
             divider: false,
             on_toggle: None,
@@ -53,6 +55,11 @@ impl Collapsible {
 
     pub fn content_visible(mut self, visible: bool) -> Self {
         self.content_visible = visible;
+        self
+    }
+
+    pub fn content_fixed(mut self, fixed: bool) -> Self {
+        self.content_fixed = fixed;
         self
     }
 
@@ -198,15 +205,19 @@ impl Collapsible {
             .min_h(px(0.0))
             .overflow_hidden();
         if show_content {
+            let content_wrapper = div()
+                .flex_shrink_0()
+                .px(px(10.0))
+                .pt(px(4.0))
+                .pb(px(10.0))
+                .child(content());
+            let content_wrapper = if self.content_fixed && full_height > 0.0 {
+                content_wrapper.h(px(full_height))
+            } else {
+                content_wrapper
+            };
             body = body
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .px(px(10.0))
-                        .pt(px(4.0))
-                        .pb(px(10.0))
-                        .child(content()),
-                )
+                .child(content_wrapper)
                 .when_some(on_measure, |this, on_measure| {
                     this.on_children_prepainted(move |bounds, window, cx| {
                         if let Some(bounds) = bounds.first() {

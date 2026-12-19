@@ -12,7 +12,8 @@ use crate::theme::{ThemeSnapshot, Tokens, install_theme, theme_snapshot};
 const BUILTIN_THEMES: [&str; 4] = ["dark", "light", "lima", "navidad"];
 
 static STATIC_DIR: OnceLock<PathBuf> = OnceLock::new();
-static THEME_LIST: LazyLock<Mutex<Option<Vec<ThemeInfo>>>> = LazyLock::new(|| Mutex::new(None));
+static THEME_LIST: LazyLock<Mutex<Option<Arc<Vec<ThemeInfo>>>>> =
+    LazyLock::new(|| Mutex::new(None));
 type BackgroundCacheKey = (PathBuf, u32, u32);
 static BACKGROUND_CACHE: LazyLock<Mutex<HashMap<BackgroundCacheKey, Option<Arc<RenderImage>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -34,7 +35,7 @@ pub struct ThemeInfo {
     pub accent: Hsla,
     pub text: Hsla,
     pub icon: Option<String>,
-    pub snapshot: ThemeSnapshot,
+    pub snapshot: Arc<ThemeSnapshot>,
 }
 
 #[derive(Clone)]
@@ -159,7 +160,7 @@ fn parse_info(
         accent: snapshot.accent,
         text: snapshot.text_primary,
         icon,
-        snapshot,
+        snapshot: Arc::new(snapshot),
     })
 }
 
@@ -220,12 +221,12 @@ fn scan_themes() -> Vec<ThemeInfo> {
     themes
 }
 
-pub fn list_themes() -> Vec<ThemeInfo> {
+pub fn list_themes() -> Arc<Vec<ThemeInfo>> {
     let mut cache = THEME_LIST.lock().unwrap_or_else(|error| error.into_inner());
     if let Some(themes) = cache.as_ref() {
         return themes.clone();
     }
-    let themes = scan_themes();
+    let themes = Arc::new(scan_themes());
     *cache = Some(themes.clone());
     themes
 }
@@ -254,9 +255,9 @@ fn cached_background(path: &Path, blur: f32, brightness: f32) -> Option<Arc<Rend
 
 pub fn snapshot_for(id: &str) -> Option<ThemeSnapshot> {
     list_themes()
-        .into_iter()
+        .iter()
         .find(|theme| theme.id == id)
-        .map(|theme| theme.snapshot)
+        .map(|theme| (*theme.snapshot).clone())
 }
 
 pub fn cached_theme(id: &str) -> Option<PreparedTheme> {
@@ -268,7 +269,7 @@ pub fn cached_theme(id: &str) -> Option<PreparedTheme> {
 }
 
 pub fn warm_cache() {
-    for theme in list_themes() {
+    for theme in list_themes().iter() {
         if theme.builtin {
             let _ = prepare_theme(&theme.id);
         }
