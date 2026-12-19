@@ -308,6 +308,39 @@ pub fn warm_cache() {
     }
 }
 
+fn background_request_from(
+    value: &Value,
+    snapshot: &ThemeSnapshot,
+    dir: &Path,
+    builtin: bool,
+) -> Option<BackgroundRequest> {
+    let background_path =
+        resolve_background(value.get("bg_image").and_then(Value::as_str), dir, builtin)?;
+    let brightness = if snapshot.bg_image_filter_disabled {
+        1.0
+    } else {
+        snapshot.bg_image_brightness
+    };
+    Some(BackgroundRequest {
+        path: background_path,
+        blur: snapshot.bg_image_blur,
+        brightness,
+    })
+}
+
+/// Resolves the background request for a theme without decoding any image.
+pub fn background_request(id: &str) -> Option<BackgroundRequest> {
+    let (json, dir, builtin, _) = read_theme_source(id)?;
+    let value: Value = serde_json::from_str(&json).ok()?;
+    let snapshot = theme_snapshot(&json);
+    background_request_from(&value, &snapshot, &dir, builtin)
+}
+
+/// Decodes and processes a theme background. Blocking work: call from the pool.
+pub fn decode_background(request: &BackgroundRequest) -> Option<Arc<RenderImage>> {
+    crate::assets::load_background(&request.path, request.blur, request.brightness)
+}
+
 pub fn prepare_theme(id: &str) -> Option<PreparedTheme> {
     if let Some(cached) = cached_theme(id) {
         return Some(cached);
@@ -319,18 +352,7 @@ pub fn prepare_theme(id: &str) -> Option<PreparedTheme> {
     for path in snapshot.icons.values() {
         let _ = load_icon_file(Path::new(path));
     }
-    let background_path =
-        resolve_background(value.get("bg_image").and_then(Value::as_str), &dir, builtin);
-    let brightness = if snapshot.bg_image_filter_disabled {
-        1.0
-    } else {
-        snapshot.bg_image_brightness
-    };
-    let background = background_path.map(|path| BackgroundRequest {
-        path,
-        blur: snapshot.bg_image_blur,
-        brightness,
-    });
+    let background = background_request_from(&value, &snapshot, &dir, builtin);
     let prepared = PreparedTheme {
         snapshot,
         background,
@@ -350,6 +372,17 @@ pub fn prepare_theme(id: &str) -> Option<PreparedTheme> {
     }
     trim_prepared_themes(id);
     Some(prepared)
+}
+
+/// Prepares a theme and decodes its background on the calling thread.
+/// Meant for the blocking pool: the decoded image is returned for immediate
+/// use and is not retained by the theme cache.
+pub fn prepare_theme_with_background(
+    id: &str,
+) -> Option<(ThemeSnapshot, Option<Arc<RenderImage>>)> {
+    let prepared = prepare_theme(id)?;
+    let background = prepared.background.as_ref().and_then(decode_background);
+    Some((prepared.snapshot, background))
 }
 
 fn icon_keys_for_path(path: &str) -> Vec<String> {
@@ -444,42 +477,58 @@ pub fn resolve_icon(path: &str) -> Option<SvgOverride> {
     None
 }
 
-pub fn ensure_theme_fonts(cx: &gpui::App) {
-    let tokens = Tokens;
-    if tokens.fonts.is_empty() {
-        return;
-    }
-    let mut pending = Vec::new();
-    let mut pending_paths = Vec::new();
-    {
-        let loaded = LOADED_FONTS
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        for path in &tokens.fonts {
-            let path = PathBuf::from(path);
-            if loaded.contains(&path) || pending_paths.contains(&path) {
-                continue;
-            }
-            if let Ok(bytes) = std::fs::read(&path) {
-                pending_paths.push(path);
-                pending.push(Cow::Owned(bytes));
-            }
+pub struct PendingFonts {
+    paths: Vec<PathBuf>,
+    bytes: Vec<Cow<'static, [u8]>>,
+}
+
+/// Reads theme font files that are not registered yet. Blocking work: call
+/// from the pool with the font paths captured from the snapshot to install.
+pub fn read_theme_font_files(fonts: &[String]) -> PendingFonts {
+    let mut pending = PendingFonts {
+        paths: Vec::new(),
+        bytes: Vec::new(),
+    };
+    let loaded = LOADED_FONTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    for font in fonts {
+        let path = PathBuf::from(font);
+        if loaded.contains(&path) || pending.paths.contains(&path) {
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(&path) {
+            pending.paths.push(path);
+            pending.bytes.push(Cow::Owned(bytes));
         }
     }
-    if pending.is_empty() {
+    pending
+}
+
+pub fn register_theme_fonts(cx: &gpui::App, pending: PendingFonts) {
+    if pending.bytes.is_empty() {
         return;
     }
-    match cx.text_system().add_fonts(pending) {
+    match cx.text_system().add_fonts(pending.bytes) {
         Ok(()) => {
             LOADED_FONTS
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
-                .extend(pending_paths);
+                .extend(pending.paths);
         }
         Err(error) => {
             tracing::warn!("No se pudo cargar la fuente del theme: {error:#}");
         }
     }
+}
+
+pub fn ensure_theme_fonts(cx: &gpui::App) {
+    let tokens = Tokens;
+    if tokens.fonts.is_empty() {
+        return;
+    }
+    let pending = read_theme_font_files(&tokens.fonts);
+    register_theme_fonts(cx, pending);
 }
 
 pub fn delete_theme(id: &str) -> Result<(), String> {

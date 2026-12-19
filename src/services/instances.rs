@@ -151,14 +151,8 @@ pub fn load_launcher_state() -> LauncherState {
 }
 
 pub fn load_saved_settings() -> std::collections::HashMap<String, bool> {
-    let path = cubic_home().join("settings").join("settings.cub");
+    let value = crate::services::tasks::settings_document();
     let mut values = std::collections::HashMap::new();
-    let Ok(content) = std::fs::read_to_string(path) else {
-        return values;
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) else {
-        return values;
-    };
     if let Some(object) = value.as_object() {
         for (key, entry) in object {
             if let Some(flag) = entry.as_bool() {
@@ -170,12 +164,7 @@ pub fn load_saved_settings() -> std::collections::HashMap<String, bool> {
 }
 
 pub fn load_settings_document() -> serde_json::Value {
-    let path = cubic_home().join("settings").join("settings.cub");
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
-        .filter(serde_json::Value::is_object)
-        .unwrap_or_else(|| serde_json::Value::Object(Default::default()))
+    crate::services::tasks::settings_document()
 }
 
 pub fn save_setting_value(key: &str, setting: serde_json::Value) {

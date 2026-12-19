@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -42,8 +42,37 @@ where
 }
 
 static SETTINGS_TX: OnceLock<mpsc::UnboundedSender<(String, Value)>> = OnceLock::new();
+static SETTINGS_CACHE: LazyLock<Mutex<Value>> =
+    LazyLock::new(|| Mutex::new(read_settings_document()));
+
+fn read_settings_document() -> Value {
+    let path = settings_path();
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|content| serde_json::from_str::<Value>(&content).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| Value::Object(Default::default()))
+}
+
+/// Cached settings document. Every write goes through `queue_setting` /
+/// `write_setting_now`, which update the cache alongside the disk write, so
+/// readers never touch the file again after the first load.
+pub fn settings_document() -> Value {
+    SETTINGS_CACHE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
+}
+
+fn cache_setting(key: &str, value: &Value) {
+    let mut cache = SETTINGS_CACHE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    apply_setting_update(&mut cache, key.to_string(), value.clone());
+}
 
 pub fn queue_setting(key: String, value: Value) {
+    cache_setting(&key, &value);
     let _ = settings_sender().send((key, value));
 }
 
@@ -120,10 +149,11 @@ pub fn write_setting_now(key: &str, value: Value) -> Result<(), String> {
             .unwrap_or_else(|| Value::Object(Default::default())),
         Err(_) => Value::Object(Default::default()),
     };
-    apply_setting_update(&mut document, key.to_string(), value);
+    apply_setting_update(&mut document, key.to_string(), value.clone());
     let serialized = serde_json::to_string_pretty(&document).map_err(|error| error.to_string())?;
     let temp = path.with_extension("cub.tmp");
     std::fs::write(&temp, serialized).map_err(|error| error.to_string())?;
     std::fs::rename(&temp, &path).map_err(|error| error.to_string())?;
+    cache_setting(key, &value);
     Ok(())
 }

@@ -54,11 +54,13 @@ fn downscale_screenshot(image: gpui::RenderImage) -> gpui::RenderImage {
     let scale = MAX_SCREENSHOT_DIMENSION as f32 / longest as f32;
     let target_width = ((width as f32 * scale).round() as u32).max(1);
     let target_height = ((height as f32 * scale).round() as u32).max(1);
+    // Nearest: el reveal dura 500ms y el screenshot tiene que estar listo en
+    // este mismo frame; asíncrono aparecía tarde y el theme nuevo flasheaba antes.
     let resized = image::imageops::resize(
         &source,
         target_width,
         target_height,
-        image::imageops::FilterType::Triangle,
+        image::imageops::FilterType::Nearest,
     );
     gpui::RenderImage::from_bgra(target_width, target_height, resized.into_raw()).unwrap_or(image)
 }
@@ -301,10 +303,12 @@ impl CubicApp {
             self.theme_ripple = None;
         }
         if let Some(cached) = crate::services::theme::cached_theme(id) {
-            self.background_image = cached.background_image();
+            let fonts = cached.snapshot.fonts.clone();
             self.tokens = crate::theme::install_theme(cached.snapshot);
+            self.background_image = None;
             self.background_revision = self.background_revision.wrapping_add(1);
-            crate::services::theme::ensure_theme_fonts(cx);
+            self.spawn_theme_fonts(fonts, token, cx);
+            self.spawn_theme_background(id.to_string(), token, cx);
             tracing::info!(
                 "memoria tras aplicar theme {id}: {}MB",
                 crate::services::system::process_memory_mb()
@@ -313,15 +317,17 @@ impl CubicApp {
             return;
         }
         if let Some(snapshot) = crate::services::theme::snapshot_for(id) {
+            let fonts = snapshot.fonts.clone();
             self.tokens = crate::theme::install_theme(snapshot);
             self.background_image = None;
             self.background_revision = self.background_revision.wrapping_add(1);
-            crate::services::theme::ensure_theme_fonts(cx);
+            self.spawn_theme_fonts(fonts, token, cx);
+            self.spawn_theme_background(id.to_string(), token, cx);
             self.refresh_appearance(cx);
         }
         let id = id.to_string();
         let handle = crate::services::tasks::spawn_blocking(move || {
-            crate::services::theme::prepare_theme(&id)
+            crate::services::theme::prepare_theme_with_background(&id)
         });
         cx.spawn(async move |this, cx| {
             let prepared = handle.await.ok().flatten();
@@ -329,16 +335,56 @@ impl CubicApp {
                 if app.theme_generation != token {
                     return;
                 }
-                if let Some(prepared) = prepared {
-                    app.background_image = prepared.background_image();
-                    app.tokens = crate::theme::install_theme(prepared.snapshot);
+                if let Some((snapshot, background)) = prepared {
+                    let fonts = snapshot.fonts.clone();
+                    app.background_image = background;
+                    app.tokens = crate::theme::install_theme(snapshot);
                     app.background_revision = app.background_revision.wrapping_add(1);
-                    crate::services::theme::ensure_theme_fonts(cx);
+                    app.spawn_theme_fonts(fonts, token, cx);
                     tracing::info!(
                         "memoria tras aplicar theme: {}MB",
                         crate::services::system::process_memory_mb()
                     );
                     app.refresh_appearance(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn spawn_theme_background(&self, id: String, token: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let handle = crate::services::tasks::spawn_blocking(move || {
+                crate::services::theme::background_request(&id)
+                    .and_then(|request| crate::services::theme::decode_background(&request))
+            });
+            let background = handle.await.ok().flatten();
+            this.update(cx, |app, cx| {
+                if app.theme_generation != token {
+                    return;
+                }
+                app.background_image = background;
+                app.background_revision = app.background_revision.wrapping_add(1);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn spawn_theme_fonts(&self, fonts: Vec<String>, token: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let handle = crate::services::tasks::spawn_blocking(move || {
+                crate::services::theme::read_theme_font_files(&fonts)
+            });
+            let pending = handle.await.ok();
+            this.update(cx, |app, cx| {
+                if app.theme_generation != token {
+                    return;
+                }
+                if let Some(pending) = pending {
+                    crate::services::theme::register_theme_fonts(cx, pending);
                 }
             })
             .ok();

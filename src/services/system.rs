@@ -1,4 +1,6 @@
-use sysinfo::{MemoryRefreshKind, RefreshKind, System};
+use std::sync::{LazyLock, Mutex};
+
+use sysinfo::{MemoryRefreshKind, ProcessRefreshKind, RefreshKind, System};
 
 #[derive(Debug, Clone, Copy)]
 pub struct RecommendedRam {
@@ -17,10 +19,17 @@ fn calculate_recommended_gb(total_gb: u32) -> u32 {
     }
 }
 
+static SYSTEM: LazyLock<Mutex<System>> =
+    LazyLock::new(|| Mutex::new(System::new_with_specifics(RefreshKind::new())));
+
 pub fn process_memory_mb() -> u64 {
-    let system = System::new_all();
+    // Reusar el System y refrescar solo el PID propio: new_all() enumera todos
+    // los procesos y se pagaba en cada cambio de theme.
+    let pid = sysinfo::Pid::from_u32(std::process::id());
+    let mut system = SYSTEM.lock().unwrap_or_else(|error| error.into_inner());
+    system.refresh_pids_specifics(&[pid], ProcessRefreshKind::new().with_memory());
     system
-        .process(sysinfo::Pid::from_u32(std::process::id()))
+        .process(pid)
         .map(|process| process.memory() / 1024 / 1024)
         .unwrap_or(0)
 }
