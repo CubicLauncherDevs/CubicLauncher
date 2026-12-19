@@ -14,16 +14,8 @@ const BUILTIN_THEMES: [&str; 4] = ["dark", "light", "lima", "navidad"];
 static STATIC_DIR: OnceLock<PathBuf> = OnceLock::new();
 static THEME_LIST: LazyLock<Mutex<Option<Arc<Vec<ThemeInfo>>>>> =
     LazyLock::new(|| Mutex::new(None));
-type BackgroundCacheKey = (PathBuf, u32, u32);
-// Solo el fondo activo y los últimos pocos: cada entrada es una imagen ya
-// procesada (resize/blur), y los themes cambian de a uno por vez.
-const MAX_BACKGROUND_CACHE: usize = 2;
 const MAX_USER_PREPARED_THEMES: usize = 3;
 const MAX_ICON_CACHE: usize = 32;
-static BACKGROUND_CACHE: LazyLock<Mutex<HashMap<BackgroundCacheKey, Option<Arc<RenderImage>>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-static BACKGROUND_ORDER: LazyLock<Mutex<Vec<BackgroundCacheKey>>> =
-    LazyLock::new(|| Mutex::new(Vec::new()));
 static PREPARED_THEMES: LazyLock<Mutex<HashMap<String, PreparedTheme>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static PREPARED_ORDER: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
@@ -46,9 +38,8 @@ pub struct ThemeInfo {
     pub snapshot: Arc<ThemeSnapshot>,
 }
 
-// La imagen decodificada vive solo en BACKGROUND_CACHE (cap chico); acá va la
-// receta para reconstruirla. Guardar el Arc en cada PreparedTheme retenía un
-// fondo por theme para siempre (~5MB c/u a 1600px).
+// Sin caché de imágenes: el fondo se decodifica al aplicar el theme y el
+// único dueño es CubicApp.background_image hasta el próximo cambio.
 #[derive(Clone)]
 pub struct BackgroundRequest {
     pub path: PathBuf,
@@ -65,7 +56,7 @@ pub struct PreparedTheme {
 impl PreparedTheme {
     pub fn background_image(&self) -> Option<Arc<RenderImage>> {
         let request = self.background.as_ref()?;
-        cached_background(&request.path, request.blur, request.brightness)
+        crate::assets::load_background(&request.path, request.blur, request.brightness)
     }
 }
 
@@ -101,15 +92,6 @@ pub fn invalidate_themes() {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .retain(|id, _| BUILTIN_THEMES.contains(&id.as_str()));
-    let root = themes_root();
-    BACKGROUND_CACHE
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .retain(|(path, _, _), _| !path.starts_with(&root));
-    BACKGROUND_ORDER
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .retain(|(path, _, _)| !path.starts_with(&root));
     PREPARED_ORDER
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -262,59 +244,6 @@ pub fn list_themes() -> Arc<Vec<ThemeInfo>> {
     let themes = Arc::new(scan_themes());
     *cache = Some(themes.clone());
     themes
-}
-
-fn touch_background(key: &BackgroundCacheKey) {
-    let mut order = BACKGROUND_ORDER
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    if let Some(pos) = order.iter().position(|candidate| candidate == key) {
-        let key = order.remove(pos);
-        order.push(key);
-    }
-}
-
-fn cached_background(path: &Path, blur: f32, brightness: f32) -> Option<Arc<RenderImage>> {
-    let key = (
-        path.to_path_buf(),
-        blur.max(0.0).to_bits(),
-        brightness.max(0.0).to_bits(),
-    );
-    {
-        let cache = BACKGROUND_CACHE
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if let Some(cached) = cache.get(&key) {
-            let loaded = cached.clone();
-            drop(cache);
-            touch_background(&key);
-            return loaded;
-        }
-    }
-    let loaded = crate::assets::load_background(path, blur, brightness);
-    {
-        let mut cache = BACKGROUND_CACHE
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        cache.insert(key.clone(), loaded.clone());
-    }
-    {
-        let mut order = BACKGROUND_ORDER
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if let Some(pos) = order.iter().position(|candidate| candidate == &key) {
-            order.remove(pos);
-        }
-        order.push(key.clone());
-        let mut cache = BACKGROUND_CACHE
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        while order.len() > MAX_BACKGROUND_CACHE {
-            let oldest = order.remove(0);
-            cache.remove(&oldest);
-        }
-    }
-    loaded
 }
 
 pub fn snapshot_for(id: &str) -> Option<ThemeSnapshot> {
