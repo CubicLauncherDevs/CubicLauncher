@@ -276,6 +276,16 @@ pub(super) fn load_json(theme_dir: &Path, id: &str, themes_root: &Path) -> Optio
     let bg_position = background_text("position");
     let bg_brightness = background_number("brightness");
 
+    if let Some(blur) = bg_blur {
+        variables
+            .entry("--bg-image-blur".to_string())
+            .or_insert_with(|| format!("{blur}px"));
+    }
+    if let Some(opacity) = bg_opacity {
+        variables
+            .entry("--bg-image-opacity".to_string())
+            .or_insert_with(|| opacity.to_string());
+    }
     if let Some(size) = bg_size.as_ref() {
         variables
             .entry("--bg-image-size".to_string())

@@ -181,33 +181,49 @@ impl ThemeSnapshot {
                 }
             }
         }
+        let has_blur_var = variables.contains_key("--bg-image-blur");
+        let has_opacity_var = variables.contains_key("--bg-image-opacity");
+        let has_brightness_var = variables.contains_key("--bg-image-brightness");
+        let has_size_var = variables.contains_key("--bg-image-size");
+        let has_position_var = variables.contains_key("--bg-image-position");
         let mut tokens = Self::from_variables(variables);
         tokens.bg_image = value
             .get("bg_image")
             .and_then(serde_json::Value::as_str)
             .filter(|image| !image.trim().is_empty())
             .map(SharedString::from);
-        if let Some(blur) = value
-            .get("bg_image_blur")
-            .and_then(serde_json::Value::as_f64)
+        if !has_blur_var
+            && let Some(blur) = value
+                .get("bg_image_blur")
+                .and_then(serde_json::Value::as_f64)
         {
             tokens.bg_image_blur = blur.max(0.0) as f32;
         }
-        if let Some(opacity) = value
-            .get("bg_image_opacity")
-            .and_then(serde_json::Value::as_f64)
+        if !has_opacity_var
+            && let Some(opacity) = value
+                .get("bg_image_opacity")
+                .and_then(serde_json::Value::as_f64)
         {
             tokens.bg_image_opacity = opacity.clamp(0.0, 1.0) as f32;
         }
-        if let Some(size) = value
-            .get("bg_image_size")
-            .and_then(serde_json::Value::as_str)
+        if !has_brightness_var
+            && let Some(brightness) = value
+                .get("bg_image_brightness")
+                .and_then(serde_json::Value::as_f64)
+        {
+            tokens.bg_image_brightness = brightness.max(0.0) as f32;
+        }
+        if !has_size_var
+            && let Some(size) = value
+                .get("bg_image_size")
+                .and_then(serde_json::Value::as_str)
         {
             tokens.bg_image_size = SharedString::from(size);
         }
-        if let Some(position) = value
-            .get("bg_image_position")
-            .and_then(serde_json::Value::as_str)
+        if !has_position_var
+            && let Some(position) = value
+                .get("bg_image_position")
+                .and_then(serde_json::Value::as_str)
         {
             tokens.bg_image_position = SharedString::from(position);
         }
@@ -515,18 +531,28 @@ impl ThemeSnapshot {
             transition_fast: seconds("--transition-fast", 0.15),
             transition_normal: seconds("--transition-normal", 0.2),
             bg_image: None,
-            bg_image_blur: 8.0,
-            bg_image_opacity: 0.3,
+            bg_image_blur: raw("--bg-image-blur")
+                .and_then(|value| parse_px(&value))
+                .map(f32::from)
+                .or_else(|| {
+                    let filter = raw("--bg-image-filter")?;
+                    css_filter_px(&filter, "blur")
+                })
+                .unwrap_or(8.0),
+            bg_image_opacity: number("--bg-image-opacity", 0.3),
             bg_image_brightness: {
                 let filter = raw("--bg-image-filter").unwrap_or_default();
-                if filter.trim() == "none" {
+                if filter.trim().eq_ignore_ascii_case("none") {
                     1.0
                 } else {
-                    number("--bg-image-brightness", 1.0)
+                    raw("--bg-image-brightness")
+                        .and_then(|value| parse_f32(&value))
+                        .or_else(|| css_filter_number(&filter, "brightness"))
+                        .unwrap_or(1.0)
                 }
             },
             bg_image_filter_disabled: raw("--bg-image-filter")
-                .is_some_and(|filter| filter.trim() == "none"),
+                .is_some_and(|filter| filter.trim().eq_ignore_ascii_case("none")),
             bg_image_size: SharedString::from(
                 raw("--bg-image-size").unwrap_or_else(|| "cover".to_string()),
             ),
@@ -594,6 +620,25 @@ impl Deref for Tokens {
             unsafe { &*pointer }
         }
     }
+}
+
+fn css_filter_value(filter: &str, name: &str) -> Option<String> {
+    let lower = filter.to_ascii_lowercase();
+    let marker = format!("{name}(");
+    let start = lower.find(&marker)? + marker.len();
+    let rest = &lower[start..];
+    let end = rest.find(')')?;
+    Some(rest[..end].trim().to_string())
+}
+
+fn css_filter_number(filter: &str, name: &str) -> Option<f32> {
+    css_filter_value(filter, name).and_then(|value| parse_f32(&value))
+}
+
+fn css_filter_px(filter: &str, name: &str) -> Option<f32> {
+    css_filter_value(filter, name)
+        .and_then(|value| parse_px(&value))
+        .map(f32::from)
 }
 
 fn extract_url(value: &str) -> String {

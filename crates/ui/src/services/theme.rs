@@ -12,7 +12,8 @@ const BUILTIN_THEMES: [&str; 4] = ["dark", "light", "lima", "navidad"];
 
 static STATIC_DIR: OnceLock<PathBuf> = OnceLock::new();
 static THEME_LIST: LazyLock<Mutex<Option<Vec<ThemeInfo>>>> = LazyLock::new(|| Mutex::new(None));
-static BACKGROUND_CACHE: LazyLock<Mutex<HashMap<PathBuf, Option<Arc<RenderImage>>>>> =
+type BackgroundCacheKey = (PathBuf, u32, u32);
+static BACKGROUND_CACHE: LazyLock<Mutex<HashMap<BackgroundCacheKey, Option<Arc<RenderImage>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static PREPARED_THEMES: LazyLock<Mutex<HashMap<String, PreparedTheme>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -74,7 +75,7 @@ pub fn invalidate_themes() {
     BACKGROUND_CACHE
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .retain(|path, _| !path.starts_with(&root));
+        .retain(|(path, _, _), _| !path.starts_with(&root));
     ICON_CACHE
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -198,11 +199,16 @@ pub fn list_themes() -> Vec<ThemeInfo> {
 }
 
 fn cached_background(path: &Path, blur: f32, brightness: f32) -> Option<Arc<RenderImage>> {
+    let key = (
+        path.to_path_buf(),
+        blur.max(0.0).to_bits(),
+        brightness.max(0.0).to_bits(),
+    );
     {
         let cache = BACKGROUND_CACHE
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        if let Some(cached) = cache.get(path) {
+        if let Some(cached) = cache.get(&key) {
             return cached.clone();
         }
     }
@@ -210,7 +216,7 @@ fn cached_background(path: &Path, blur: f32, brightness: f32) -> Option<Arc<Rend
     BACKGROUND_CACHE
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .insert(path.to_path_buf(), loaded.clone());
+        .insert(key, loaded.clone());
     loaded
 }
 
