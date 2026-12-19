@@ -50,7 +50,7 @@ jobs:
               uses: Swatinem/rust-cache@v2
               with:
                   workspaces: ". -> target"
-                  shared-key: cargo-${{ runner.os }}
+                  shared-key: cargo-release-${{ runner.os }}
                   cache-on-failure: true
                   save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
             - name: Build (Linux)

@@ -77,7 +77,7 @@ jobs:
               uses: Swatinem/rust-cache@v2
               with:
                   workspaces: ". -> target"
-                  shared-key: cargo-${{ runner.os }}
+                  shared-key: cargo-release-${{ runner.os }}
                   cache-on-failure: true
             - name: Build (Linux)
               if: runner.os == 'Linux'
