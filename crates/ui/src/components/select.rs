@@ -852,7 +852,7 @@ impl Render for Select {
             container.child(
                 deferred(
                     anchored()
-                        .anchor(Anchor::BottomLeft)
+                        .anchor(Anchor::TopLeft)
                         .snap_to_window_with_margin(px(8.0))
                         .child(animated_menu),
                 )
