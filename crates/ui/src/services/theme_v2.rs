@@ -218,6 +218,62 @@ fn resolve_icon(theme_dir: &Path, reference: &str) -> Option<String> {
     path.is_file().then(|| path.to_string_lossy().into_owned())
 }
 
+fn collect_fonts(definition: &Table, theme_dir: &Path) -> Vec<Value> {
+    let mut fonts = Vec::new();
+    let Some(entries) = definition.get("fonts").and_then(TomlValue::as_array) else {
+        return fonts;
+    };
+    for entry in entries {
+        let Some(entry) = entry.as_table() else {
+            continue;
+        };
+        let Some(family) = entry.get("family").and_then(text_of) else {
+            continue;
+        };
+        let Some(src) = entry
+            .get("src")
+            .and_then(text_of)
+            .and_then(|src| resolve_icon(theme_dir, &src))
+        else {
+            continue;
+        };
+        let mut font = Map::new();
+        font.insert("family".into(), json!(family));
+        font.insert("src".into(), json!(src));
+        if let Some(format) = entry.get("format").and_then(text_of) {
+            font.insert("format".into(), json!(format));
+        }
+        if let Some(weight) = entry.get("weight").and_then(text_of) {
+            font.insert("weight".into(), json!(weight));
+        }
+        if let Some(style) = entry.get("style").and_then(text_of) {
+            font.insert("style".into(), json!(style));
+        }
+        fonts.push(Value::Object(font));
+    }
+    fonts
+}
+
+fn resolve_css_url(value: &str, theme_dir: &Path) -> Option<String> {
+    let value = value.trim();
+    let inner = if let Some(rest) = value.strip_prefix("url(") {
+        rest.strip_suffix(')')?.trim().trim_matches(['"', '\''])
+    } else {
+        value
+    };
+    if inner.is_empty() || inner.starts_with("data:") {
+        return None;
+    }
+    if let Some(path) = inner.strip_prefix("file:") {
+        return Some(path.to_string());
+    }
+    let path = Path::new(inner);
+    if path.is_absolute() {
+        return path.is_file().then(|| inner.to_string());
+    }
+    resolve_icon(theme_dir, inner)
+}
+
 fn collect_icons(definition: &Table, theme_dir: &Path) -> Map<String, Value> {
     let mut icons = Map::new();
     let Some(entries) = definition.get("icons").and_then(TomlValue::as_table) else {
@@ -301,6 +357,13 @@ pub(super) fn load_json(theme_dir: &Path, id: &str, themes_root: &Path) -> Optio
             .entry("--bg-image-brightness".to_string())
             .or_insert_with(|| brightness.to_string());
     }
+    for key in ["--cubic-logo", "--cubic-logo-fallback"] {
+        if let Some(value) = variables.get(key).cloned()
+            && let Some(resolved) = resolve_css_url(&value, theme_dir)
+        {
+            variables.insert(key.to_string(), format!("url(\"{resolved}\")"));
+        }
+    }
 
     let mut object = Map::new();
     let name = meta.get("name").and_then(TomlValue::as_str).unwrap_or("");
@@ -335,6 +398,10 @@ pub(super) fn load_json(theme_dir: &Path, id: &str, themes_root: &Path) -> Optio
     let icons = collect_icons(&definition, theme_dir);
     if !icons.is_empty() {
         object.insert("icons".into(), Value::Object(icons));
+    }
+    let fonts = collect_fonts(&definition, theme_dir);
+    if !fonts.is_empty() {
+        object.insert("fonts".into(), Value::Array(fonts));
     }
     Some(Value::Object(object).to_string())
 }

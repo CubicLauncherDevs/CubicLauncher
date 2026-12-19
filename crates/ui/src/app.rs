@@ -46,6 +46,7 @@ pub struct CubicApp {
     tokens: Tokens,
     background_image: Option<Arc<RenderImage>>,
     background_revision: u64,
+    drag_overlay: bool,
     instances: Vec<Instance>,
     selected_instance: Option<String>,
     instance_view_fade: u64,
@@ -267,6 +268,7 @@ impl CubicApp {
             self.tokens = crate::theme::install_theme(cached.snapshot);
             self.background_image = cached.background;
             self.background_revision = self.background_revision.wrapping_add(1);
+            crate::services::theme::ensure_theme_fonts(&**cx);
             self.refresh_appearance(cx);
             return;
         }
@@ -274,6 +276,7 @@ impl CubicApp {
             self.tokens = crate::theme::install_theme(snapshot);
             self.background_image = None;
             self.background_revision = self.background_revision.wrapping_add(1);
+            crate::services::theme::ensure_theme_fonts(&**cx);
             self.refresh_appearance(cx);
         }
         let id = id.to_string();
@@ -290,6 +293,7 @@ impl CubicApp {
                     app.tokens = crate::theme::install_theme(prepared.snapshot);
                     app.background_image = prepared.background;
                     app.background_revision = app.background_revision.wrapping_add(1);
+                    crate::services::theme::ensure_theme_fonts(&**cx);
                     app.refresh_appearance(cx);
                 }
             })
@@ -314,7 +318,15 @@ impl CubicApp {
                 .flatten();
             if let Some(id) = imported {
                 this.update(cx, |app, cx| {
-                    app.apply_theme(&format!("user:{id}"), None, None, cx);
+                    let theme_id = format!("user:{id}");
+                    crate::services::instances::save_setting_value(
+                        "theme",
+                        serde_json::Value::String(theme_id.clone()),
+                    );
+                    app.settings_view.update(cx, |view, cx| {
+                        view.set_theme_id(theme_id.clone(), cx);
+                    });
+                    app.apply_theme(&theme_id, None, None, cx);
                 })
                 .ok();
             }

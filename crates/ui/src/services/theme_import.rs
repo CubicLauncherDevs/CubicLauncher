@@ -293,6 +293,26 @@ fn import_one(source: &Path) -> Result<Option<String>, String> {
     result
 }
 
+pub fn is_theme_candidate(path: &Path) -> bool {
+    if path.is_dir() {
+        return path.join("Meta.toml").is_file() || path.join("theme.json").is_file();
+    }
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("theme.json"))
+    {
+        return true;
+    }
+    matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("zip" | "cbth" | "json")
+    )
+}
+
 /// Imports a theme from a dropped path. Returns the imported raw theme id.
 pub fn import_paths(paths: &[PathBuf]) -> Result<Option<String>, String> {
     let mut last_error = None;

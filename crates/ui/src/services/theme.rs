@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
@@ -19,6 +20,8 @@ static PREPARED_THEMES: LazyLock<Mutex<HashMap<String, PreparedTheme>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static ICON_CACHE: LazyLock<Mutex<HashMap<PathBuf, SvgOverride>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static LOADED_FONTS: LazyLock<Mutex<HashSet<PathBuf>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
 
 #[derive(Clone)]
 pub struct ThemeInfo {
@@ -30,6 +33,7 @@ pub struct ThemeInfo {
     pub bg: Hsla,
     pub accent: Hsla,
     pub text: Hsla,
+    pub icon: Option<String>,
     pub snapshot: ThemeSnapshot,
 }
 
@@ -98,7 +102,27 @@ fn resolve_background(raw: Option<&str>, theme_dir: &Path, builtin: bool) -> Opt
     }
 }
 
-fn parse_info(id: &str, json: &str, builtin: bool, theme_name_fallback: &str) -> Option<ThemeInfo> {
+fn resolve_font_paths(snapshot: &mut ThemeSnapshot, theme_dir: &Path) {
+    for font in &mut snapshot.fonts {
+        let path = font
+            .strip_prefix("file:")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(&*font));
+        if !path.is_absolute() {
+            *font = theme_dir.join(path).to_string_lossy().into_owned();
+        } else if font.starts_with("file:") {
+            *font = path.to_string_lossy().into_owned();
+        }
+    }
+}
+
+fn parse_info(
+    id: &str,
+    json: &str,
+    builtin: bool,
+    theme_name_fallback: &str,
+    theme_dir: &Path,
+) -> Option<ThemeInfo> {
     let value: Value = serde_json::from_str(json).ok()?;
     let name = value
         .get("name")
@@ -117,7 +141,14 @@ fn parse_info(id: &str, json: &str, builtin: bool, theme_name_fallback: &str) ->
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let snapshot = theme_snapshot(json);
+    let icon = value
+        .get("icons")
+        .and_then(Value::as_object)
+        .and_then(|icons| icons.get("preview"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let mut snapshot = theme_snapshot(json);
+    resolve_font_paths(&mut snapshot, theme_dir);
     Some(ThemeInfo {
         id: id.to_string(),
         name,
@@ -127,6 +158,7 @@ fn parse_info(id: &str, json: &str, builtin: bool, theme_name_fallback: &str) ->
         bg: snapshot.bg_main,
         accent: snapshot.accent,
         text: snapshot.text_primary,
+        icon,
         snapshot,
     })
 }
@@ -162,8 +194,8 @@ fn read_theme_source(id: &str) -> Option<(String, PathBuf, bool, String)> {
 fn scan_themes() -> Vec<ThemeInfo> {
     let mut themes = Vec::new();
     for id in BUILTIN_THEMES {
-        if let Some((json, _, _, _)) = read_theme_source(id)
-            && let Some(info) = parse_info(id, &json, true, id)
+        if let Some((json, dir, _, _)) = read_theme_source(id)
+            && let Some(info) = parse_info(id, &json, true, id, &dir)
         {
             themes.push(info);
         }
@@ -178,8 +210,8 @@ fn scan_themes() -> Vec<ThemeInfo> {
         names.sort();
         for raw_id in names {
             let id = format!("user:{raw_id}");
-            if let Some((json, _, _, _)) = read_theme_source(&id)
-                && let Some(info) = parse_info(&id, &json, false, &raw_id)
+            if let Some((json, dir, _, _)) = read_theme_source(&id)
+                && let Some(info) = parse_info(&id, &json, false, &raw_id, &dir)
             {
                 themes.push(info);
             }
@@ -249,7 +281,8 @@ pub fn prepare_theme(id: &str) -> Option<PreparedTheme> {
     }
     let (json, dir, builtin, _) = read_theme_source(id)?;
     let value: Value = serde_json::from_str(&json).ok()?;
-    let snapshot = theme_snapshot(&json);
+    let mut snapshot = theme_snapshot(&json);
+    resolve_font_paths(&mut snapshot, &dir);
     for path in snapshot.icons.values() {
         let _ = load_icon_file(Path::new(path));
     }
@@ -346,13 +379,55 @@ fn load_icon_file(path: &Path) -> Option<SvgOverride> {
 /// Resolves a UI icon path against the active theme's custom icon map.
 pub fn resolve_icon(path: &str) -> Option<SvgOverride> {
     let tokens = Tokens::default();
-    if tokens.icons.is_empty() {
-        return None;
-    }
-    let file = icon_keys_for_path(path)
+    if let Some(file) = icon_keys_for_path(path)
         .into_iter()
-        .find_map(|key| tokens.icons.get(&key).cloned())?;
-    load_icon_file(Path::new(&file))
+        .find_map(|key| tokens.icons.get(&key).cloned())
+    {
+        return load_icon_file(Path::new(&file));
+    }
+    let direct = Path::new(path);
+    if direct.is_absolute() && direct.is_file() {
+        return load_icon_file(direct);
+    }
+    None
+}
+
+pub fn ensure_theme_fonts(cx: &gpui::App) {
+    let tokens = Tokens::default();
+    if tokens.fonts.is_empty() {
+        return;
+    }
+    let mut pending = Vec::new();
+    let mut pending_paths = Vec::new();
+    {
+        let loaded = LOADED_FONTS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for path in &tokens.fonts {
+            let path = PathBuf::from(path);
+            if loaded.contains(&path) || pending_paths.contains(&path) {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::read(&path) {
+                pending_paths.push(path);
+                pending.push(Cow::Owned(bytes));
+            }
+        }
+    }
+    if pending.is_empty() {
+        return;
+    }
+    match cx.text_system().add_fonts(pending) {
+        Ok(()) => {
+            LOADED_FONTS
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .extend(pending_paths);
+        }
+        Err(error) => {
+            tracing::warn!("No se pudo cargar la fuente del theme: {error:#}");
+        }
+    }
 }
 
 pub fn delete_theme(id: &str) -> Result<(), String> {

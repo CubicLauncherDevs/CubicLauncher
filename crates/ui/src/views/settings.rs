@@ -2375,6 +2375,11 @@ impl SettingsView {
         self.on_instances_dir_changed = Some(handler);
     }
 
+    pub fn set_theme_id(&mut self, id: String, cx: &mut gpui::Context<Self>) {
+        self.state.theme_id = id;
+        cx.notify();
+    }
+
     pub fn set_on_theme_change(
         &mut self,
         handler: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,

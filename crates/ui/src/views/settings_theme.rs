@@ -115,6 +115,7 @@ pub fn render(
             let bg_bar = info.bg;
             let accent_bar = info.accent;
             let text_bar = info.text;
+            let preview_icon = info.icon.clone();
             let meta = if info.version.is_empty() {
                 info.author.clone()
             } else {
@@ -148,7 +149,22 @@ pub fn render(
                     cx.stop_propagation();
                     handler(click_id.clone(), event.position, window, cx);
                 })
-                .child(
+                .child(if let Some(icon) = preview_icon {
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .flex_shrink_0()
+                        .child(
+                            svg()
+                                .path(icon)
+                                .size(px(22.0))
+                                .text_color(tokens.text_primary),
+                        )
+                        .into_any_element()
+                } else {
                     div()
                         .flex()
                         .flex_col()
@@ -157,8 +173,9 @@ pub fn render(
                         .flex_shrink_0()
                         .child(div().h(px(6.0)).rounded(px(2.0)).bg(bg_bar))
                         .child(div().h(px(6.0)).rounded(px(2.0)).bg(accent_bar))
-                        .child(div().h(px(6.0)).rounded(px(2.0)).bg(text_bar)),
-                )
+                        .child(div().h(px(6.0)).rounded(px(2.0)).bg(text_bar))
+                        .into_any_element()
+                })
                 .child(
                     div()
                         .flex()

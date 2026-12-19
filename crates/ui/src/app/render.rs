@@ -4,7 +4,7 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt, App, ClickEvent, Context, ElementId, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString, Styled,
-    Window, div, prelude::*, px,
+    Window, div, prelude::*, px, svg,
 };
 
 use crate::components::cubic_bezier;
@@ -1039,6 +1039,7 @@ impl Render for CubicApp {
             sidebar::context_menu::render(&self.tokens, &target, window.viewport_size(), &handlers)
         });
 
+        let drag_tokens = self.tokens;
         let ripple_overlay = self.theme_ripple.as_ref().and_then(|ripple| {
             let screenshot = ripple.screenshot.clone()?;
             let viewport = window.viewport_size();
@@ -1220,12 +1221,91 @@ impl Render for CubicApp {
             .when_some(context_menu, |this, menu| this.child(menu))
             .when_some(market_deps_modal, |this, modal| this.child(modal))
             .when_some(ripple_overlay, |this, ripple| this.child(ripple))
+            .when(self.drag_overlay, |this| {
+                this.child(drag_drop_overlay(&drag_tokens))
+            })
+            .on_drag_move::<gpui::ExternalPaths>(cx.listener(
+                |this,
+                 event: &gpui::DragMoveEvent<gpui::ExternalPaths>,
+                 _window,
+                 cx| {
+                    let candidate = event
+                        .dragged_item()
+                        .downcast_ref::<gpui::ExternalPaths>()
+                        .is_some_and(|paths| {
+                            paths
+                                .paths()
+                                .iter()
+                                .any(|path| {
+                                    crate::services::theme_import::is_theme_candidate(path)
+                                })
+                        });
+                    let active = candidate && event.bounds.contains(&event.event.position);
+                    if this.drag_overlay != active {
+                        this.drag_overlay = active;
+                        cx.notify();
+                    }
+                },
+            ))
+            .on_file_drop_exit(cx.listener(
+                |this, _event: &gpui::FileDropEvent, _window, cx| {
+                    if this.drag_overlay {
+                        this.drag_overlay = false;
+                        cx.notify();
+                    }
+                },
+            ))
             .on_drop::<gpui::ExternalPaths>(cx.listener(
                 |this, paths: &gpui::ExternalPaths, _window, cx| {
+                    if this.drag_overlay {
+                        this.drag_overlay = false;
+                        cx.notify();
+                    }
                     this.import_dropped_themes(paths.paths().to_vec(), cx);
                 },
             ))
     }
+}
+
+fn drag_drop_overlay(tokens: &crate::theme::Tokens) -> gpui::AnyElement {
+    div()
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(tokens.bg_overlay)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(
+                    div().mb(px(16.0)).child(
+                        svg()
+                            .path("icons/instance/box.svg")
+                            .size(px(48.0))
+                            .text_color(tokens.text_primary),
+                    ),
+                )
+                .child(
+                    div()
+                        .text_size(px(24.0))
+                        .font(tokens.font(gpui::FontWeight::BOLD))
+                        .text_color(tokens.text_primary)
+                        .child(crate::services::i18n::t("main.dropOverlayTitle")),
+                )
+                .child(
+                    div()
+                        .mt(px(8.0))
+                        .text_size(px(14.4))
+                        .text_color(tokens.text_secondary)
+                        .child(crate::services::i18n::t("main.dropOverlayDesc")),
+                ),
+        )
+        .into_any_element()
 }
 
 fn paint_old_outside_circle(

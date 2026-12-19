@@ -153,6 +153,7 @@ pub struct ThemeSnapshot {
     pub bg_image_position: SharedString,
     pub cubic_logo: SharedString,
     pub icons: HashMap<String, String>,
+    pub fonts: Vec<String>,
 }
 
 impl Default for ThemeSnapshot {
@@ -231,6 +232,20 @@ impl ThemeSnapshot {
             for (key, path) in icons {
                 if let Some(path) = path.as_str().filter(|path| !path.is_empty()) {
                     tokens.icons.insert(key.clone(), path.to_string());
+                }
+            }
+        }
+        if let Some(logo) = tokens.icons.get("brand:cubic").cloned() {
+            tokens.cubic_logo = SharedString::from(logo);
+        }
+        if let Some(fonts) = value.get("fonts").and_then(serde_json::Value::as_array) {
+            for font in fonts {
+                if let Some(src) = font
+                    .get("src")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|src| !src.is_empty())
+                {
+                    tokens.fonts.push(src.to_string());
                 }
             }
         }
@@ -566,6 +581,7 @@ impl ThemeSnapshot {
                     .unwrap_or_else(|| "icons/brand/cubic-white.svg".to_string()),
             ),
             icons: HashMap::new(),
+            fonts: Vec::new(),
         }
     }
 
@@ -649,5 +665,11 @@ fn extract_url(value: &str) -> String {
         .unwrap_or(value)
         .trim()
         .trim_matches(['"', '\'']);
+    if let Some(path) = inner.strip_prefix("file:") {
+        return path.to_string();
+    }
+    if std::path::Path::new(inner).is_absolute() {
+        return inner.to_string();
+    }
     inner.trim_start_matches('/').to_string()
 }

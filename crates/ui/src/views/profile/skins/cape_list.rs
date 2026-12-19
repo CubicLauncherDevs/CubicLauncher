@@ -88,7 +88,7 @@ pub fn render_cape_list(
                 .justify_center()
                 .size_full()
                 .child(svg_icon(
-                    "icons/brand/cubic-white.svg",
+                    tokens.cubic_logo.to_string(),
                     16.0,
                     tokens.text_muted,
                 ))

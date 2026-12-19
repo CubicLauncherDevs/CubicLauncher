@@ -55,6 +55,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
             if !load_fonts(cx) {
                 tracing::warn!("Continuando sin las fuentes empaquetadas");
             }
+            crate::services::theme::ensure_theme_fonts(cx);
 
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
@@ -632,6 +633,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         launch_presence: None,
                         launch_hide_on_launch: false,
                         background_revision: 0,
+                        drag_overlay: false,
                         launch_hidden: false,
                         launch_hide_generation: 0,
                         theme_generation: 0,
