@@ -31,7 +31,7 @@ sha256sums=('SKIP')
 
 pkgver() {
   cd "$srcdir/CubicLauncher"
-  grep -m1 '^version' crates/ui/Cargo.toml | cut -d'"' -f2 | sed 's/-beta\./beta/'
+  grep -m1 '^version' Cargo.toml | cut -d'"' -f2 | sed 's/-beta\./beta/'
 }
 
 build() {

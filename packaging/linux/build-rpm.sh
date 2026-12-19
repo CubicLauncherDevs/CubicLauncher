@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 
-version="${VERSION:-$(grep -m1 '^version' crates/ui/Cargo.toml | cut -d'"' -f2)}"
+version="${VERSION:-$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)}"
 rpm_version="${version//-/\~}"
 topdir="$root/dist/linux/rpm"
 rm -rf "$topdir"

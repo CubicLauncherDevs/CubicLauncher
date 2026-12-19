@@ -83,17 +83,11 @@ pub fn load_background(path: &Path, blur: f32, brightness: f32) -> Option<Arc<Re
 
 pub fn load_fonts(cx: &App) -> bool {
     let fonts: Vec<Cow<'static, [u8]>> = vec![
+        Cow::Borrowed(include_bytes!("../../assets/fonts/Cantarell-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/Cantarell-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../../assets/fonts/Cantarell-Italic.ttf")),
         Cow::Borrowed(include_bytes!(
-            "../../../../assets/fonts/Cantarell-Regular.ttf"
-        )),
-        Cow::Borrowed(include_bytes!(
-            "../../../../assets/fonts/Cantarell-Bold.ttf"
-        )),
-        Cow::Borrowed(include_bytes!(
-            "../../../../assets/fonts/Cantarell-Italic.ttf"
-        )),
-        Cow::Borrowed(include_bytes!(
-            "../../../../assets/fonts/Cantarell-BoldItalic.ttf"
+            "../../assets/fonts/Cantarell-BoldItalic.ttf"
         )),
     ];
     match cx.text_system().add_fonts(fonts) {

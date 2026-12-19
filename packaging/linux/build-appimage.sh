@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 
-version="${VERSION:-$(grep -m1 '^version' crates/ui/Cargo.toml | cut -d'"' -f2 | cut -d- -f1)}"
+version="${VERSION:-$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2 | cut -d- -f1)}"
 appdir="$root/dist/linux/CubicLauncher.AppDir"
 
 rm -rf "$appdir"
