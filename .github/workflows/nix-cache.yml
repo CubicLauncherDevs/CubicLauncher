@@ -3,7 +3,6 @@ name: Nix Binary Cache
 on:
     release:
         types: [published]
-    # Releases published with GITHUB_TOKEN do not emit another workflow event.
     workflow_run:
         workflows: ["Publish Release"]
         types: [completed]
@@ -40,10 +39,9 @@ jobs:
                   CACHIX_CACHE_NAME: ${{ vars.CACHIX_CACHE_NAME }}
               run: |
                   if [ -z "$CACHIX_CACHE_NAME" ]; then
-                      echo "::error::Set CACHIX_CACHE_NAME under Settings > Secrets and variables > Actions > Variables (repository variable, not secret)."
+                      echo "::error::Set CACHIX_CACHE_NAME under Settings > Secrets and variables > Actions > Variables."
                       exit 1
                   fi
-
             - name: Find latest published stable and beta
               id: releases
               uses: actions/github-script@v7
@@ -69,12 +67,9 @@ jobs:
                         const {data: commit} = await github.rest.repos.getCommit({
                           ...context.repo, ref: `refs/tags/${release.tag_name}`
                         });
-                        core.info(`${name}: ${release.tag_name} -> ${commit.sha}`);
                         channels.push({name, sha: commit.sha, tag: release.tag_name});
                       }
-                      if (channels.length === 0) {
-                        core.setFailed('No published releases found. Publish a release or prerelease first; drafts are excluded.');
-                      }
+                      if (channels.length === 0) core.setFailed('No published releases found.');
                       return channels;
 
     build:
@@ -86,7 +81,6 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                # Publish only the Linux platforms supported by the flake.
                 channel: ${{ fromJSON(needs.resolve.outputs.channels) }}
                 platform:
                     - system: x86_64-linux
@@ -97,108 +91,26 @@ jobs:
             - uses: actions/checkout@v4
               with:
                   ref: ${{ matrix.channel.sha }}
-
-            - name: Reuse current Nix packaging
-              # Tauri validates that every Rust plugin crate and its NPM
-              # package share the same major/minor version. The tag's
-              # package.json, bun.lock, Cargo.toml and Cargo.lock are the only
-              # manifests guaranteed to be in sync, so keep all of them.
-              # Overlay only the current package.nix code (packaging fixes),
-              # then restore the hashes that belong to the tag's manifests.
-              env:
-                  TARGET_SYSTEM: ${{ matrix.platform.system }}
-                  TAG_NAME: ${{ matrix.channel.tag }}
-              run: |
-                  tag_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -n 1)"
-                  tag_cargo_hash="$(sed -n 's/^  cargoHash = "\(.*\)";$/\1/p' dist/nix/package.nix)"
-                  tag_node_hash="$(sed -n "s/^      ${TARGET_SYSTEM} = \"\(.*\)\";$/\1/p" dist/nix/package.nix)"
-
-                  test -n "$tag_version" || {
-                      echo "::error::Could not read version from the release tag's src-tauri/Cargo.toml"
-                      exit 1
-                  }
-                  test -n "$tag_cargo_hash" || {
-                      echo "::error::Could not read cargoHash from the release tag's dist/nix/package.nix"
-                      exit 1
-                  }
-                  test -n "$tag_node_hash" || {
-                      echo "::error::Could not read the nodeModules hash for $TARGET_SYSTEM from $TAG_NAME's dist/nix/package.nix"
-                      exit 1
-                  }
-
-                  git fetch --no-tags --depth=1 origin \
-                    "${{ github.event.repository.default_branch }}"
-                  git checkout FETCH_HEAD -- dist/nix/package.nix
-
-                  sed -i "s|^  version = \".*\";$|  version = \"$tag_version\";|" dist/nix/package.nix
-                  sed -i "s|^  cargoHash = \".*\";$|  cargoHash = \"$tag_cargo_hash\";|" dist/nix/package.nix
-                  sed -i "s|^      ${TARGET_SYSTEM} = \".*\";$|      ${TARGET_SYSTEM} = \"$tag_node_hash\";|" dist/nix/package.nix
-
-                  echo "Using cargoHash from $TAG_NAME: $tag_cargo_hash"
-                  echo "Using nodeModules hash for $TARGET_SYSTEM from $TAG_NAME: $tag_node_hash"
-                  echo "Using version from $TAG_NAME: $tag_version"
-                  echo "Keeping package.json, bun.lock, Cargo.toml and Cargo.lock from $TAG_NAME"
-
             - name: Check Cachix credentials
               env:
                   CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
               run: |
                   if [ -z "$CACHIX_AUTH_TOKEN" ]; then
-                      echo "::error::Configure the CACHIX_AUTH_TOKEN repository secret with a write token for the cache."
+                      echo "::error::Configure CACHIX_AUTH_TOKEN."
                       exit 1
                   fi
-
             - name: Install Nix
               uses: cachix/install-nix-action@v31
               with:
                   extra_nix_config: |
                       experimental-features = nix-command flakes
-
             - name: Configure Cachix
               uses: cachix/cachix-action@v17
               with:
                   name: ${{ vars.CACHIX_CACHE_NAME }}
                   authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-
-            - name: Check packaging before compiling Rust
-              # Use the selected tag's actual hooks with a tiny executable.
-              # Keep this inline so it also checks older tags without this workflow.
-              run: |
-                  # Nix expands the expressions; the shell must leave them untouched.
-                  # shellcheck disable=SC2016
-                  nix build --impure --no-link --print-build-logs --expr '
-                    let
-                      flake = builtins.getFlake "git+file://${toString ./.}";
-                      pkgs = import flake.inputs.nixpkgs { system = builtins.currentSystem; };
-                      app = flake.packages.${builtins.currentSystem}.default;
-                      probe = pkgs.writeShellScript "cubiclauncher-probe" "
-                        test \"$CUBIC_WRAPPER_CHECK\" = 1 || exit 1
-                        test -n \"$GIO_EXTRA_MODULES\" || exit 1
-                        test \"$#\" = 2 || exit 1
-                        test \"$1\" = \"argument with spaces\" || exit 1
-                        test -z \"$2\" || exit 1
-                      ";
-                    in pkgs.stdenv.mkDerivation {
-                      name = "cubiclauncher-wrapper-check";
-                      dontUnpack = true;
-                      strictDeps = true;
-                      nativeBuildInputs = builtins.filter
-                        (p: builtins.elem p [ pkgs.makeWrapper pkgs.wrapGAppsHook4 ])
-                        app.nativeBuildInputs;
-                      buildInputs = app.buildInputs;
-                      installPhase = "mkdir -p $out/bin; cp ${probe} $out/bin/cubiclauncher";
-                      preFixup = app.preFixup or "";
-                      postFixup = (app.postFixup or "") + "\n
-                        CUBIC_WRAPPER_CHECK=1 timeout 10 \\
-                          \"$out/bin/cubiclauncher\" \"argument with spaces\" \"\"
-                      ";
-                    }
-                  '
-
             - name: Build launcher
               run: nix build --print-build-logs ".#packages.${{ matrix.platform.system }}.default"
-
-            # Explicitly publish the closure even when the output was substituted.
             - name: Publish launcher
               env:
                   CACHIX_CACHE_NAME: ${{ vars.CACHIX_CACHE_NAME }}

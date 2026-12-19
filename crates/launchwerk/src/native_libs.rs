@@ -34,6 +34,31 @@ pub(crate) fn extend_ld_library_path(
             None => log::warn!("El JRE necesita {library}, pero no está instalado en el sistema"),
         }
     }
+    // LWJGL y SDL cargan los loaders gráficos con dlopen por soname, no como
+    // DT_NEEDED del JRE: sin estos directorios el juego muere al crear la
+    // ventana ("no OpenGL context management API available"). AWT de Java 8
+    // hace lo mismo con fontconfig; sin él cae a rutas /usr/share/fonts y muere
+    // con "No fonts found".
+    for library in [
+        "libGL.so.1",
+        "libEGL.so.1",
+        "libvulkan.so.1",
+        "libfontconfig.so.1",
+    ] {
+        let covered = env.get("LD_LIBRARY_PATH").is_some_and(|value| {
+            linux::paths(value).any(|dir| std::path::Path::new(dir).join(library).is_file())
+        }) || dirs
+            .iter()
+            .any(|dir| std::path::Path::new(dir).join(library).is_file());
+        if covered {
+            continue;
+        }
+        match linux::locate(library, expected) {
+            Some(dir) if !dirs.contains(&dir) => dirs.push(dir),
+            Some(_) => {}
+            None => log::warn!("No se encontró {library} en el sistema"),
+        }
+    }
     if dirs.is_empty() {
         return;
     }
@@ -243,8 +268,13 @@ mod linux {
         library: &str,
         expected: ElfId,
     ) -> Option<String> {
-        // `libXtst.so.6` → `-libxtst-`.
-        let needle = format!("-{}-", library.split(".so").next()?.to_ascii_lowercase());
+        // `libXtst.so.6` → `-libxtst-`; paquetes con salida separada en Nix
+        // (`<hash>-fontconfig-2.18.3-lib`) no llevan el prefijo `lib` en el nombre.
+        let stem = library.split(".so").next()?.to_ascii_lowercase();
+        let mut needles = vec![format!("-{stem}-")];
+        if let Some(short) = stem.strip_prefix("lib") {
+            needles.push(format!("-{short}-"));
+        }
         let mut packages: Vec<PathBuf> = std::fs::read_dir(base)
             .ok()?
             .flatten()
@@ -252,7 +282,7 @@ mod linux {
             .filter(|path| {
                 path.file_name()
                     .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.contains(&needle))
+                    .is_some_and(|name| needles.iter().any(|needle| name.contains(needle)))
             })
             .collect();
         // La versión más reciente del store gana sobre el orden de entrada.
@@ -525,6 +555,9 @@ mod tests {
             "libXi.so.6",
             "libXext.so.6",
             "libXrender.so.1",
+            "libGL.so.1",
+            "libEGL.so.1",
+            "libvulkan.so.1",
         ] {
             let dir = path
                 .split(':')

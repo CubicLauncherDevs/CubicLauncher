@@ -1,73 +1,58 @@
 # Maintainer: Santiagolxx
 
 pkgname=cubiclauncher
-pkgver=39.0.0
+pkgver=40.0.0beta.1
 pkgrel=1
 pkgdesc="Open-source Minecraft launcher"
 arch=('x86_64')
 license=('GPL-3.0-only')
 url='https://github.com/CubicLauncherDevs/CubicLauncher'
 depends=(
-  'webkit2gtk-4.1'
-  'libsoup3'
   'gtk3'
-  'gstreamer'
-  'gst-plugins-base'
-  'gst-plugins-good'
-  'gst-plugins-bad'
-  'gst-libav'
+  'libx11'
+  'libxcursor'
+  'libxi'
+  'libxrandr'
+  'libxkbcommon'
+  'wayland'
   'libglvnd'
   'mesa'
-  'xorg-xrandr'
-  'zstd'
+  'vulkan-icd-loader'
   'openssl'
 )
 makedepends=(
   'cargo'
-  'bun'
   'pkgconf'
   'base-devel'
   'git'
 )
-source=("git+https://github.com/CubicLauncher/CubicLauncher.git")
+source=("git+https://github.com/CubicLauncherDevs/CubicLauncher.git")
 sha256sums=('SKIP')
-
-options=(!lto)
 
 pkgver() {
   cd "$srcdir/CubicLauncher"
-  git show HEAD:src-tauri/tauri.conf.json | grep '"version"' | cut -d'"' -f4
+  grep -m1 '^version' crates/ui/Cargo.toml | cut -d'"' -f2 | sed 's/-beta\./beta/'
 }
 
 build() {
   cd "$srcdir/CubicLauncher"
-
-  bun install
-  bun run tauri build --no-bundle
+  cargo build --release --locked -p cubic-ui
 }
 
 package() {
   cd "$srcdir/CubicLauncher"
 
-  install -Dm755 \
-    target/release/cubiclauncher \
-    "$pkgdir/usr/bin/cubiclauncher"
+  install -Dm755 target/release/cubic-ui "$pkgdir/usr/bin/cubiclauncher"
+  cp -R assets "$pkgdir/usr/share/cubiclauncher/assets"
+  rm -rf "$pkgdir/usr/share/cubiclauncher/assets/windows" \
+         "$pkgdir/usr/share/cubiclauncher/assets/macos" \
+         "$pkgdir/usr/share/cubiclauncher/assets/app-icons" \
+         "$pkgdir/usr/share/cubiclauncher/assets/i18n"
 
-  install -Dm644 \
-    src-tauri/icons/32x32.png \
-    "$pkgdir/usr/share/icons/hicolor/32x32/apps/cubiclauncher.png"
-
-  install -Dm644 \
-    src-tauri/icons/128x128.png \
-    "$pkgdir/usr/share/icons/hicolor/128x128/apps/cubiclauncher.png"
-
-  install -Dm644 \
-    src-tauri/icons/128x128@2x.png \
-    "$pkgdir/usr/share/icons/hicolor/256x256/apps/cubiclauncher.png"
-
-  install -Dm644 \
-    src-tauri/icons/icon.png \
-    "$pkgdir/usr/share/icons/hicolor/512x512/apps/cubiclauncher.png"
+  install -Dm644 assets/app-icons/32x32.png "$pkgdir/usr/share/icons/hicolor/32x32/apps/cubiclauncher.png"
+  install -Dm644 assets/app-icons/128x128.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/cubiclauncher.png"
+  install -Dm644 assets/app-icons/128x128@2x.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/cubiclauncher.png"
+  install -Dm644 assets/app-icons/icon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/cubiclauncher.png"
 
   install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/cubiclauncher.desktop" <<EOF
 [Desktop Entry]
@@ -81,7 +66,5 @@ Categories=Game;
 StartupWMClass=cubiclauncher
 EOF
 
-  install -Dm644 \
-    LICENSE \
-    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

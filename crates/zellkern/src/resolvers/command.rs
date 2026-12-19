@@ -321,6 +321,12 @@ impl<'a> CommandBuilder<'a> {
                     debug!("Ignoring manifest GC flag: {token}");
                     continue;
                 }
+                // Requires JDK 24+; manifests include it even when the selected
+                // runtime is older, which makes the JVM refuse to start.
+                if token.contains("UseCompactObjectHeaders") {
+                    debug!("Ignoring unsupported manifest flag: {token}");
+                    continue;
+                }
                 // El launcher controla la RAM; los defaults no pueden pisarla.
                 if !skip_classpath && is_heap_flag(&token) {
                     debug!("Ignoring default-user-jvm heap flag: {token}");

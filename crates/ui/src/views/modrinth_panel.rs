@@ -1,0 +1,615 @@
+use std::time::Duration;
+
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    Animation, AnimationExt, AnyElement, ElementId, Entity, InteractiveElement, IntoElement,
+    ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage,
+    Transformation, div, img, percentage, px, svg,
+};
+
+use crate::callbacks::*;
+use crate::components::input::TextInput;
+use crate::components::select::Select;
+use crate::services::modrinth::{ModrinthProject, ModrinthVersion};
+use crate::theme::Tokens;
+
+pub struct ModrinthPanelState<'a> {
+    pub query: &'a Entity<TextInput>,
+    pub version_select: &'a Entity<Select>,
+    pub custom_name: &'a Entity<TextInput>,
+    pub needs_custom_name: bool,
+    pub custom_name_valid: bool,
+    pub custom_name_error: Option<&'a str>,
+    pub readme: Option<&'a str>,
+    pub readme_loading: bool,
+    pub readme_images: &'a std::collections::HashMap<String, std::sync::Arc<gpui::RenderImage>>,
+    pub results: &'a [ModrinthProject],
+    pub selected_project: Option<&'a str>,
+    pub versions: &'a [ModrinthVersion],
+    pub selected_version: Option<&'a str>,
+    pub loading: bool,
+    pub versions_loading: bool,
+    pub busy: bool,
+    pub error: Option<&'a str>,
+}
+
+pub struct ModrinthPanelHandlers {
+    pub on_search: Callback,
+    pub on_select_project: Callback1<String>,
+    pub on_select_version: Callback1<String>,
+    pub on_install: Callback,
+    pub on_confirm_custom_name: Callback,
+    pub on_cancel_custom_name: Callback,
+    /// Clears the selected project so the results list is shown again.
+    pub on_back: Callback,
+}
+
+fn format_downloads(count: u64) -> String {
+    if count >= 1_000_000 {
+        format!("{:.1}M", count as f64 / 1_000_000.0)
+    } else if count >= 1_000 {
+        format!("{:.1}K", count as f64 / 1_000.0)
+    } else {
+        count.to_string()
+    }
+}
+
+fn spinner(color: gpui::Hsla) -> AnyElement {
+    svg()
+        .path("icons/ui/loader.svg")
+        .size(px(14.0))
+        .text_color(color)
+        .with_animation(
+            "modrinth-panel-spinner",
+            Animation::new(Duration::from_millis(700)).repeat_synced(),
+            |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
+        )
+        .into_any_element()
+}
+
+fn panel_icon(
+    tokens: &Tokens,
+    project: Option<&ModrinthProject>,
+    size: f32,
+    icon_size: f32,
+) -> AnyElement {
+    let mut wrap = div()
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .flex_shrink_0()
+        .overflow_hidden()
+        .rounded(tokens.radius_sm)
+        .border_1()
+        .border_color(tokens.border)
+        .bg(tokens.bg_card)
+        .text_color(tokens.text_muted)
+        .child(
+            svg()
+                .path("icons/instance/box.svg")
+                .size(px(icon_size))
+                .text_color(tokens.text_muted),
+        );
+    if let Some(image) = project.and_then(|project| project.icon_image.clone()) {
+        wrap = wrap.child(
+            img(image)
+                .absolute()
+                .top(px(0.0))
+                .left(px(0.0))
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .bg(tokens.bg_card),
+        );
+    }
+    wrap.into_any_element()
+}
+
+fn detail_view(
+    tokens: &Tokens,
+    state: &ModrinthPanelState,
+    handlers: &ModrinthPanelHandlers,
+    project: Option<&ModrinthProject>,
+    selected_id: &str,
+) -> AnyElement {
+    let back = handlers.on_back.clone();
+    let install = if state.needs_custom_name {
+        handlers.on_confirm_custom_name.clone()
+    } else {
+        handlers.on_install.clone()
+    };
+    let cancel_custom = handlers.on_cancel_custom_name.clone();
+    let can_install = state.selected_version.is_some()
+        && !state.versions_loading
+        && !state.busy
+        && !state.versions.is_empty()
+        && (!state.needs_custom_name || state.custom_name_valid);
+
+    let title = project
+        .map(|project| project.title.clone())
+        .unwrap_or_else(|| selected_id.to_string());
+    let description = project
+        .map(|project| project.description.clone())
+        .unwrap_or_default();
+    let downloads = project.map(|project| project.downloads);
+
+    let mut title_group = div()
+        .flex()
+        .flex_col()
+        .gap(px(3.0))
+        .flex_1()
+        .min_w(px(0.0))
+        .child(
+            div()
+                .text_size(px(17.5))
+                .font(tokens.font(tokens.font_weight_bold))
+                .text_color(tokens.text_primary)
+                .whitespace_normal()
+                .child(title),
+        );
+    if !description.is_empty() {
+        title_group = title_group.child(
+            div()
+                .text_size(px(10.92))
+                .text_color(tokens.text_secondary)
+                .line_height(px(14.8))
+                .line_clamp(2)
+                .child(description),
+        );
+    }
+    if let Some(downloads) = downloads {
+        title_group = title_group.child(
+            div()
+                .text_size(px(9.8))
+                .text_color(tokens.text_muted)
+                .child(format!("{} descargas", format_downloads(downloads))),
+        );
+    }
+
+    let install_button = div()
+        .id("modrinth-install-btn")
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .w_full()
+        .h_full()
+        .px(px(8.0))
+        .py(px(8.0))
+        .text_size(px(10.5))
+        .font(tokens.font(gpui::FontWeight(600.0)))
+        .text_color(tokens.text_secondary)
+        .when(can_install, |this| {
+            this.cursor_pointer().hover(|style| {
+                style
+                    .bg(tokens.surface_selected)
+                    .text_color(tokens.text_primary)
+            })
+        })
+        .when(!can_install, |this| this.opacity(0.4).cursor_not_allowed())
+        .when(state.busy, |this| {
+            this.child(spinner(tokens.text_secondary))
+        })
+        .when(!state.busy, |this| {
+            this.child(
+                svg()
+                    .path("icons/ui/download.svg")
+                    .size(px(16.0))
+                    .text_color(tokens.text_secondary),
+            )
+            .child("Instalar")
+        })
+        .when(can_install, move |this| {
+            this.on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                cx.stop_propagation();
+                install(window, cx);
+            })
+        });
+
+    let install_left = if state.needs_custom_name {
+        let enter_confirm = handlers.on_confirm_custom_name.clone();
+        div()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(px(2.0))
+            .flex_1()
+            .min_w(px(0.0))
+            .p(px(8.0))
+            .child(
+                div()
+                    .text_size(px(8.4))
+                    .font(tokens.font(gpui::FontWeight(600.0)))
+                    .text_color(tokens.text_muted)
+                    .child("NOMBRE DE LA INSTANCIA"),
+            )
+            .child(
+                div()
+                    .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "enter" && can_install {
+                            cx.stop_propagation();
+                            enter_confirm(window, cx);
+                        }
+                    })
+                    .child(state.custom_name.clone()),
+            )
+            .when_some(state.custom_name_error, |this, error| {
+                this.child(
+                    div()
+                        .text_size(px(9.8))
+                        .text_color(tokens.error)
+                        .child(error.to_string()),
+                )
+            })
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(px(4.0))
+            .flex_1()
+            .min_w(px(0.0))
+            .p(px(8.0))
+            .child(
+                div()
+                    .text_size(px(8.4))
+                    .font(tokens.font(gpui::FontWeight(600.0)))
+                    .text_color(tokens.text_muted)
+                    .child("VERSIÓN"),
+            )
+            .child(state.version_select.clone())
+    };
+    let install_action = if state.needs_custom_name {
+        let cancel_button = div()
+            .id("modrinth-cancel-custom-name")
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(42.0))
+            .h_full()
+            .flex_shrink_0()
+            .border_r_1()
+            .border_color(tokens.border)
+            .cursor_pointer()
+            .hover(|style| style.bg(tokens.surface_selected))
+            .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                cx.stop_propagation();
+                cancel_custom(window, cx);
+            })
+            .child(
+                svg()
+                    .path("icons/ui/close.svg")
+                    .size(px(14.0))
+                    .text_color(tokens.text_secondary),
+            );
+        div()
+            .flex()
+            .items_stretch()
+            .flex_shrink_0()
+            .w(px(138.0))
+            .border_l_1()
+            .border_color(tokens.border)
+            .child(cancel_button)
+            .child(div().flex().flex_1().min_w(px(0.0)).child(install_button))
+    } else {
+        div()
+            .flex()
+            .flex_shrink_0()
+            .w(px(96.0))
+            .border_l_1()
+            .border_color(tokens.border)
+            .child(install_button)
+    };
+    let install_card = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .rounded(tokens.radius_sm)
+        .border_1()
+        .border_color(tokens.border)
+        .bg(tokens.bg_card)
+        .overflow_hidden()
+        .child(
+            div()
+                .flex()
+                .items_stretch()
+                .w_full()
+                .child(install_left)
+                .child(install_action),
+        )
+        .when(state.busy, |this| {
+            this.child(
+                div()
+                    .border_t_1()
+                    .border_color(tokens.border)
+                    .px(px(14.0))
+                    .py(px(10.0))
+                    .text_size(px(10.5))
+                    .text_color(tokens.text_secondary)
+                    .child("Instalando modpack..."),
+            )
+        });
+
+    title_group = title_group.child(install_card.with_animation(
+        ElementId::Name(SharedString::from(format!(
+            "modrinth-install-card-{}",
+            state.needs_custom_name
+        ))),
+        Animation::new(Duration::from_millis(150)),
+        |this, progress| this.opacity(progress),
+    ));
+
+    let back_button = div()
+        .id("modrinth-back-btn")
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(tokens.radius_sm)
+        .border_1()
+        .border_color(tokens.border)
+        .bg(gpui::hsla(0.0, 0.0, 0.0, 0.0))
+        .text_size(px(10.5))
+        .text_color(tokens.text_secondary)
+        .cursor_pointer()
+        .hover(|style| {
+            style
+                .border_color(tokens.text_secondary)
+                .text_color(tokens.text_primary)
+        })
+        .when(state.busy, |this| this.opacity(0.4).cursor_not_allowed())
+        .when(!state.busy, move |this| {
+            this.on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                cx.stop_propagation();
+                back(window, cx);
+            })
+        })
+        .child(
+            svg()
+                .path("icons/ui/chevron-left.svg")
+                .size(px(16.0))
+                .text_color(tokens.text_secondary),
+        )
+        .child("Volver");
+
+    let separator = div()
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .w_full()
+        .child(div().w(px(20.0)).h(px(1.0)).bg(tokens.border))
+        .child(
+            div()
+                .text_size(px(10.5))
+                .text_color(tokens.text_muted)
+                .child("Detalles"),
+        )
+        .child(div().flex_1().h(px(1.0)).bg(tokens.border));
+
+    let readme = if state.readme_loading {
+        div()
+            .text_size(px(11.0))
+            .text_color(tokens.text_muted)
+            .child("Cargando descripción...")
+            .into_any_element()
+    } else if let Some(body) = state.readme.filter(|body| !body.trim().is_empty()) {
+        crate::components::markdown::render_markdown_with_images(tokens, body, state.readme_images)
+    } else {
+        div().into_any_element()
+    };
+
+    div()
+        .id("modrinth-detail-scroll")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .gap(px(14.0))
+        .w_full()
+        .min_w(px(0.0))
+        .overflow_y_scroll()
+        .pr(px(4.0))
+        .child(back_button)
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(18.0))
+                .child(panel_icon(tokens, project, 112.0, 40.0))
+                .child(title_group),
+        )
+        .child(separator)
+        .child(readme)
+        .into_any_element()
+}
+
+pub fn render(
+    tokens: &Tokens,
+    state: &ModrinthPanelState,
+    handlers: &ModrinthPanelHandlers,
+) -> AnyElement {
+    let panel = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .gap(px(12.0))
+        .w_full()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .h_full();
+
+    if let Some(selected_id) = state.selected_project {
+        let project = state
+            .results
+            .iter()
+            .find(|project| project.id == selected_id);
+        return panel
+            .child(detail_view(tokens, state, handlers, project, selected_id))
+            .into_any_element();
+    }
+
+    let search_handler = handlers.on_search.clone();
+    let search_disabled = state.loading || state.busy;
+
+    let search_button = div()
+        .id("modrinth-search-btn")
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .flex_shrink_0()
+        .px(tokens.button_padding_x)
+        .py(tokens.button_padding_y)
+        .rounded(tokens.radius_sm)
+        .bg(tokens.accent)
+        .text_size(px(11.5))
+        .font(tokens.font(gpui::FontWeight(600.0)))
+        .text_color(tokens.accent_text)
+        .when(state.loading, |this| {
+            this.child(spinner(tokens.accent_text))
+        })
+        .child("Buscar")
+        .when(search_disabled, |this| {
+            this.opacity(tokens.disabled_opacity).cursor_not_allowed()
+        })
+        .when(!search_disabled, |this| {
+            this.cursor_pointer()
+                .hover(|style| style.bg(tokens.accent_hover))
+                .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                    cx.stop_propagation();
+                    search_handler(window, cx);
+                })
+        });
+
+    let mut panel = panel.child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .w_full()
+            .child(div().flex_1().min_w(px(0.0)).child(state.query.clone()))
+            .child(search_button),
+    );
+
+    if let Some(error) = state.error {
+        panel = panel.child(
+            div()
+                .p(px(8.0))
+                .rounded(tokens.radius_sm)
+                .border_1()
+                .border_color(tokens.error_rgb.with_alpha(0.2))
+                .bg(tokens.error_rgb.with_alpha(0.1))
+                .text_size(px(11.5))
+                .text_color(tokens.error)
+                .child(error.to_string()),
+        );
+    }
+
+    let mut results_panel = div()
+        .id("modrinth-results")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .gap(px(6.0))
+        .w_full()
+        .overflow_y_scroll()
+        .pr(px(4.0));
+
+    if state.loading && state.results.is_empty() {
+        results_panel = results_panel.child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(10.0))
+                .w_full()
+                .py(px(40.0))
+                .text_size(px(11.5))
+                .text_color(tokens.text_muted)
+                .child(spinner(tokens.text_muted))
+                .child("Buscando modpacks..."),
+        );
+    } else if state.results.is_empty() {
+        results_panel = results_panel.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w_full()
+                .py(px(40.0))
+                .px(px(16.0))
+                .text_size(px(11.5))
+                .text_color(tokens.text_muted)
+                .child("No se encontraron modpacks"),
+        );
+    } else {
+        let cards = state.results.iter().map(|project| {
+            let handler = handlers.on_select_project.clone();
+            let id = project.id.clone();
+            div()
+                .id(SharedString::from(format!(
+                    "modrinth-project-{}",
+                    project.id
+                )))
+                .flex()
+                .gap(px(10.0))
+                .w_full()
+                .p(px(10.0))
+                .rounded(tokens.radius_sm)
+                .border_1()
+                .border_color(tokens.border)
+                .bg(gpui::hsla(0.0, 0.0, 0.0, 0.0))
+                .text_color(tokens.text_primary)
+                .cursor_pointer()
+                .hover(|style| style.bg(tokens.bg_item_active))
+                .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                    cx.stop_propagation();
+                    handler(id.clone(), window, cx);
+                })
+                .child(panel_icon(tokens, Some(project), 48.0, 24.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(
+                            div()
+                                .text_size(px(11.48))
+                                .font(tokens.font(gpui::FontWeight(600.0)))
+                                .text_color(tokens.text_primary)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(project.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.08))
+                                .text_color(tokens.text_secondary)
+                                .line_height(px(13.6))
+                                .line_clamp(2)
+                                .child(project.description.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(9.1))
+                                .text_color(tokens.text_muted)
+                                .child(format!(
+                                    "{} descargas",
+                                    format_downloads(project.downloads)
+                                )),
+                        ),
+                )
+                .into_any_element()
+        });
+        results_panel = results_panel.children(cards);
+    }
+
+    panel.child(results_panel).into_any_element()
+}
