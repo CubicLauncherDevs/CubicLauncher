@@ -7,8 +7,8 @@ use serde_json::Value;
 use super::instances::cubic_home;
 
 const API_BASE: &str = "https://i18n.cubiclauncher.org";
-const ES_JSON: &str = include_str!("../../../../assets/i18n/es-ES.json");
-const EN_JSON: &str = include_str!("../../../../assets/i18n/en-US.json");
+const ES_JSON: &str = include_str!("../../assets/i18n/es-ES.json");
+const EN_JSON: &str = include_str!("../../assets/i18n/en-US.json");
 pub const LANGUAGE_CODES: [&str; 7] = ["es", "en", "fr", "de", "uk", "ja", "ru"];
 
 struct Catalog {

@@ -63,7 +63,7 @@ jobs:
               shell: pwsh
               run: |
                   cargo build --release -p cubic-ui --locked
-                  $version = (Select-String -Path crates/ui/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+                  $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
                   New-Item -ItemType Directory -Force dist/windows | Out-Null
                   & "C:\Program Files (x86)\NSIS\makensis.exe" /DPRODUCT_VERSION=$version packaging\windows\installer.nsi
             - name: Build (macOS)

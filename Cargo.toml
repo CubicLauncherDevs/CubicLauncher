@@ -1,3 +1,52 @@
+[package]
+name = "cubic-ui"
+version = "40.0.0-beta.1"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[lib]
+name = "cubic_ui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cubic-ui"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "0.3.0"
+aqua = { path = "crates/aqua" }
+communicator = { path = "crates/communicator" }
+cubrinth = { path = "crates/cubrinth" }
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+image = { version = "0.25", default-features = false, features = ["webp", "jpeg", "png", "gif"] }
+launchwerk = { path = "crates/launchwerk", features = ["auth"] }
+open = "5"
+pulldown-cmark = "0.13"
+notify = "8"
+zip = "9.0.5"
+rfd = { version = "0.16", default-features = false, features = ["gtk3"] }
+reqwest = { version = "0.13", features = ["json", "query"] }
+rkyv = { version = "0.7", features = ["validation"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sysinfo = "0.30"
+zellkern = { path = "crates/zellkern" }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "fs", "sync", "time", "macros", "net", "io-util"] }
+base64 = "0.22.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+fastnbt = "2"
+flate2 = "1"
+futures = "0.3.32"
+hickory-resolver = "0.26.3"
+sha1 = "0.11"
+tempfile = "3"
+toml = "0.8"
+url = "2"
+urlencoding = "2"
+tracing = "0.1"
+unicode-segmentation = "1"
+uuid = "1"
+
 [workspace]
 resolver = "2"
 members = [
@@ -7,7 +56,6 @@ members = [
     "crates/cubrinth",
     "crates/zellkern",
     "crates/ablage",
-    "crates/ui",
 ]
 
 [profile.release]

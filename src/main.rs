@@ -23,11 +23,7 @@ fn assets_dir() -> PathBuf {
             }
         }
     }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("crates/ui must live inside the repository")
-        .join("assets")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets")
 }
 
 fn main() {
