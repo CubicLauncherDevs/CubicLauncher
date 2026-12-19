@@ -1190,6 +1190,7 @@ impl Render for CubicApp {
             .child(main_layout::render(
                 &self.tokens,
                 self.background_image.as_ref(),
+                self.background_revision,
                 self.view,
                 sidebar_element,
                 instance_view,
@@ -1219,6 +1220,11 @@ impl Render for CubicApp {
             .when_some(context_menu, |this, menu| this.child(menu))
             .when_some(market_deps_modal, |this, modal| this.child(modal))
             .when_some(ripple_overlay, |this, ripple| this.child(ripple))
+            .on_drop::<gpui::ExternalPaths>(cx.listener(
+                |this, paths: &gpui::ExternalPaths, _window, cx| {
+                    this.import_dropped_themes(paths.paths().to_vec(), cx);
+                },
+            ))
     }
 }
 

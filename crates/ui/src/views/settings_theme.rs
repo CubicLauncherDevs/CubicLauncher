@@ -37,6 +37,7 @@ pub fn render(
     tokens: &Tokens,
     active_id: &str,
     on_select: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
+    on_delete: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
 ) -> AnyElement {
     let mut root = div()
         .flex()
@@ -104,10 +105,13 @@ pub fn render(
 
     for (author, entries) in groups {
         let rows = entries.into_iter().map(|info| {
-            let active = info.id == active_id;
+            let active = info.id == active_id || info.id.strip_prefix("user:") == Some(active_id);
             let id = info.id.clone();
             let click_id = info.id.clone();
             let handler = on_select.clone();
+            let delete_handler = on_delete.clone();
+            let delete_id = info.id.clone();
+            let deletable = !info.builtin;
             let bg_bar = info.bg;
             let accent_bar = info.accent;
             let text_bar = info.text;
@@ -179,14 +183,62 @@ pub fn render(
                                 .child(meta),
                         ),
                 )
-                .when(active, |this| {
+                .when(active || deletable, |this| {
                     this.child(
-                        div().flex_shrink_0().child(
-                            svg()
-                                .path("icons/ui/check.svg")
-                                .size(px(14.0))
-                                .text_color(tokens.accent),
-                        ),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .flex_shrink_0()
+                            .when(active, |this| {
+                                this.child(
+                                    svg()
+                                        .path("icons/ui/check.svg")
+                                        .size(px(14.0))
+                                        .text_color(tokens.accent),
+                                )
+                            })
+                            .when(deletable, |this| {
+                                this.child(
+                                    div()
+                                        .id(gpui::SharedString::from(format!(
+                                            "theme-delete-{id}"
+                                        )))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .p(px(4.0))
+                                        .rounded(tokens.radius_sm)
+                                        .cursor_pointer()
+                                        .text_color(tokens.text_tertiary)
+                                        .hover(move |style| {
+                                            style
+                                                .bg(tokens.surface_hover)
+                                                .text_color(tokens.error)
+                                        })
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |event, window, cx| {
+                                                cx.stop_propagation();
+                                                delete_handler(
+                                                    delete_id.clone(),
+                                                    event.position,
+                                                    window,
+                                                    cx,
+                                                );
+                                            },
+                                        )
+                                        .child(
+                                            svg()
+                                                .path("icons/ui/trash.svg")
+                                                .size(px(14.0))
+                                                .text_color(tokens.text_tertiary),
+                                        ),
+                                )
+                            }),
                     )
                 });
             row.into_any_element()

@@ -3,17 +3,49 @@ use std::{
     fs,
     hash::{Hash, Hasher},
     path::Path,
-    sync::Arc,
+    sync::{Arc, RwLock},
     time::Duration,
 };
 
 use crate::{
-    App, Asset, Bounds, Element, GlobalElementId, Hitbox, InspectorElementId, InteractiveElement,
-    Interactivity, LayoutId, Pixels, Point, Radians, SharedString, Size, SpriteAnimation,
-    StyleRefinement, Styled, TransformationMatrix, Window, ease_in_out, ease_out_quint, heartbeat,
-    linear, point, px, quadratic, radians, size,
+    App, Asset, Bounds, Corners, Element, GlobalElementId, Hitbox, InspectorElementId,
+    InteractiveElement, Interactivity, LayoutId, Pixels, Point, Radians, RenderImage,
+    SharedString, Size, SpriteAnimation, StyleRefinement, Styled, TransformationMatrix, Window,
+    ease_in_out, ease_out_quint, heartbeat, linear, point, px, quadratic, radians, size,
 };
 use gpui_util::ResultExt;
+
+/// Replacement content resolved for an SVG path, used by themes to override icons.
+#[derive(Clone)]
+pub enum SvgOverride {
+    /// Replacement SVG content with its own cache key.
+    Svg {
+        /// Cache key identifying the replacement content.
+        key: SharedString,
+        /// SVG bytes to rasterize.
+        bytes: Arc<[u8]>,
+    },
+    /// A raster image painted as-is, preserving its colors.
+    Image(Arc<RenderImage>),
+}
+
+type SvgOverrideResolver = fn(&str) -> Option<SvgOverride>;
+
+static SVG_OVERRIDE_RESOLVER: RwLock<Option<SvgOverrideResolver>> = RwLock::new(None);
+
+/// Registers a resolver that can replace or rasterize SVG icons by path.
+pub fn set_svg_override_resolver(resolver: SvgOverrideResolver) {
+    *SVG_OVERRIDE_RESOLVER
+        .write()
+        .unwrap_or_else(|error| error.into_inner()) = Some(resolver);
+}
+
+fn resolve_svg_override(path: &str) -> Option<SvgOverride> {
+    let resolver = *SVG_OVERRIDE_RESOLVER
+        .read()
+        .unwrap_or_else(|error| error.into_inner());
+    resolver.and_then(|resolver| resolver(path))
+}
 
 /// An SVG element.
 pub struct Svg {
@@ -210,17 +242,44 @@ impl Element for Svg {
                         )
                         .log_err();
                 } else if let Some((path, color)) = self.path.as_ref().zip(style.text.color) {
-                    window
-                        .paint_animated_svg(
-                            bounds,
-                            path.clone(),
-                            None,
-                            transformation,
-                            animation,
-                            color.opacity(alpha),
-                            cx,
-                        )
-                        .log_err();
+                    match resolve_svg_override(path) {
+                        Some(SvgOverride::Svg { key, bytes }) => {
+                            window
+                                .paint_animated_svg(
+                                    bounds,
+                                    key,
+                                    Some(bytes.as_ref()),
+                                    transformation,
+                                    animation,
+                                    color.opacity(alpha),
+                                    cx,
+                                )
+                                .log_err();
+                        }
+                        Some(SvgOverride::Image(image)) => {
+                            let _ = window.paint_image(
+                                bounds,
+                                bounds,
+                                Corners::default(),
+                                image,
+                                0,
+                                false,
+                            );
+                        }
+                        None => {
+                            window
+                                .paint_animated_svg(
+                                    bounds,
+                                    path.clone(),
+                                    None,
+                                    transformation,
+                                    animation,
+                                    color.opacity(alpha),
+                                    cx,
+                                )
+                                .log_err();
+                        }
+                    }
                 }
             },
         )

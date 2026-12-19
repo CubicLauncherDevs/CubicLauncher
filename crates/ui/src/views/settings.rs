@@ -184,6 +184,7 @@ pub struct SettingsHandlers {
     pub on_ram_recommended: Rc<dyn Fn(&mut Window, &mut App)>,
     pub on_jvm_preset: Rc<dyn Fn(&'static str, &mut Window, &mut App)>,
     pub on_theme_select: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
+    pub on_theme_delete: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
     pub storage: StorageHandlers,
     pub options: OptionsHandlers,
 }
@@ -958,7 +959,12 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 "Temas",
                 state.sections[2],
                 handlers,
-                settings_theme::render(tokens, &state.theme_id, handlers.on_theme_select.clone()),
+                settings_theme::render(
+                    tokens,
+                    &state.theme_id,
+                    handlers.on_theme_select.clone(),
+                    handlers.on_theme_delete.clone(),
+                ),
             ),
             accordion(
                 tokens,
@@ -3507,6 +3513,31 @@ impl gpui::Render for SettingsView {
                         view.state.theme_id = id;
                         cx.notify();
                     });
+                })
+            },
+            on_theme_delete: {
+                let entity = entity.clone();
+                let callback = self.on_theme_change.clone();
+                Rc::new(move |id, origin, window, cx| {
+                    if crate::services::theme::delete_theme(&id).is_err() {
+                        return;
+                    }
+                    let active_id = entity.read(cx).state.theme_id.clone();
+                    let was_active = active_id == id
+                        || id.strip_prefix("user:") == Some(active_id.as_str())
+                        || active_id.strip_prefix("user:") == Some(id.as_str());
+                    if was_active {
+                        save_setting_value("theme", serde_json::Value::String("dark".into()));
+                        if let Some(callback) = callback.borrow().as_ref() {
+                            callback("dark".to_string(), origin, window, cx);
+                        }
+                        entity.update(cx, |view, cx| {
+                            view.state.theme_id = "dark".to_string();
+                            cx.notify();
+                        });
+                    } else {
+                        entity.update(cx, |_view, cx| cx.notify());
+                    }
                 })
             },
             on_env_add: {

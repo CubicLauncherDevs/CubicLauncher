@@ -28,5 +28,7 @@ pub mod storage;
 pub mod system;
 pub mod tasks;
 pub mod theme;
+pub mod theme_import;
+mod theme_v2;
 pub mod versions;
 pub mod worlds;

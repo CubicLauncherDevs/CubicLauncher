@@ -152,6 +152,7 @@ pub struct ThemeSnapshot {
     pub bg_image_size: SharedString,
     pub bg_image_position: SharedString,
     pub cubic_logo: SharedString,
+    pub icons: HashMap<String, String>,
 }
 
 impl Default for ThemeSnapshot {
@@ -209,6 +210,13 @@ impl ThemeSnapshot {
             .and_then(serde_json::Value::as_str)
         {
             tokens.bg_image_position = SharedString::from(position);
+        }
+        if let Some(icons) = value.get("icons").and_then(serde_json::Value::as_object) {
+            for (key, path) in icons {
+                if let Some(path) = path.as_str().filter(|path| !path.is_empty()) {
+                    tokens.icons.insert(key.clone(), path.to_string());
+                }
+            }
         }
         tokens
     }
@@ -323,7 +331,13 @@ impl ThemeSnapshot {
             text_secondary: color("--text-secondary", rgb(0xb8b8c0).into()),
             text_muted: color("--text-muted", rgb(0xa0a0aa).into()),
             text_tertiary: color("--text-tertiary", rgb(0xa0a0aa).into()),
-            border: color("--border", rgb(0x414148).into()),
+            border: raw("--border")
+                .and_then(|value| parse_color_text_with_rgb(&value).map(|(color, _)| color))
+                .or_else(|| {
+                    raw("--border-color")
+                        .and_then(|value| parse_color_text_with_rgb(&value).map(|(color, _)| color))
+                })
+                .unwrap_or_else(|| rgb(0x414148).into()),
             border_hover: color("--border-hover", rgb(0x686872).into()),
             border_focus: color("--border-focus", rgb(0xffffff).into()),
             accent: color("--accent", rgb(0xffffff).into()),
@@ -525,6 +539,7 @@ impl ThemeSnapshot {
                     .filter(|value| !value.is_empty())
                     .unwrap_or_else(|| "icons/brand/cubic-white.svg".to_string()),
             ),
+            icons: HashMap::new(),
         }
     }
 

@@ -1,17 +1,20 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Corners, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, RenderImage, StatefulInteractiveElement, Styled, StyledImage, Window, canvas,
-    div, img, point, px, size, svg,
+    Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Corners, InteractiveElement,
+    IntoElement, ParentElement, RenderImage, StatefulInteractiveElement, Styled, Window, canvas,
+    div, point, px, size, svg,
 };
 
 use super::View;
+use crate::components::cubic_bezier;
 use crate::theme::Tokens;
 
 pub fn render(
     tokens: &Tokens,
     background_image: Option<&Arc<RenderImage>>,
+    background_revision: u64,
     view: View,
     sidebar: AnyElement,
     instance_view: Option<AnyElement>,
@@ -47,7 +50,11 @@ pub fn render(
                 .flex_col()
                 .min_w(px(0.0))
                 .h_full()
-                .child(background_layer(tokens, background_image))
+                .child(background_layer(
+                    tokens,
+                    background_image,
+                    background_revision,
+                ))
                 .child(
                     div()
                         .relative()
@@ -62,7 +69,11 @@ pub fn render(
         .into_any_element()
 }
 
-fn background_layer(tokens: &Tokens, background_image: Option<&Arc<RenderImage>>) -> AnyElement {
+fn background_layer(
+    tokens: &Tokens,
+    background_image: Option<&Arc<RenderImage>>,
+    background_revision: u64,
+) -> AnyElement {
     let mut layer = div()
         .absolute()
         .top(px(0.0))
@@ -71,39 +82,27 @@ fn background_layer(tokens: &Tokens, background_image: Option<&Arc<RenderImage>>
         .bg(tokens.bg_main);
 
     if let Some(source) = background_image {
+        let target_opacity = tokens.bg_image_opacity;
+        let image = background_image_element(
+            source.clone(),
+            tokens.bg_image_size.clone(),
+            tokens.bg_image_position.clone(),
+        );
         layer = layer.child(
             div()
                 .absolute()
                 .top(px(0.0))
                 .left(px(0.0))
                 .size_full()
-                .opacity(tokens.bg_image_opacity)
-                .child(background_image_element(
-                    source.clone(),
-                    tokens.bg_image_size.clone(),
-                    tokens.bg_image_position.clone(),
-                )),
+                .opacity(0.0)
+                .with_animation(
+                    ("bg-image-fade", background_revision as usize),
+                    Animation::new(Duration::from_millis(260))
+                        .with_easing(|t| cubic_bezier(t, 0.25, 0.1, 0.25, 1.0)),
+                    move |this, progress| this.opacity(target_opacity * progress.clamp(0.0, 1.0)),
+                )
+                .child(image),
         );
-    } else if let Some(image) = tokens.bg_image.as_ref() {
-        let path = image.trim_start_matches('/').to_string();
-        let mut image_layer = div()
-            .absolute()
-            .top(px(0.0))
-            .left(px(0.0))
-            .size_full()
-            .opacity(tokens.bg_image_opacity)
-            .child(img(path).object_fit(ObjectFit::Cover).size_full());
-        if !tokens.bg_image_filter_disabled && tokens.bg_image_brightness < 1.0 {
-            image_layer = image_layer.child(
-                div()
-                    .absolute()
-                    .top(px(0.0))
-                    .left(px(0.0))
-                    .size_full()
-                    .bg(gpui::hsla(0.0, 0.0, 0.0, 1.0 - tokens.bg_image_brightness)),
-            );
-        }
-        layer = layer.child(image_layer);
     }
     layer.into_any_element()
 }

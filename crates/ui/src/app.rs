@@ -45,6 +45,7 @@ pub struct CubicApp {
     view: View,
     tokens: Tokens,
     background_image: Option<Arc<RenderImage>>,
+    background_revision: u64,
     instances: Vec<Instance>,
     selected_instance: Option<String>,
     instance_view_fade: u64,
@@ -265,12 +266,14 @@ impl CubicApp {
         if let Some(cached) = crate::services::theme::cached_theme(id) {
             self.tokens = crate::theme::install_theme(cached.snapshot);
             self.background_image = cached.background;
+            self.background_revision = self.background_revision.wrapping_add(1);
             self.refresh_appearance(cx);
             return;
         }
         if let Some(snapshot) = crate::services::theme::snapshot_for(id) {
             self.tokens = crate::theme::install_theme(snapshot);
             self.background_image = None;
+            self.background_revision = self.background_revision.wrapping_add(1);
             self.refresh_appearance(cx);
         }
         let id = id.to_string();
@@ -286,10 +289,35 @@ impl CubicApp {
                 if let Some(prepared) = prepared {
                     app.tokens = crate::theme::install_theme(prepared.snapshot);
                     app.background_image = prepared.background;
+                    app.background_revision = app.background_revision.wrapping_add(1);
                     app.refresh_appearance(cx);
                 }
             })
             .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn import_dropped_themes(
+        &mut self,
+        paths: Vec<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let handle = crate::services::tasks::spawn_blocking(move || {
+                crate::services::theme_import::import_paths(&paths)
+            });
+            let imported = handle
+                .await
+                .ok()
+                .and_then(|result| result.ok())
+                .flatten();
+            if let Some(id) = imported {
+                this.update(cx, |app, cx| {
+                    app.apply_theme(&format!("user:{id}"), None, None, cx);
+                })
+                .ok();
+            }
         })
         .detach();
     }

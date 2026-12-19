@@ -36,6 +36,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
         .to_string();
     let language_loaded = crate::services::i18n::set_language(&boot_language);
     gpui::set_text_translator(crate::services::i18n::translate_text);
+    gpui::set_svg_override_resolver(crate::services::theme::resolve_icon);
     crate::services::theme::init(static_dir.clone());
     let theme_id = boot_settings
         .get("theme")
@@ -630,6 +631,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         launch_server: None,
                         launch_presence: None,
                         launch_hide_on_launch: false,
+                        background_revision: 0,
                         launch_hidden: false,
                         launch_hide_generation: 0,
                         theme_generation: 0,
