@@ -11,6 +11,7 @@ use crate::components::input::{Slider, Switch, TextInput};
 use crate::components::select::{Select, SelectOption};
 use crate::components::textarea::TextArea;
 use crate::components::{SegmentedControl, SegmentedOption};
+use crate::services::i18n;
 use crate::services::minecraft_options::{
     self, CREATE_PRESETS, OPTIONS, OptionCategory, OptionDef, OptionKind, parse_options,
 };
@@ -40,15 +41,27 @@ pub fn build_entities<C: AppContext>(
     let search_input = {
         let cb = callbacks.clone();
         cx.new(|cx| {
-            TextInput::new(cx, tokens.clone(), "options-search", "Buscar ajuste…", "")
-                .on_change(move |value, window, cx| (cb.on_search)(value.to_string(), window, cx))
+            TextInput::new(
+                cx,
+                tokens.clone(),
+                "options-search",
+                i18n::t("optionsProfiles.editor.search"),
+                "",
+            )
+            .on_change(move |value, window, cx| (cb.on_search)(value.to_string(), window, cx))
         })
     };
     let name_input = {
         let cb = callbacks.clone();
         cx.new(|cx| {
-            TextInput::new(cx, tokens.clone(), "options-name", "Ej. PvP", "")
-                .on_change(move |value, window, cx| (cb.on_name)(value.to_string(), window, cx))
+            TextInput::new(
+                cx,
+                tokens.clone(),
+                "options-name",
+                i18n::t("optionsProfiles.namePlaceholder"),
+                "",
+            )
+            .on_change(move |value, window, cx| (cb.on_name)(value.to_string(), window, cx))
         })
     };
     let content_area = {
@@ -58,7 +71,7 @@ pub fn build_entities<C: AppContext>(
                 cx,
                 tokens.clone(),
                 "options-content",
-                "fov:0.5\nguiScale:2",
+                i18n::t("optionsProfiles.contentPlaceholder"),
                 "",
             )
             .height(190.0)
@@ -125,6 +138,32 @@ pub fn build_entities<C: AppContext>(
         sliders,
         selects,
     }
+}
+
+pub fn refresh_language(entities: &OptionsEntities, cx: &mut App) {
+    for option in OPTIONS {
+        if let OptionKind::Select { choices } = option.kind {
+            let Some(select) = entities.selects.get(option.key).cloned() else {
+                continue;
+            };
+            let options = choices
+                .iter()
+                .map(|value| {
+                    SelectOption::new(*value, minecraft_options::choice_label(option.key, value))
+                })
+                .collect();
+            select.update(cx, |select, cx| select.set_options(options, cx));
+        }
+    }
+    entities.search_input.update(cx, |input, cx| {
+        input.set_placeholder(i18n::t("optionsProfiles.editor.search"), cx)
+    });
+    entities.name_input.update(cx, |input, cx| {
+        input.set_placeholder(i18n::t("optionsProfiles.namePlaceholder"), cx)
+    });
+    entities.content_area.update(cx, |area, cx| {
+        area.set_placeholder(i18n::t("optionsProfiles.contentPlaceholder"), cx)
+    });
 }
 
 #[derive(Clone)]
@@ -285,7 +324,7 @@ fn default_pill(tokens: &Tokens) -> AnyElement {
         .border_color(tokens.border)
         .text_size(px(10.88))
         .text_color(tokens.text_muted)
-        .child("Predeterminado")
+        .child(i18n::t("optionsProfiles.editor.default"))
         .into_any_element()
 }
 
@@ -474,7 +513,7 @@ pub fn render(
             .text_size(px(12.8))
             .line_height(px(19.2))
             .text_color(tokens.text_secondary)
-            .child("Guarda configuraciones de options.txt y aplícalas a tus instancias, manualmente o al lanzar."),
+            .child(i18n::t("optionsProfiles.description")),
     );
 
     let on_new = handlers.on_new.clone();
@@ -487,7 +526,7 @@ pub fn render(
             .child(button(
                 tokens,
                 "options-new",
-                "Nuevo perfil",
+                i18n::t("optionsProfiles.newProfile"),
                 Some("icons/nav/create.svg"),
                 OptionsButtonKind::Primary,
                 state.busy,
@@ -496,7 +535,7 @@ pub fn render(
             .child(button(
                 tokens,
                 "options-import",
-                "Importar desde archivo",
+                i18n::t("optionsProfiles.importFromFile"),
                 Some("icons/ui/download.svg"),
                 OptionsButtonKind::Secondary,
                 state.busy,
@@ -565,7 +604,7 @@ pub fn render(
                     div()
                         .text_size(px(11.52))
                         .text_color(tokens.text_secondary)
-                        .child("Empezar con un preset"),
+                        .child(i18n::t("optionsProfiles.presetsLabel")),
                 )
                 .child(div().flex().flex_wrap().gap(px(6.0)).children(chips)),
         );
@@ -626,7 +665,7 @@ pub fn render(
             div()
                 .text_size(px(12.8))
                 .text_color(tokens.text_secondary)
-                .child("Todavía no hay perfiles guardados."),
+                .child(i18n::t("optionsProfiles.empty")),
         );
     }
 
@@ -636,7 +675,10 @@ pub fn render(
                 .keys()
                 .filter(|key| minecraft_options::option_by_key(key).is_some())
                 .count();
-            let mut meta = format!("{count} opciones");
+            let mut meta = i18n::t_params(
+                "optionsProfiles.optionCount",
+                &[("count", &count.to_string())],
+            );
             if profile.updated_at > 0 {
                 meta.push_str(&format!(" · {}", format_date(profile.updated_at)));
             }
@@ -688,7 +730,7 @@ pub fn render(
                         .child(button(
                             tokens,
                             SharedString::from(format!("options-dup-{}", profile.id)),
-                            "Duplicar",
+                            i18n::t("optionsProfiles.duplicate"),
                             None,
                             OptionsButtonKind::Secondary,
                             state.busy,
@@ -697,7 +739,7 @@ pub fn render(
                         .child(button(
                             tokens,
                             SharedString::from(format!("options-edit-{}", profile.id)),
-                            "Editar",
+                            i18n::t("common.edit"),
                             None,
                             OptionsButtonKind::Secondary,
                             state.busy,
@@ -706,7 +748,7 @@ pub fn render(
                         .child(button(
                             tokens,
                             SharedString::from(format!("options-delete-{}", profile.id)),
-                            "Eliminar",
+                            i18n::t("optionsProfiles.delete"),
                             None,
                             OptionsButtonKind::Danger,
                             state.busy,
@@ -738,7 +780,7 @@ pub fn render(
                     div()
                         .text_size(px(11.52))
                         .text_color(tokens.text_secondary)
-                        .child("Nombre"),
+                        .child(i18n::t("optionsProfiles.name")),
                 )
                 .child(
                     div()
@@ -760,7 +802,7 @@ pub fn render(
                     div()
                         .text_size(px(11.52))
                         .text_color(tokens.text_secondary)
-                        .child("Editor de opciones"),
+                        .child(i18n::t("optionsProfiles.editor.title")),
                 )
                 .child(
                     div().min_w(px(200.0)).flex_1().child(
@@ -768,8 +810,14 @@ pub fn render(
                             "options-editor-mode",
                             editor.mode,
                             vec![
-                                SegmentedOption::new("visual", "Visual"),
-                                SegmentedOption::new("advanced", "Avanzado"),
+                                SegmentedOption::new(
+                                    "visual",
+                                    i18n::t("optionsProfiles.editor.visual"),
+                                ),
+                                SegmentedOption::new(
+                                    "advanced",
+                                    i18n::t("optionsProfiles.editor.advanced"),
+                                ),
                             ],
                         )
                         .disabled(state.busy)
@@ -796,7 +844,7 @@ pub fn render(
                         div()
                             .text_size(px(11.52))
                             .text_color(tokens.text_secondary)
-                            .child("Contenido de options.txt"),
+                            .child(i18n::t("optionsProfiles.content")),
                     )
                     .child(
                         div()
@@ -809,7 +857,7 @@ pub fn render(
                             .text_size(px(11.2))
                             .line_height(px(16.0))
                             .text_color(tokens.text_muted)
-                            .child("Edita el archivo options.txt tal cual. Las líneas desconocidas (keybinds, mods, etc.) se conservan."),
+                            .child(i18n::t("optionsProfiles.editor.advancedHint")),
                     ),
             );
         } else {
@@ -865,8 +913,9 @@ pub fn render(
                         .text_size(px(11.52))
                         .line_height(px(17.28))
                         .text_color(tokens.text_muted)
-                        .child(format!(
-                            "{advanced_count} opciones avanzadas (keybinds, listas, etc.) se conservarán intactas."
+                        .child(i18n::t_params(
+                            "optionsProfiles.editor.preserved",
+                            &[("count", &advanced_count.to_string())],
                         )),
                 );
             }
@@ -945,9 +994,9 @@ pub fn render(
                         .text_size(px(11.52))
                         .line_height(px(17.28))
                         .text_color(tokens.text_muted)
-                        .child(format!(
-                            "No hay ajustes que coincidan con «{}».",
-                            state.search_text.trim()
+                        .child(i18n::t_params(
+                            "optionsProfiles.editor.noResults",
+                            &[("query", state.search_text.trim())],
                         ))
                         .into_any_element(),
                 );
@@ -966,9 +1015,9 @@ pub fn render(
                     tokens,
                     "options-save",
                     if editor.id.is_some() {
-                        "Guardar cambios"
+                        i18n::t("optionsProfiles.save")
                     } else {
-                        "Crear perfil"
+                        i18n::t("optionsProfiles.create")
                     },
                     None,
                     OptionsButtonKind::Primary,
@@ -978,7 +1027,7 @@ pub fn render(
                 .child(button(
                     tokens,
                     "options-cancel",
-                    "Cancelar",
+                    i18n::t("common.cancel"),
                     None,
                     OptionsButtonKind::Secondary,
                     state.busy,

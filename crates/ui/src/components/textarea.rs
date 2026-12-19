@@ -129,6 +129,18 @@ impl TextArea {
         cx.notify();
     }
 
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder;
+            cx.notify();
+        }
+    }
+
     fn emit_change(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(handler) = self.on_change.as_ref() {
             handler(&self.content, window, cx);

@@ -214,6 +214,11 @@ impl Select {
         cx.notify();
     }
 
+    pub fn set_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.label = Some(label.into());
+        cx.notify();
+    }
+
     pub fn set_value(&mut self, value: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.value = value.into();
         cx.notify();
@@ -756,9 +761,7 @@ impl Render for Select {
                 rect_width
             });
             width = width.min((viewport_width - margin * 2.0).max(1.0));
-            let left = rect_left
-                .min(viewport_width - width - margin)
-                .max(margin);
+            let left = rect_left.min(viewport_width - width - margin).max(margin);
             let below = viewport_height - rect_bottom - margin * 2.0;
             let above = rect_top - margin * 2.0;
             let open_above = below < 240.0 && above > below;

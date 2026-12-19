@@ -7,6 +7,7 @@ use aqua::{
     parse_java_major_version,
 };
 
+use super::i18n;
 use super::instances::load_settings_document;
 
 pub const JRE_VERSIONS: [u8; 4] = [8, 17, 21, 25];
@@ -21,27 +22,21 @@ pub struct JreInfo {
     pub vulnerable: bool,
 }
 
-pub fn vendor_label(id: &str) -> &'static str {
+pub fn vendor_label(id: &str) -> String {
     match id {
-        "zulu" => "Azul Zulu",
-        "temurin" => "Eclipse Temurin",
-        "liberica" => "BellSoft Liberica",
-        "graalvm" => "GraalVM",
-        _ => "Automático (recomendado)",
+        "zulu" | "temurin" | "liberica" | "graalvm" => {
+            i18n::t(&format!("settings.java.vendors.{id}"))
+        }
+        _ => i18n::t("settings.java.providerAuto"),
     }
 }
 
-pub fn vendor_hint(id: &str) -> &'static str {
+pub fn vendor_hint(id: &str) -> String {
     match id {
-        "zulu" => {
-            "Opción por defecto. Rendimiento equilibrado y disponible para Java 8, 17, 21 y 25."
+        "zulu" | "temurin" | "liberica" | "graalvm" => {
+            i18n::t(&format!("settings.java.vendors.{id}Hint"))
         }
-        "temurin" => "Distribución de Eclipse, la referencia de OpenJDK.",
-        "liberica" => "Compilaciones de BellSoft con soporte a largo plazo.",
-        "graalvm" => {
-            "Compilador JIT de Graal, suele ir más rápido con mods. JDK para Java 17 o superior."
-        }
-        _ => "Usa Azul Zulu y Eclipse Temurin según su disponibilidad.",
+        _ => i18n::t("settings.java.providerAutoHint"),
     }
 }
 

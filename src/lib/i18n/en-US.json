@@ -325,7 +325,42 @@
 			"progress": "Instance {index} of {count}",
 			"cancelling": "Cancelling…",
 			"done": "Instances moved: {count}",
-			"partial": "Some files could not be moved ({failed}):"
+			"partial": "Some files could not be moved ({failed}):",
+			"files": "{count} file(s)",
+			"empty": "Empty",
+			"diskSpace": "Disk space",
+			"location": "Current location",
+			"spaceByFolder": "Space by folder",
+			"updating": "Updating…",
+			"sharedTitle": "Shared files",
+			"sharedHint": "Versions, libraries and assets used by all your instances. If you delete them, they will be downloaded again when you play.",
+			"sharedReset": "Reset to default",
+			"sharedPurgeButton": "Delete files",
+			"sharedPickTitle": "Choose the shared folder",
+			"sharedChangeTitle": "Change the shared folder?",
+			"sharedChangeDesc": "Everything in the new folder will be deleted. Current files will not be copied.",
+			"sharedPurgeTitle": "Delete shared files?",
+			"sharedPurgeDesc": "{usage} will be deleted. Minecraft will download them again when needed.",
+			"sharedPurged": "{size} freed ({files})",
+			"sharedUpdated": "Folder updated. {size} were deleted.",
+			"cacheTitle": "Launcher cache",
+			"cacheHint": "Data the launcher stores to load faster. You can delete it; it will be downloaded again when needed.",
+			"cachePurgeButton": "Clear cache",
+			"cachePurgeTitle": "Clear the launcher cache?",
+			"cachePurgeDesc": "{usage} will be deleted. The launcher will download it again when needed.",
+			"cachePurged": "{size} freed ({files})",
+			"moveTaskFailed": "Move task failed: {error}",
+			"purgeTaskFailed": "Purge task failed: {error}",
+			"categories": {
+				"versions": "Versions",
+				"libraries": "Libraries",
+				"assets": "Assets",
+				"runtimes": "Java",
+				"natives": "Natives",
+				"manifests": "Version manifests",
+				"i18n": "Languages",
+				"marketIcons": "Market icons"
+			}
 		},
 		"sharedStorage": {
 			"title": "Shared files",
@@ -429,7 +464,9 @@
 			"downloadInstallBtn": "Download and Install",
 			"installing": "Installing...",
 			"installingBtn": "Installing update",
-			"installUpdateBtn": "Install Update"
+			"installUpdateBtn": "Install Update",
+			"autoUpdatesHint": "Keep the launcher updated to receive the latest improvements.",
+			"themeLabel": "Theme"
 		},
 		"minecraft": {
 			"perfTitle": "Performance (RAM)",
@@ -531,7 +568,8 @@
 				"graalvm": "GraalVM",
 				"graalvmHint": "Graal JIT compiler, often faster with mods. JDK for Java 17 and newer."
 			},
-			"providersCredit": "Java runtimes provided by Azul, Eclipse Temurin, BellSoft and GraalVM through foojay."
+			"providersCredit": "Java runtimes provided by Azul, Eclipse Temurin, BellSoft and GraalVM through foojay.",
+			"javaPath": "Java {version} path"
 		},
 		"launcherCache": {
 			"title": "Launcher cache",
@@ -1207,7 +1245,8 @@
 			"pauseOnLostFocus": "Pause on lost focus",
 			"forceUnicodeFont": "Force Unicode font",
 			"skipMultiplayerWarning": "Skip multiplayer warning"
-		}
+		},
+		"fieldFallback": "Option"
 	},
 	"createInstance": {
 		"title": "Create New Instance",

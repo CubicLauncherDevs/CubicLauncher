@@ -6,6 +6,7 @@ use gpui::{
     ParentElement, SharedString, Stateful, Styled, Window, div, px, relative, svg,
 };
 
+use crate::services::i18n;
 use crate::services::interface::density_spacing;
 use crate::services::storage::{
     CacheInfo, DirUsage, InstancesDirInfo, MoveProgress, MoveResult, SharedDirInfo,
@@ -65,12 +66,12 @@ pub fn format_bytes(bytes: u64) -> String {
 }
 
 pub fn files_label(files: u64) -> String {
-    format!("{files} archivo(s)")
+    i18n::t_params("settings.storage.files", &[("count", &files.to_string())])
 }
 
 pub fn usage_label(usage: DirUsage) -> String {
     if usage.files == 0 {
-        "Vacío".to_string()
+        i18n::t("settings.storage.empty")
     } else {
         format!(
             "{} · {}",
@@ -81,17 +82,21 @@ pub fn usage_label(usage: DirUsage) -> String {
 }
 
 fn category_label(name: &str) -> String {
-    match name {
-        "versions" => "Versiones".to_string(),
-        "libraries" => "Librerías".to_string(),
-        "assets" => "Recursos".to_string(),
-        "runtimes" => "Java".to_string(),
-        "natives" => "Nativos".to_string(),
-        "manifests" => "Manifiestos de versiones".to_string(),
-        "i18n" => "Idiomas".to_string(),
-        "market-icons" => "Iconos del market".to_string(),
-        other => {
-            let mut chars = other.chars();
+    let key = match name {
+        "versions" => Some("versions"),
+        "libraries" => Some("libraries"),
+        "assets" => Some("assets"),
+        "runtimes" => Some("runtimes"),
+        "natives" => Some("natives"),
+        "manifests" => Some("manifests"),
+        "i18n" => Some("i18n"),
+        "market-icons" => Some("marketIcons"),
+        _ => None,
+    };
+    match key {
+        Some(key) => i18n::t(&format!("settings.storage.categories.{key}")),
+        None => {
+            let mut chars = name.chars();
             match chars.next() {
                 Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
                 None => String::new(),
@@ -149,10 +154,10 @@ fn storage_group(
 fn group_header(
     tokens: &Tokens,
     icon: &'static str,
-    title: &str,
+    title: String,
     badge: Option<usize>,
-    location: Option<(bool, &'static str)>,
-    hint: Option<&str>,
+    location: Option<(bool, String)>,
+    hint: Option<String>,
 ) -> AnyElement {
     let mut title_row = div()
         .flex()
@@ -173,7 +178,7 @@ fn group_header(
                 .line_height(px(15.0))
                 .font(tokens.font(gpui::FontWeight::BOLD))
                 .text_color(tokens.text_primary)
-                .child(title.to_string()),
+                .child(title),
         );
     if let Some(count) = badge {
         title_row = title_row.child(
@@ -217,7 +222,7 @@ fn group_header(
                 .text_size(px(12.8))
                 .line_height(px(19.2))
                 .text_color(tokens.text_secondary)
-                .child(hint.to_string()),
+                .child(hint),
         );
     }
     header.into_any_element()
@@ -304,7 +309,11 @@ fn copyable_path(
                         .size(px(13.0))
                         .text_color(text_color),
                 )
-                .child(if copied { "Copiada" } else { "Copiar ruta" }),
+                .child(if copied {
+                    i18n::t("settings.storage.copied")
+                } else {
+                    i18n::t("settings.storage.copyPath")
+                }),
         )
         .into_any_element()
 }
@@ -514,7 +523,7 @@ fn meta_line(tokens: &Tokens, usage: DirUsage) -> AnyElement {
         .child(
             div()
                 .text_color(tokens.text_muted)
-                .child("Espacio en disco"),
+                .child(i18n::t("settings.storage.diskSpace")),
         )
         .child(div().text_color(tokens.text_muted).child("·"))
         .child(
@@ -622,7 +631,7 @@ fn instances_group(
                 group_header(
                     tokens,
                     "icons/instance/folder.svg",
-                    "Instancias",
+                    i18n::t("settings.storage.instancesTitle"),
                     None,
                     None,
                     None,
@@ -652,17 +661,17 @@ fn instances_group(
     let mut children = vec![group_header(
         tokens,
         "icons/instance/folder.svg",
-        "Instancias",
+        i18n::t("settings.storage.instancesTitle"),
         Some(info.instance_count),
         Some((
             !info.custom_dir.is_empty(),
             if info.custom_dir.is_empty() {
-                "Predeterminada"
+                i18n::t("settings.storage.defaultLocation")
             } else {
-                "Personalizada"
+                i18n::t("settings.storage.customLocation")
             },
         )),
-        Some("Elige dónde guardar tus instancias. Puedes cambiar la carpeta cuando quieras."),
+        Some(i18n::t("settings.storage.description")),
     )];
     children.push(
         div()
@@ -692,12 +701,17 @@ fn instances_group(
                 .child(div().font(tokens.font(gpui::FontWeight(600.0))).child(
                     match state.instances_progress.as_ref() {
                         Some(progress) => format!(
-                            "Instancia {} de {} · {}",
-                            progress.instance_index,
-                            progress.instance_count,
+                            "{} · {}",
+                            i18n::t_params(
+                                "settings.storage.progress",
+                                &[
+                                    ("index", &progress.instance_index.to_string()),
+                                    ("count", &progress.instance_count.to_string()),
+                                ],
+                            ),
                             progress.instance_name
                         ),
-                        None => "Preparando…".to_string(),
+                        None => i18n::t("settings.storage.preparing"),
                     },
                 ))
                 .when_some(
@@ -723,9 +737,9 @@ fn instances_group(
         );
         if let Some(progress) = state.instances_progress.as_ref() {
             let strategy = if progress.strategy == "copy" {
-                "Copiando archivos…"
+                i18n::t("settings.storage.copyingFallback")
             } else {
-                "Moviendo archivos…"
+                i18n::t("settings.storage.linking")
             };
             progress_block = progress_block.child(
                 div()
@@ -779,9 +793,9 @@ fn instances_group(
             tokens,
             "storage-instances-cancel",
             if state.instances_cancelling {
-                "Cancelando…".to_string()
+                i18n::t("settings.storage.cancelling")
             } else {
-                "Cancelar".to_string()
+                i18n::t("common.cancel")
             },
             None,
             ButtonKind::Secondary,
@@ -804,12 +818,15 @@ fn instances_group(
                 "icons/ui/check-circle.svg"
             },
             if failed {
-                format!(
-                    "Algunos archivos no se pudieron mover ({}):",
-                    result.failed.len()
+                i18n::t_params(
+                    "settings.storage.partial",
+                    &[("failed", &result.failed.len().to_string())],
                 )
             } else {
-                format!("Instancias movidas: {}", result.moved)
+                i18n::t_params(
+                    "settings.storage.done",
+                    &[("count", &result.moved.to_string())],
+                )
             },
             if failed { &result.failed } else { &[] },
         ));
@@ -838,7 +855,7 @@ fn instances_group(
             storage_button(
                 tokens,
                 "storage-instances-change",
-                "Cambiar carpeta".to_string(),
+                i18n::t("settings.storage.change"),
                 Some("icons/instance/folder.svg"),
                 ButtonKind::Primary,
                 state.instances_moving,
@@ -852,7 +869,7 @@ fn instances_group(
             storage_button(
                 tokens,
                 "storage-instances-reset",
-                "Predeterminada".to_string(),
+                i18n::t("settings.storage.reset"),
                 Some("icons/ui/refresh.svg"),
                 ButtonKind::Secondary,
                 state.instances_moving,
@@ -870,21 +887,19 @@ fn shared_group(tokens: &Tokens, state: &StorageState, handlers: &StorageHandler
     let mut children = vec![group_header(
         tokens,
         "icons/instance/database.svg",
-        "Archivos compartidos",
+        i18n::t("settings.storage.sharedTitle"),
         None,
         state.shared_info.as_ref().map(|info| {
             (
                 !info.custom_dir.is_empty(),
                 if info.custom_dir.is_empty() {
-                    "Predeterminada"
+                    i18n::t("settings.storage.defaultLocation")
                 } else {
-                    "Personalizada"
+                    i18n::t("settings.storage.customLocation")
                 },
             )
         }),
-        Some(
-            "Versiones, librerías y recursos que usan todas tus instancias. Si los borras, se descargarán de nuevo al jugar.",
-        ),
+        Some(i18n::t("settings.storage.sharedHint")),
     )];
 
     if state.shared_loading && state.shared_info.is_none() {
@@ -937,7 +952,7 @@ fn shared_group(tokens: &Tokens, state: &StorageState, handlers: &StorageHandler
             .flex_col()
             .gap(px(5.0))
             .min_w(px(0.0))
-            .child(field_label(tokens, "Ubicación actual"))
+            .child(field_label(tokens, &i18n::t("settings.storage.location")))
             .child(copyable_path(
                 tokens,
                 "storage-copy-shared",
@@ -1016,7 +1031,10 @@ fn shared_group(tokens: &Tokens, state: &StorageState, handlers: &StorageHandler
                 .flex()
                 .flex_col()
                 .gap(px(9.0))
-                .child(field_label(tokens, "Espacio por carpeta"))
+                .child(field_label(
+                    tokens,
+                    &i18n::t("settings.storage.spaceByFolder"),
+                ))
                 .child(
                     div()
                         .flex()
@@ -1050,7 +1068,7 @@ fn shared_group(tokens: &Tokens, state: &StorageState, handlers: &StorageHandler
                         .size(px(13.0))
                         .text_color(tokens.text_muted),
                 )
-                .child("Vacío")
+                .child(i18n::t("settings.storage.empty"))
                 .into_any_element(),
         );
     }
@@ -1064,7 +1082,7 @@ fn shared_group(tokens: &Tokens, state: &StorageState, handlers: &StorageHandler
                 .text_size(px(12.0))
                 .text_color(tokens.text_muted)
                 .child(loading_spinner(tokens, "storage-shared-spinner"))
-                .child("Actualizando…")
+                .child(i18n::t("settings.storage.updating"))
                 .into_any_element(),
         );
     } else if !state.shared_result.is_empty() {
@@ -1099,7 +1117,7 @@ fn shared_group(tokens: &Tokens, state: &StorageState, handlers: &StorageHandler
         .child(storage_button(
             tokens,
             "storage-shared-change",
-            "Cambiar carpeta".to_string(),
+            i18n::t("settings.storage.change"),
             Some("icons/instance/folder.svg"),
             ButtonKind::Primary,
             state.shared_busy,
@@ -1109,7 +1127,7 @@ fn shared_group(tokens: &Tokens, state: &StorageState, handlers: &StorageHandler
         actions = actions.child(storage_button(
             tokens,
             "storage-shared-reset",
-            "Volver a la predeterminada".to_string(),
+            i18n::t("settings.storage.sharedReset"),
             Some("icons/ui/refresh.svg"),
             ButtonKind::Secondary,
             state.shared_busy,
@@ -1120,7 +1138,7 @@ fn shared_group(tokens: &Tokens, state: &StorageState, handlers: &StorageHandler
         storage_button(
             tokens,
             "storage-shared-purge",
-            "Borrar archivos".to_string(),
+            i18n::t("settings.storage.sharedPurgeButton"),
             Some("icons/ui/trash.svg"),
             ButtonKind::Danger,
             state.shared_busy,
@@ -1136,12 +1154,10 @@ fn cache_group(tokens: &Tokens, state: &StorageState, handlers: &StorageHandlers
     let mut children = vec![group_header(
         tokens,
         "icons/instance/box.svg",
-        "Caché del launcher",
+        i18n::t("settings.storage.cacheTitle"),
         None,
         None,
-        Some(
-            "Datos que el launcher guarda para cargar más rápido. Puedes borrarlos; se descargarán de nuevo cuando hagan falta.",
-        ),
+        Some(i18n::t("settings.storage.cacheHint")),
     )];
 
     if state.cache_loading && state.cache_info.is_none() {
@@ -1162,7 +1178,7 @@ fn cache_group(tokens: &Tokens, state: &StorageState, handlers: &StorageHandlers
             .flex_col()
             .gap(px(5.0))
             .min_w(px(0.0))
-            .child(field_label(tokens, "Ubicación actual"))
+            .child(field_label(tokens, &i18n::t("settings.storage.location")))
             .child(copyable_path(
                 tokens,
                 "storage-copy-cache",
@@ -1221,7 +1237,10 @@ fn cache_group(tokens: &Tokens, state: &StorageState, handlers: &StorageHandlers
                 .flex()
                 .flex_col()
                 .gap(px(9.0))
-                .child(field_label(tokens, "Espacio por carpeta"))
+                .child(field_label(
+                    tokens,
+                    &i18n::t("settings.storage.spaceByFolder"),
+                ))
                 .child(div().flex().flex_col().gap(px(9.0)).children(rows))
                 .into_any_element(),
         );
@@ -1259,7 +1278,7 @@ fn cache_group(tokens: &Tokens, state: &StorageState, handlers: &StorageHandlers
                 storage_button(
                     tokens,
                     "storage-cache-purge",
-                    "Borrar caché".to_string(),
+                    i18n::t("settings.storage.cachePurgeButton"),
                     Some("icons/ui/trash.svg"),
                     ButtonKind::Danger,
                     state.cache_busy || info.total.files == 0,

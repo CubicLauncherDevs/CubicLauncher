@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use super::i18n;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionCategory {
     Graphics,
@@ -25,13 +27,8 @@ impl OptionCategory {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Graphics => "Gráficos",
-            Self::Sound => "Sonido",
-            Self::Interface => "Interfaz",
-            Self::Gameplay => "Juego y controles",
-        }
+    pub fn label(self) -> String {
+        i18n::t(&format!("optionsProfiles.categories.{}", self.id()))
     }
 }
 
@@ -526,56 +523,13 @@ pub fn format_range_value(option: &OptionDef, display: f32) -> String {
     format!("{value}{unit}")
 }
 
-pub fn field_label(key: &str) -> &'static str {
-    match key {
-        "graphicsMode" => "Gráficos",
-        "renderDistance" => "Distancia de render",
-        "simulationDistance" => "Distancia de simulación",
-        "maxFps" => "FPS máximo",
-        "fov" => "Campo de visión",
-        "gamma" => "Brillo",
-        "guiScale" => "Escala de interfaz",
-        "particles" => "Partículas",
-        "renderClouds" => "Nubes",
-        "ao" => "Iluminación suave",
-        "entityShadows" => "Sombras de entidades",
-        "enableVsync" => "V-Sync",
-        "biomeBlendRadius" => "Mezcla de biomas",
-        "mipmapLevels" => "Mipmaps",
-        "soundCategory_master" => "Volumen general",
-        "soundCategory_music" => "Música",
-        "soundCategory_record" => "Bloques musicales",
-        "soundCategory_weather" => "Clima",
-        "soundCategory_block" => "Bloques",
-        "soundCategory_hostile" => "Criaturas hostiles",
-        "soundCategory_neutral" => "Criaturas neutrales",
-        "soundCategory_player" => "Jugadores",
-        "soundCategory_ambient" => "Ambiente",
-        "soundCategory_voice" => "Voz",
-        "narrator" => "Narrador",
-        "lang" => "Idioma del juego",
-        "chatOpacity" => "Opacidad del chat",
-        "chatScale" => "Escala del chat",
-        "chatWidth" => "Ancho del chat",
-        "textBackgroundOpacity" => "Fondo del texto del chat",
-        "chatColors" => "Colores del chat",
-        "chatLinks" => "Enlaces del chat",
-        "backgroundForChatOnly" => "Fondo solo con el chat abierto",
-        "reducedDebugInfo" => "Depuración reducida (F3)",
-        "advancedItemTooltips" => "Tooltips avanzados de objetos",
-        "heldItemTooltips" => "Tooltip del objeto en mano",
-        "autoJump" => "Salto automático",
-        "toggleSprint" => "Sprint en toggle",
-        "toggleCrouch" => "Agacharse en toggle",
-        "invertYMouse" => "Invertir eje Y del ratón",
-        "mouseSensitivity" => "Sensibilidad del ratón",
-        "mouseWheelSensitivity" => "Sensibilidad de la rueda",
-        "mainHand" => "Mano principal",
-        "attackIndicator" => "Indicador de ataque",
-        "pauseOnLostFocus" => "Pausar al perder el foco",
-        "forceUnicodeFont" => "Fuente Unicode forzada",
-        "skipMultiplayerWarning" => "Omitir aviso multijugador",
-        _ => "Opción",
+pub fn field_label(key: &str) -> String {
+    let lookup = format!("optionsProfiles.fields.{key}");
+    let label = i18n::t(&lookup);
+    if label == lookup {
+        i18n::t("optionsProfiles.fieldFallback")
+    } else {
+        label
     }
 }
 
@@ -585,79 +539,23 @@ pub fn choice_label(key: &str, value: &str) -> String {
         .chars()
         .filter(|character| character.is_ascii_alphanumeric())
         .collect();
-    let lookup = format!("{key}_{suffix}");
-    let label = match lookup.as_str() {
-        "graphicsMode_0" => "Rápidos",
-        "graphicsMode_1" => "Detallados",
-        "graphicsMode_2" => "Fabulosos",
-        "maxFps_30" => "30 FPS",
-        "maxFps_60" => "60 FPS",
-        "maxFps_90" => "90 FPS",
-        "maxFps_120" => "120 FPS",
-        "maxFps_144" => "144 FPS",
-        "maxFps_240" => "240 FPS",
-        "maxFps_260" => "260 FPS",
-        "guiScale_0" => "Automática",
-        "guiScale_1" => "Pequeña",
-        "guiScale_2" => "Normal",
-        "guiScale_3" => "Grande",
-        "guiScale_4" => "Muy grande",
-        "particles_0" => "Todas",
-        "particles_1" => "Reducidas",
-        "particles_2" => "Mínimas",
-        "renderClouds_true" => "Detalladas",
-        "renderClouds_fast" => "Rápidas",
-        "renderClouds_false" => "Desactivadas",
-        "mipmapLevels_0" => "Desactivados",
-        "mipmapLevels_1" => "1 nivel",
-        "mipmapLevels_2" => "2 niveles",
-        "mipmapLevels_3" => "3 niveles",
-        "mipmapLevels_4" => "4 niveles",
-        "narrator_0" => "Desactivado",
-        "narrator_1" => "Todo",
-        "narrator_2" => "Chat",
-        "narrator_3" => "Sistema",
-        "lang_eses" => "Español (España)",
-        "lang_esmx" => "Español (México)",
-        "lang_enus" => "Inglés (EE. UU.)",
-        "lang_ptbr" => "Portugués (Brasil)",
-        "lang_frfr" => "Francés",
-        "lang_dede" => "Alemán",
-        "lang_itit" => "Italiano",
-        "lang_ruru" => "Ruso",
-        "lang_plpl" => "Polaco",
-        "lang_trtr" => "Turco",
-        "lang_zhcn" => "Chino simplificado",
-        "lang_jajp" => "Japonés",
-        "lang_kokr" => "Coreano",
-        "mainHand_right" => "Derecha",
-        "mainHand_left" => "Izquierda",
-        "attackIndicator_0" => "Desactivado",
-        "attackIndicator_1" => "Mira",
-        "attackIndicator_2" => "Barra rápida",
-        _ => trimmed,
-    };
-    label.to_string()
+    let lookup = format!("optionsProfiles.fields.{key}_{suffix}");
+    let label = i18n::t(&lookup);
+    if label == lookup {
+        trimmed.to_string()
+    } else {
+        label
+    }
 }
 
 pub const CREATE_PRESETS: [&str; 3] = ["performance", "pvp", "quality"];
 
-pub fn preset_name(id: &str) -> &'static str {
-    match id {
-        "performance" => "Rendimiento",
-        "pvp" => "PvP",
-        "quality" => "Calidad alta",
-        _ => "Vanilla",
-    }
+pub fn preset_name(id: &str) -> String {
+    i18n::t(&format!("optionsProfiles.presets.{id}.name"))
 }
 
-pub fn preset_description(id: &str) -> &'static str {
-    match id {
-        "performance" => "Prioriza los FPS y reduce los efectos visuales.",
-        "pvp" => "Visión amplia, más FPS y sprint en toggle.",
-        "quality" => "Más distancia de render y mejores efectos visuales.",
-        _ => "Opciones predeterminadas de Minecraft.",
-    }
+pub fn preset_description(id: &str) -> String {
+    i18n::t(&format!("optionsProfiles.presets.{id}.description"))
 }
 
 fn preset_value(preset: &str, key: &str) -> Option<&'static str> {

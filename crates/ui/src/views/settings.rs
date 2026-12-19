@@ -85,6 +85,7 @@ pub struct SettingsState {
     pub saving: bool,
     pub jre_managed: HashMap<u8, bool>,
     pub jre_vendors: Rc<RefCell<HashMap<u8, String>>>,
+    pub jre_available_vendors: HashMap<u8, Vec<String>>,
     pub jre_cards: HashMap<u8, JreCardState>,
     pub jre_status_loaded: bool,
     pub jre_vendors_loaded: bool,
@@ -142,6 +143,18 @@ impl SettingsState {
             saving: false,
             jre_managed,
             jre_vendors,
+            jre_available_vendors: JRE_VERSIONS
+                .into_iter()
+                .map(|version| {
+                    (
+                        version,
+                        DEFAULT_JRE_VENDORS
+                            .iter()
+                            .map(|vendor| vendor.to_string())
+                            .collect(),
+                    )
+                })
+                .collect(),
             jre_cards,
             jre_status_loaded: false,
             jre_vendors_loaded: false,
@@ -195,8 +208,8 @@ pub struct SettingsHandlers {
 
 fn jre_vendor_options(vendors: &[String]) -> Vec<SelectOption> {
     let mut options = vec![
-        SelectOption::new("auto", "Automático (recomendado)")
-            .subtitle("Usa Azul Zulu y Eclipse Temurin según su disponibilidad."),
+        SelectOption::new("auto", i18n::t("settings.java.providerAuto"))
+            .subtitle(i18n::t("settings.java.providerAutoHint")),
     ];
     for id in vendors {
         options.push(SelectOption::new(id.clone(), vendor_label(id)).subtitle(vendor_hint(id)));
@@ -233,7 +246,7 @@ pub fn make_env_row(
                 cx,
                 tokens.clone(),
                 SharedString::from(format!("env-key-{id}")),
-                "CLAVE",
+                i18n::t("settings.java.envVarKeyPlaceholder"),
                 key,
             )
             .small()
@@ -252,7 +265,7 @@ pub fn make_env_row(
                 cx,
                 tokens.clone(),
                 SharedString::from(format!("env-value-{id}")),
-                "VALOR",
+                i18n::t("settings.java.envVarValuePlaceholder"),
                 value,
             )
             .small()
@@ -273,7 +286,12 @@ pub fn render(
     handlers: &SettingsHandlers,
     version: &str,
 ) -> AnyElement {
-    let tabs = ["Launcher", "Minecraft", "Personalizar", "Java"];
+    let tabs = [
+        i18n::t("settings.tabs.launcher"),
+        i18n::t("settings.tabs.minecraft"),
+        i18n::t("settings.tabs.personalize"),
+        i18n::t("settings.tabs.java"),
+    ];
     let close = handlers.on_close.clone();
 
     let root = div()
@@ -297,7 +315,7 @@ pub fn render(
                         .text_size(px(17.6))
                         .font(tokens.font(SpringConfigWeight::SEMIBOLD))
                         .text_color(tokens.text_primary)
-                        .child("Ajustes"),
+                        .child(i18n::t("settings.title")),
                 )
                 .child(
                     div()
@@ -401,7 +419,9 @@ pub fn render(
                         .text_color(tokens.text_primary)
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .when(saving, |this| {
-                            this.opacity(0.5).cursor_not_allowed().child("Guardando...")
+                            this.opacity(0.5)
+                                .cursor_not_allowed()
+                                .child(i18n::t("settings.java.saving"))
                         })
                         .when(!saving, |this| {
                             this.cursor_pointer()
@@ -410,7 +430,7 @@ pub fn render(
                                     gpui::MouseButton::Left,
                                     move |_event, window, cx| on_save(window, cx),
                                 )
-                                .child("Guardar Ajustes")
+                                .child(i18n::t("settings.java.saveBtn"))
                         })
                 }),
         )
@@ -445,7 +465,7 @@ fn accordion(
     state: &SettingsState,
     index: usize,
     icon: &'static str,
-    title: &'static str,
+    title: impl Into<SharedString>,
     open: bool,
     handlers: &SettingsHandlers,
     content: impl FnOnce() -> AnyElement,
@@ -488,7 +508,7 @@ fn checkbox_row(
     state: &SettingsState,
     handlers: &SettingsHandlers,
     key: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     default: bool,
 ) -> AnyElement {
     let checked = state.flag(key, default);
@@ -541,15 +561,13 @@ fn jvm_preset_args(preset: &str) -> &'static str {
     }
 }
 
-fn jvm_preset_meta(preset: &str) -> (&'static str, &'static str) {
-    match preset {
-        "recommended" => (
-            "Recomendado",
-            "G1 afinado para el cliente; buen equilibrio.",
-        ),
-        "aikar" => ("Aikar", "Banderas para servidores y modpacks grandes."),
-        _ => ("Vanilla", "Sin argumentos extra. La opción más compatible."),
-    }
+fn jvm_preset_meta(preset: &str) -> (String, String) {
+    (
+        i18n::t(&format!(
+            "settings.minecraft.perf.jvmPresets.{preset}.title"
+        )),
+        i18n::t(&format!("settings.minecraft.perf.jvmPresets.{preset}.hint")),
+    )
 }
 
 fn format_memory_gb(value: f32) -> String {
@@ -612,9 +630,9 @@ fn ram_selector(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                     .text_size(px(12.8))
                     .text_color(tokens.text_secondary)
                     .child(if is_max {
-                        "Máxima (GB)"
+                        i18n::t("settings.minecraft.maxRam")
                     } else {
-                        "Mínima (GB)"
+                        i18n::t("settings.minecraft.minRam")
                     }),
             )
             .child(
@@ -644,12 +662,12 @@ fn ram_selector(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
         .unwrap_or(0.0);
     let warning = recommended.and_then(|ram| {
         if max_gb >= ram.total_gb.saturating_sub(1) as f32 {
-            Some(format!(
-                "Máxima demasiado alta: deja al menos 1 GB libre para el sistema (tienes {} GB).",
-                ram.total_gb
+            Some(i18n::t_params(
+                "settings.minecraft.perf.ramTooHigh",
+                &[("total", &ram.total_gb.to_string())],
             ))
         } else if max_gb < 1.0 {
-            Some("Asigna al menos 1 GB para que Minecraft pueda iniciar sin problemas.".to_string())
+            Some(i18n::t("settings.minecraft.perf.ramTooLow"))
         } else {
             None
         }
@@ -676,7 +694,7 @@ fn ram_selector(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
         .text_size(px(12.48))
         .font(tokens.font(gpui::FontWeight(600.0)))
         .text_color(recommended_text_color)
-        .child("Usar RAM recomendada");
+        .child(i18n::t("settings.minecraft.recommendedRamButton"));
     if recommended_disabled {
         recommended_button = recommended_button
             .opacity(tokens.disabled_opacity)
@@ -692,11 +710,15 @@ fn ram_selector(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
             });
     }
     let recommended_hint = if state.ram_loading {
-        "Detectando RAM del sistema...".to_string()
+        i18n::t("settings.minecraft.loadingRecommendedRam")
     } else if let Some(ram) = recommended {
-        format!(
-            "{}-{} GB recomendados · {} GB detectados",
-            ram.min_gb, ram.max_gb, ram.total_gb
+        i18n::t_params(
+            "settings.minecraft.recommendedRamHint",
+            &[
+                ("min", &ram.min_gb.to_string()),
+                ("max", &ram.max_gb.to_string()),
+                ("total", &ram.total_gb.to_string()),
+            ],
         )
     } else {
         String::new()
@@ -715,13 +737,16 @@ fn ram_selector(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 .gap(px(10.0))
                 .text_size(px(11.84))
                 .text_color(tokens.text_secondary)
-                .child("RAM asignada")
+                .child(i18n::t("settings.minecraft.perf.ramUsage"))
                 .when_some(total_gb, |this, total| {
                     this.child(
                         div()
                             .text_size(px(11.2))
                             .text_color(tokens.text_muted)
-                            .child(format!("{total} GB en el sistema")),
+                            .child(i18n::t_params(
+                                "settings.minecraft.perf.ramTotal",
+                                &[("total", &total.to_string())],
+                            )),
                     )
                 }),
         )
@@ -773,7 +798,7 @@ fn ram_selector(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 .text_size(px(12.0))
                 .line_height(px(18.0))
                 .text_color(tokens.text_muted)
-                .child("La memoria mínima es lo que Java reserva al inicio, la máxima es el límite que puede usar. Se usan dos valores para que Java pueda ajustar su uso entre ambos."),
+                .child(i18n::t("settings.minecraft.ramHint")),
         );
     }
 
@@ -865,7 +890,7 @@ fn ram_selector(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                         .text_size(px(10.88))
                         .font(tokens.font(gpui::FontWeight::BOLD))
                         .text_color(tokens.text_muted)
-                        .child("Perfil de argumentos JVM"),
+                        .child(i18n::t("settings.minecraft.perf.jvmPresetsTitle")),
                 )
                 .child(
                     div()
@@ -873,22 +898,16 @@ fn ram_selector(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                         .text_size(px(11.52))
                         .line_height(px(16.7))
                         .text_color(tokens.text_muted)
-                        .child("Aplica banderas de recolección de basura sin tocar la RAM. Los argumentos de cada instancia se siguen añadiendo después."),
+                        .child(i18n::t("settings.minecraft.perf.jvmPresetsHint")),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .children(preset_cards),
-                )
+                .child(div().flex().flex_col().gap(px(8.0)).children(preset_cards))
                 .when(active_preset == "custom", |this| {
                     this.child(
                         div()
                             .mt(px(8.0))
                             .text_size(px(11.52))
                             .text_color(tokens.text_muted)
-                            .child("Argumentos personalizados. Edítalos en Java → Avanzado."),
+                            .child(i18n::t("settings.minecraft.perf.jvmCustom")),
                     )
                 }),
         )
@@ -914,45 +933,47 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 state,
                 0,
                 "icons/nav/sliders.svg",
-                "General",
+                i18n::t("settings.launcher.generalTitle"),
                 state.sections[0],
                 handlers,
-                || div()
-                    .flex()
-                    .flex_col()
-                    .child(select_control(state.language.clone()))
-                    .child(checkbox_row(
-                        tokens,
-                        state,
-                        handlers,
-                        "discord_presence",
-                        "Presencia de Discord",
-                        true,
-                    ))
-                    .child(checkbox_row(
-                        tokens,
-                        state,
-                        handlers,
-                        "hide_on_launch",
-                        "Ocultar el launcher al jugar",
-                        false,
-                    ))
-                    .child(checkbox_row(
-                        tokens,
-                        state,
-                        handlers,
-                        "open_console_on_launch",
-                        "Abrir la consola al iniciar instancias",
-                        false,
-                    ))
-                    .into_any_element(),
+                || {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(select_control(state.language.clone()))
+                        .child(checkbox_row(
+                            tokens,
+                            state,
+                            handlers,
+                            "discord_presence",
+                            i18n::t("settings.launcher.discordPresence"),
+                            true,
+                        ))
+                        .child(checkbox_row(
+                            tokens,
+                            state,
+                            handlers,
+                            "hide_on_launch",
+                            i18n::t("settings.launcher.hideOnLaunch"),
+                            false,
+                        ))
+                        .child(checkbox_row(
+                            tokens,
+                            state,
+                            handlers,
+                            "open_console_on_launch",
+                            i18n::t("settings.launcher.openConsoleOnLaunch"),
+                            false,
+                        ))
+                        .into_any_element()
+                },
             ),
             accordion(
                 tokens,
                 state,
                 1,
                 "icons/instance/database.svg",
-                "Almacenamiento",
+                i18n::t("settings.storage.title"),
                 state.sections[1],
                 handlers,
                 || settings_storage::render(tokens, &state.storage, &handlers.storage),
@@ -962,7 +983,7 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 state,
                 2,
                 "icons/nav/pencil.svg",
-                "Temas",
+                i18n::t("settings.launcher.themes"),
                 state.sections[2],
                 handlers,
                 || {
@@ -979,32 +1000,31 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 state,
                 4,
                 "icons/ui/download.svg",
-                "Actualizaciones",
+                i18n::t("settings.launcher.updatesTitle"),
                 state.sections[4],
                 handlers,
-                || div()
-                    .flex()
-                    .flex_col()
-                    .child(checkbox_row(
-                        tokens,
-                        state,
-                        handlers,
-                        "auto_updates",
-                        "Buscar actualizaciones al iniciar",
-                        true,
-                    ))
-                    .child(hint(
-                        tokens,
-                        "Mantén el launcher actualizado para recibir las últimas mejoras.",
-                    ))
-                    .into_any_element(),
+                || {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(checkbox_row(
+                            tokens,
+                            state,
+                            handlers,
+                            "auto_updates",
+                            i18n::t("settings.launcher.autoUpdates"),
+                            true,
+                        ))
+                        .child(hint(tokens, &i18n::t("settings.launcher.autoUpdatesHint")))
+                        .into_any_element()
+                },
             ),
             accordion(
                 tokens,
                 state,
                 5,
                 "icons/brand/cubic.svg",
-                "Sobre Nosotros",
+                i18n::t("settings.about.title"),
                 state.sections[5],
                 handlers,
                 || about_content(tokens),
@@ -1036,7 +1056,7 @@ fn about_content(tokens: &Tokens) -> AnyElement {
                 .max_w(px(280.0))
                 .text_size(px(11.2))
                 .text_color(tokens.text_secondary)
-                .child("CubicLauncher es un lanzador de código abierto, libre y hecho por voluntarios."),
+                .child(i18n::t("settings.about.description")),
         )
         .child(
             div()
@@ -1103,7 +1123,7 @@ fn about_content(tokens: &Tokens) -> AnyElement {
                 .text_size(px(10.4))
                 .text_color(tokens.text_muted)
                 .opacity(0.7)
-                .child("hecho por")
+                .child(i18n::t("settings.about.creditMadeBy"))
                 .child(
                     div()
                         .id("about-notstaff")
@@ -1116,7 +1136,7 @@ fn about_content(tokens: &Tokens) -> AnyElement {
                         .hover(|style| style.opacity(0.8))
                         .child("Notstaff"),
                 )
-                .child("y")
+                .child(i18n::t("settings.about.creditAnd"))
                 .child(
                     div()
                         .id("about-santi")
@@ -1129,14 +1149,14 @@ fn about_content(tokens: &Tokens) -> AnyElement {
                         .hover(|style| style.opacity(0.8))
                         .child("Santiagolxx"),
                 )
-                .child("(mitkomm)"),
+                .child(i18n::t("settings.about.creditSuffix")),
         )
         .child(
             div()
                 .max_w(px(280.0))
                 .text_size(px(10.4))
                 .text_color(tokens.text_muted)
-                .child("Si distribuís una versión modificada, incluí un enlace a este repositorio y el crédito a CubicLauncher."),
+                .child(i18n::t("settings.about.forkNotice")),
         )
         .into_any_element()
 }
@@ -1154,7 +1174,7 @@ fn minecraft_tab(
                 state,
                 6,
                 "icons/instance/database.svg",
-                "Rendimiento (RAM)",
+                i18n::t("settings.minecraft.perfTitle"),
                 state.sections[6],
                 handlers,
                 || ram_selector(tokens, state, handlers),
@@ -1164,23 +1184,46 @@ fn minecraft_tab(
                 state,
                 7,
                 "icons/instance/check-square.svg",
-                "Opciones de Minecraft",
+                i18n::t("settings.minecraft.optionsTitle"),
                 state.sections[7],
                 handlers,
-                || div()
-                    .flex()
-                    .flex_col()
-                    .child(checkbox_row(tokens, state, handlers, "show_snapshots", "Mostrar versiones Snapshots", false))
-                    .child(checkbox_row(tokens, state, handlers, "show_alpha", "Mostrar versiones Alpha", false))
-                    .child(checkbox_row(tokens, state, handlers, "show_unstable_loaders", "Mostrar versiones inestables de los loaders", false))
-                    .into_any_element(),
+                || {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(checkbox_row(
+                            tokens,
+                            state,
+                            handlers,
+                            "show_snapshots",
+                            i18n::t("settings.minecraft.showSnapshots"),
+                            false,
+                        ))
+                        .child(checkbox_row(
+                            tokens,
+                            state,
+                            handlers,
+                            "show_alpha",
+                            i18n::t("settings.minecraft.showAlpha"),
+                            false,
+                        ))
+                        .child(checkbox_row(
+                            tokens,
+                            state,
+                            handlers,
+                            "show_unstable_loaders",
+                            i18n::t("settings.minecraft.showUnstableLoaders"),
+                            false,
+                        ))
+                        .into_any_element()
+                },
             ),
             accordion(
                 tokens,
                 state,
                 8,
                 "icons/ui/download.svg",
-                "Proveedor de descargas",
+                i18n::t("settings.minecraft.downloadProviderTitle"),
                 state.sections[8],
                 handlers,
                 || {
@@ -1196,74 +1239,86 @@ fn minecraft_tab(
                 state,
                 9,
                 "icons/instance/terminal.svg",
-                "Opciones de Consola",
+                i18n::t("settings.minecraft.consoleTitle"),
                 state.sections[9],
                 handlers,
-                || div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .mb(px(12.0))
-                            .flex_shrink_0()
-                            .child(
-                                div()
-                                    .text_size(px(12.8))
-                                    .text_color(tokens.text_secondary)
-                                    .child("Límite del historial"),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .max_w(px(180.0))
-                                    .w_full()
-                                    .px(px(10.0))
-                                    .py(px(6.0))
-                                    .rounded(tokens.radius_sm)
-                                    .border_1()
-                                    .border_color(tokens.border)
-                                    .bg(tokens.bg_input)
-                                    .shadow(vec![tokens.shadow_inset.to_box_shadow()])
-                                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .child(state.console_limit.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(13.6))
-                                            .font(tokens.font(gpui::FontWeight(600.0)))
-                                            .text_color(tokens.text_muted)
-                                            .child("/"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(13.6))
-                                            .font(tokens.font(gpui::FontWeight(600.0)))
-                                            .text_color(tokens.text_muted)
-                                            .child("5000"),
-                                    ),
-                            ),
-                    )
-                    .child(checkbox_row(tokens, state, handlers, "console_show_level_tags", "Mostrar etiquetas de nivel", true))
-                    .child(hint(tokens, "Máximo de líneas que se conservarán en la consola de cada instancia (100-5000)."))
-                    .into_any_element(),
+                || {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .mb(px(12.0))
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .text_size(px(12.8))
+                                        .text_color(tokens.text_secondary)
+                                        .child(i18n::t("settings.minecraft.consoleHistoryLimit")),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .max_w(px(180.0))
+                                        .w_full()
+                                        .px(px(10.0))
+                                        .py(px(6.0))
+                                        .rounded(tokens.radius_sm)
+                                        .border_1()
+                                        .border_color(tokens.border)
+                                        .bg(tokens.bg_input)
+                                        .shadow(vec![tokens.shadow_inset.to_box_shadow()])
+                                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .child(state.console_limit.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(13.6))
+                                                .font(tokens.font(gpui::FontWeight(600.0)))
+                                                .text_color(tokens.text_muted)
+                                                .child("/"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(13.6))
+                                                .font(tokens.font(gpui::FontWeight(600.0)))
+                                                .text_color(tokens.text_muted)
+                                                .child("5000"),
+                                        ),
+                                ),
+                        )
+                        .child(checkbox_row(
+                            tokens,
+                            state,
+                            handlers,
+                            "console_show_level_tags",
+                            i18n::t("settings.minecraft.consoleShowLevelTags"),
+                            true,
+                        ))
+                        .child(hint(
+                            tokens,
+                            &i18n::t("settings.minecraft.consoleHistoryHint"),
+                        ))
+                        .into_any_element()
+                },
             ),
             accordion(
                 tokens,
                 state,
                 10,
                 "icons/instance/check-square.svg",
-                "Perfiles de options.txt",
+                i18n::t("optionsProfiles.title"),
                 state.sections[10],
                 handlers,
                 || settings_options::render(tokens, &state.options, &handlers.options),
@@ -1300,21 +1355,21 @@ fn interface_settings_content(
         .into_iter()
         .map(|density| {
             let label = match density {
-                "compact" => "Compacta",
-                "comfortable" => "Cómoda",
-                _ => "Del tema",
+                "compact" => i18n::t("settings.interface.densities.compact"),
+                "comfortable" => i18n::t("settings.interface.densities.comfortable"),
+                _ => i18n::t("settings.interface.densities.theme"),
             };
             SegmentedOption::new(density, label)
         })
         .collect();
-    let field_label = |label: &'static str| {
+    let field_label = |label: String| {
         div()
             .mb(px(8.0))
             .text_size(px(11.2))
             .text_color(tokens.text_secondary)
             .child(label)
     };
-    let field_hint = |hint: &'static str| {
+    let field_hint = |hint: String| {
         div()
             .mt(px(6.0))
             .text_size(px(10.5))
@@ -1334,7 +1389,7 @@ fn interface_settings_content(
                 .flex()
                 .flex_col()
                 .min_w(px(0.0))
-                .child(field_label("Escala de interfaz"))
+                .child(field_label(i18n::t("settings.interface.scale")))
                 .child(
                     SegmentedControl::new(
                         "interface-scale",
@@ -1346,16 +1401,14 @@ fn interface_settings_content(
                     })
                     .render(tokens),
                 )
-                .child(field_hint(
-                    "Cambia el tamaño de toda la ventana. 100 % es el tamaño original.",
-                )),
+                .child(field_hint(i18n::t("settings.interface.scaleHint"))),
         )
         .child(
             div()
                 .flex()
                 .flex_col()
                 .min_w(px(0.0))
-                .child(field_label("Densidad"))
+                .child(field_label(i18n::t("settings.interface.density")))
                 .child(
                     SegmentedControl::new(
                         "interface-density",
@@ -1367,27 +1420,21 @@ fn interface_settings_content(
                     })
                     .render(tokens),
                 )
-                .child(field_hint(
-                    "Separación entre tarjetas, listas y opciones, sin alterar su tamaño ni la tipografía.",
-                )),
+                .child(field_hint(i18n::t("settings.interface.densityHint"))),
         )
         .child(
             div()
                 .flex()
                 .flex_col()
                 .min_w(px(0.0))
-                .child(field_label("Fuente"))
+                .child(field_label(i18n::t("settings.interface.font")))
                 .child(
                     div()
                         .w_full()
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                            cx.stop_propagation()
-                        })
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(state.font_select.clone()),
                 )
-                .child(field_hint(
-                    "Tipografía de toda la interfaz. «Del tema» usa la que define el tema activo.",
-                )),
+                .child(field_hint(i18n::t("settings.interface.fontHint"))),
         )
         .child(
             div()
@@ -1416,7 +1463,7 @@ fn interface_settings_content(
                             cx.stop_propagation();
                             reset(window, cx);
                         })
-                        .child("Restablecer interfaz"),
+                        .child(i18n::t("settings.interface.reset")),
                 ),
         )
         .into_any_element()
@@ -1434,7 +1481,7 @@ fn personalize_tab(
             state,
             11,
             "icons/ui/interface.svg",
-            "Interfaz",
+            i18n::t("settings.interface.title"),
             state.sections[11],
             handlers,
             || interface_settings_content(tokens, state, handlers),
@@ -1452,7 +1499,7 @@ fn advanced_content(
             .mb(px(8.0))
             .text_size(px(11.2))
             .text_color(tokens.text_secondary)
-            .child("Variables de Entorno"),
+            .child(i18n::t("settings.java.envVars")),
     );
     for (id, key_input, value_input) in state.env_rows.iter() {
         let id = *id;
@@ -1530,7 +1577,7 @@ fn advanced_content(
             .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
                 on_add(window, cx)
             })
-            .child("+ Añadir"),
+            .child(format!("+ {}", i18n::t("settings.java.envVarsAdd"))),
     );
 
     div()
@@ -1541,7 +1588,7 @@ fn advanced_content(
                 .mb(px(6.0))
                 .text_size(px(11.2))
                 .text_color(tokens.text_secondary)
-                .child("Argumentos JVM"),
+                .child(i18n::t("settings.java.jvmArgs")),
         )
         .child(
             div()
@@ -1579,7 +1626,7 @@ fn jre_card(
     let managed_handler = handlers.on_jre_managed.clone();
     let external_handler = handlers.on_jre_managed.clone();
     let toggle_button = move |id: (&'static str, usize),
-                              label: &'static str,
+                              label: SharedString,
                               active: bool,
                               handler: Rc<dyn Fn(u8, bool, &mut Window, &mut App)>,
                               value: bool| {
@@ -1637,14 +1684,14 @@ fn jre_card(
                 .gap(px(4.0))
                 .child(toggle_button(
                     ("jre-managed", version_index),
-                    "Administrado",
+                    i18n::t("settings.java.managed").into(),
                     managed,
                     managed_handler,
                     true,
                 ))
                 .child(toggle_button(
                     ("jre-external", version_index),
-                    "Externo",
+                    i18n::t("settings.java.external").into(),
                     !managed,
                     external_handler,
                     false,
@@ -1659,12 +1706,17 @@ fn jre_card(
                 .child("...")
                 .into_any_element(),
             Some(status) if status.installed => {
-                let mut version_text = format!(
-                    "Versión instalada: {}",
-                    status.java_version.as_deref().unwrap_or("?")
+                let mut version_text = i18n::t_params(
+                    "settings.java.installedVersion",
+                    &[("version", status.java_version.as_deref().unwrap_or("?"))],
                 );
                 if let Some(vendor_id) = status.vendor.as_deref() {
-                    version_text.push_str(&format!(" · Proveedor: {}", vendor_label(vendor_id)));
+                    let vendor_name = vendor_label(vendor_id);
+                    version_text.push_str(" · ");
+                    version_text.push_str(&i18n::t_params(
+                        "settings.java.installedVendor",
+                        &[("vendor", &vendor_name)],
+                    ));
                 }
                 let uninstalling = state.action == Some(JreAction::Uninstalling);
                 let uninstall_handler = handlers.on_jre_uninstall.clone();
@@ -1698,9 +1750,11 @@ fn jre_card(
                             ("jre-spinner-uninstall", version_index),
                             tokens.error,
                         ))
-                        .child("Desinstalando...")
+                        .child(i18n::t("settings.java.uninstalling"))
                     })
-                    .when(!uninstalling, |this| this.child("Desinstalar"));
+                    .when(!uninstalling, |this| {
+                        this.child(i18n::t("settings.java.uninstall"))
+                    });
 
                 let vendor_mismatch = vendor != "auto"
                     && status
@@ -1733,7 +1787,7 @@ fn jre_card(
                                 .mt(px(6.0))
                                 .text_size(px(12.0))
                                 .text_color(tokens.error)
-                                .child("Afectado por CVE-2026-114938. Desinstala y vuelve a instalar para obtener un build corregido."),
+                                .child(i18n::t("settings.java.java4shellWarning")),
                         )
                     })
                     .when(vendor_mismatch, |this| {
@@ -1742,10 +1796,13 @@ fn jre_card(
                                 .mt(px(6.0))
                                 .text_size(px(12.0))
                                 .text_color(tokens.text_muted)
-                                .child(format!(
-                                    "Desinstala y vuelve a instalar para usar {}.",
-                                    vendor_label(vendor)
-                                )),
+                                .child({
+                                    let vendor_name = vendor_label(vendor);
+                                    i18n::t_params(
+                                        "settings.java.providerMismatch",
+                                        &[("vendor", &vendor_name)],
+                                    )
+                                }),
                         )
                     })
                     .into_any_element()
@@ -1781,9 +1838,11 @@ fn jre_card(
                             ("jre-spinner-install", version_index),
                             tokens.accent_text,
                         ))
-                        .child("Instalando...")
+                        .child(i18n::t("settings.java.installing"))
                     })
-                    .when(!installing, |this| this.child("Instalar"));
+                    .when(!installing, |this| {
+                        this.child(i18n::t("settings.java.install"))
+                    });
                 div()
                     .flex()
                     .items_center()
@@ -1795,7 +1854,7 @@ fn jre_card(
                             .min_w(px(0.0))
                             .text_size(px(12.8))
                             .text_color(tokens.text_secondary)
-                            .child("No instalado"),
+                            .child(i18n::t("settings.java.notInstalled")),
                     )
                     .child(install_button)
                     .into_any_element()
@@ -1824,7 +1883,10 @@ fn jre_card(
                     .mb(px(6.0))
                     .text_size(px(12.8))
                     .text_color(tokens.text_secondary)
-                    .child(format!("Ruta de Java {version}")),
+                    .child(i18n::t_params(
+                        "settings.java.javaPath",
+                        &[("version", &version.to_string())],
+                    )),
             )
             .child(state.path.clone())
             .into_any_element()
@@ -1873,18 +1935,16 @@ fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers)
                 state,
                 13,
                 "icons/instance/terminal.svg",
-                "Entornos Java (Runtimes)",
+                i18n::t("settings.java.runtimesTitle"),
                 state.sections[13],
                 handlers,
-                || div()
-                    .flex()
-                    .flex_col()
-                    .children(cards)
-                    .child(
-                        div()
-                            .mt(px(12.0))
-                            .flex_shrink_0()
-                            .child(
+                || {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .children(cards)
+                        .child(
+                            div().mt(px(12.0)).flex_shrink_0().child(
                                 div()
                                     .id("jre-detect")
                                     .flex()
@@ -1897,9 +1957,7 @@ fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers)
                                     .text_size(px(11.2))
                                     .font(tokens.font(gpui::FontWeight(600.0)))
                                     .text_color(tokens.text_secondary)
-                                    .when(detecting, |this| {
-                                        this.opacity(0.5).cursor_not_allowed()
-                                    })
+                                    .when(detecting, |this| this.opacity(0.5).cursor_not_allowed())
                                     .when(!detecting, |this| {
                                         this.cursor_pointer()
                                             .hover(|style| {
@@ -1915,40 +1973,41 @@ fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers)
                                                 },
                                             )
                                     })
-                                    .child("Detectar Rutas"),
+                                    .child(i18n::t("settings.java.detectPathsBtn")),
                             ),
-                    )
-                    .child(
-                        div()
-                            .mt(px(12.0))
-                            .w_full()
-                            .text_center()
-                            .text_size(px(11.2))
-                            .text_color(tokens.text_muted)
-                            .opacity(0.7)
-                            .child("Runtimes de Java proporcionados por Azul, Eclipse Temurin, BellSoft y GraalVM mediante foojay."),
-                    )
-                    .child(
-                        div()
-                            .mt(px(8.0))
-                            .text_size(px(12.0))
-                            .text_color(tokens.text_secondary)
-                            .cursor_pointer()
-                            .hover(|style| style.text_color(tokens.text_primary))
-                            .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
-                                cx.stop_propagation();
-                                open_url("https://www.cubiclauncher.org/docs/java");
-                            })
-                            .child("No sabes que es Java? Revisa nuestra documentacion en https://cubiclauncher.org/docs/java"),
-                    )
-                    .into_any_element(),
+                        )
+                        .child(
+                            div()
+                                .mt(px(12.0))
+                                .w_full()
+                                .text_center()
+                                .text_size(px(11.2))
+                                .text_color(tokens.text_muted)
+                                .opacity(0.7)
+                                .child(i18n::t("settings.java.providersCredit")),
+                        )
+                        .child(
+                            div()
+                                .mt(px(8.0))
+                                .text_size(px(12.0))
+                                .text_color(tokens.text_secondary)
+                                .cursor_pointer()
+                                .hover(|style| style.text_color(tokens.text_primary))
+                                .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
+                                    cx.stop_propagation();
+                                    open_url("https://www.cubiclauncher.org/docs/java");
+                                })
+                                .child(i18n::t("settings.launcher.javaSpan")),
+                        )
+                        .into_any_element()
+                },
             ),
             accordion(
                 tokens,
                 state,
                 14,
                 "icons/nav/settings.svg",
-                "Avanzado",
+                i18n::t("settings.advanced"),
                 state.sections[14],
                 handlers,
                 || advanced_content(tokens, state, handlers),
@@ -2050,13 +2109,13 @@ impl SettingsView {
                 "settings-theme",
                 theme_value,
                 vec![
-                    SelectOption::new("dark", "Oscuro"),
-                    SelectOption::new("light", "Claro"),
-                    SelectOption::new("lima", "Lima"),
-                    SelectOption::new("navidad", "Navidad"),
+                    SelectOption::new("dark", i18n::t("themes.builtin.dark")),
+                    SelectOption::new("light", i18n::t("themes.builtin.light")),
+                    SelectOption::new("lima", i18n::t("themes.builtin.lima")),
+                    SelectOption::new("navidad", i18n::t("themes.builtin.navidad")),
                 ],
             )
-            .label("Tema")
+            .label(i18n::t("settings.launcher.themeLabel"))
             .on_change(|value, _window, _cx| {
                 save_setting_value("theme", serde_json::Value::String(value.to_string()));
             })
@@ -2069,13 +2128,19 @@ impl SettingsView {
                 "settings-download-provider",
                 provider_value,
                 vec![
-                    SelectOption::new("official", "Oficial (Mojang)")
-                        .subtitle("Servidores oficiales. Recomendado fuera de China."),
-                    SelectOption::new("bmclapi", "BMCLAPI (China)")
-                        .subtitle("Espejo para jugadores en China con descargas lentas."),
+                    SelectOption::new(
+                        "official",
+                        i18n::t("settings.minecraft.downloadProviderOfficial"),
+                    )
+                    .subtitle(i18n::t("settings.minecraft.downloadProviderOfficialHint")),
+                    SelectOption::new(
+                        "bmclapi",
+                        i18n::t("settings.minecraft.downloadProviderBmclapi"),
+                    )
+                    .subtitle(i18n::t("settings.minecraft.downloadProviderBmclapiHint")),
                 ],
             )
-            .label("Servidor de descargas")
+            .label(i18n::t("settings.minecraft.downloadProviderLabel"))
             .compact(true)
             .on_change(|value, _window, _cx| {
                 aqua::set_download_provider(aqua::DownloadProvider::from_id(value.as_ref()));
@@ -2219,7 +2284,7 @@ impl SettingsView {
                     cx,
                     tokens.clone(),
                     SharedString::from(format!("settings-jre-path-{version}")),
-                    "Ruta de Java",
+                    i18n::t("settings.java.javaPathPlaceholder"),
                     path_value,
                 )
                 .on_change(move |value, _window, _cx| {
@@ -2236,7 +2301,7 @@ impl SettingsView {
                     vendor_value,
                     jre_vendor_options(&default_vendors),
                 )
-                .label("Proveedor de Java")
+                .label(i18n::t("settings.java.provider"))
                 .compact(true)
                 .on_change(move |value, _window, _cx| {
                     let value = value.to_string();
@@ -2259,7 +2324,10 @@ impl SettingsView {
         let interface_prefs = Rc::new(RefCell::new(InterfacePreferences::from_document(doc)));
         let initial_font = interface_prefs.borrow().font.clone();
         let font_options = {
-            let mut options = vec![SelectOption::new(FONT_THEME, "Del tema")];
+            let mut options = vec![SelectOption::new(
+                FONT_THEME,
+                i18n::t("settings.interface.fonts.theme"),
+            )];
             for family in PROJECT_FONTS {
                 options.push(SelectOption::new(family, family));
             }
@@ -2275,7 +2343,7 @@ impl SettingsView {
                 initial_font,
                 font_options,
             )
-            .label("Fuente")
+            .label(i18n::t("settings.interface.font"))
             .trigger_font_size(px(11.9))
             .on_change(move |value, _window, cx| {
                 font_prefs.borrow_mut().font = value.to_string();
@@ -2412,15 +2480,82 @@ impl SettingsView {
     }
 
     pub fn refresh_language_options(&mut self, cx: &mut gpui::Context<Self>) {
-        let options = i18n::language_options()
+        let language_options = i18n::language_options()
             .into_iter()
             .map(|(value, label)| SelectOption::new(value, label))
             .collect();
         let current = i18n::current_language();
         self.state.language.update(cx, |select, cx| {
-            select.set_options(options, cx);
+            select.set_label(i18n::t("settings.launcher.language"), cx);
+            select.set_options(language_options, cx);
             select.set_value(current, cx);
         });
+        let provider_options = vec![
+            SelectOption::new(
+                "official",
+                i18n::t("settings.minecraft.downloadProviderOfficial"),
+            )
+            .subtitle(i18n::t("settings.minecraft.downloadProviderOfficialHint")),
+            SelectOption::new(
+                "bmclapi",
+                i18n::t("settings.minecraft.downloadProviderBmclapi"),
+            )
+            .subtitle(i18n::t("settings.minecraft.downloadProviderBmclapiHint")),
+        ];
+        self.state.provider.update(cx, |select, cx| {
+            select.set_label(i18n::t("settings.minecraft.downloadProviderLabel"), cx);
+            select.set_options(provider_options, cx);
+        });
+        let theme_options = vec![
+            SelectOption::new("dark", i18n::t("themes.builtin.dark")),
+            SelectOption::new("light", i18n::t("themes.builtin.light")),
+            SelectOption::new("lima", i18n::t("themes.builtin.lima")),
+            SelectOption::new("navidad", i18n::t("themes.builtin.navidad")),
+        ];
+        self.state.theme.update(cx, |select, cx| {
+            select.set_label(i18n::t("settings.launcher.themeLabel"), cx);
+            select.set_options(theme_options, cx);
+        });
+        let mut font_options = vec![SelectOption::new(
+            FONT_THEME,
+            i18n::t("settings.interface.fonts.theme"),
+        )];
+        for family in PROJECT_FONTS {
+            font_options.push(SelectOption::new(family, family));
+        }
+        let font_label = i18n::t("settings.interface.font");
+        self.state.font_select.update(cx, |select, cx| {
+            select.set_label(font_label, cx);
+            select.set_options(font_options, cx);
+        });
+        let provider_label = i18n::t("settings.java.provider");
+        let path_placeholder = i18n::t("settings.java.javaPathPlaceholder");
+        for card in self.state.jre_cards.values() {
+            let vendors = self
+                .state
+                .jre_available_vendors
+                .get(&card.version)
+                .cloned()
+                .unwrap_or_default();
+            card.vendor.update(cx, |select, cx| {
+                select.set_label(provider_label.clone(), cx);
+                select.set_options(jre_vendor_options(&vendors), cx);
+            });
+            card.path.update(cx, |input, cx| {
+                input.set_placeholder(path_placeholder.clone(), cx);
+            });
+        }
+        let env_key_placeholder = i18n::t("settings.java.envVarKeyPlaceholder");
+        let env_value_placeholder = i18n::t("settings.java.envVarValuePlaceholder");
+        for (_, key_input, value_input) in &self.state.env_rows {
+            key_input.update(cx, |input, cx| {
+                input.set_placeholder(env_key_placeholder.clone(), cx);
+            });
+            value_input.update(cx, |input, cx| {
+                input.set_placeholder(env_value_placeholder.clone(), cx);
+            });
+        }
+        settings_options::refresh_language(&self.state.options.entities, cx);
         cx.notify();
     }
 
@@ -2633,8 +2768,7 @@ impl SettingsView {
             id: None,
             name: preset
                 .map(minecraft_options::preset_name)
-                .unwrap_or("")
-                .to_string(),
+                .unwrap_or_default(),
             content: minecraft_options::preset_content(preset_id),
             mode: "visual",
         };
@@ -2780,7 +2914,7 @@ impl SettingsView {
         };
         let name = editor.name.trim().to_string();
         if name.is_empty() {
-            self.state.options.error = "El nombre no puede estar vacío".to_string();
+            self.state.options.error = i18n::t("optionsProfiles.nameRequired");
             self.state.options.notice.clear();
             cx.notify();
             return;
@@ -2791,9 +2925,9 @@ impl SettingsView {
         cx.notify();
         let handle = tasks::spawn_blocking(move || match editor.id {
             Some(id) => options_profiles::update_options_profile(&id, &name, &editor.content)
-                .map(|_| "Perfil actualizado"),
+                .map(|_| "optionsProfiles.updated"),
             None => options_profiles::create_options_profile(&name, &editor.content)
-                .map(|_| "Perfil creado"),
+                .map(|_| "optionsProfiles.created"),
         });
         cx.spawn(async move |this, cx| {
             let result = handle.await.unwrap_or_else(|error| Err(error.to_string()));
@@ -2802,7 +2936,7 @@ impl SettingsView {
                 match result {
                     Ok(message) => {
                         view.state.options.editing = None;
-                        view.state.options.notice = message.to_string();
+                        view.state.options.notice = i18n::t(message);
                         view.state.options.error.clear();
                         view.refresh_options_profiles(cx);
                     }
@@ -2836,7 +2970,7 @@ impl SettingsView {
         self.state.options.error.clear();
         self.state.options.notice.clear();
         cx.notify();
-        let name = format!("{} (copia)", profile.name);
+        let name = i18n::t_params("optionsProfiles.copyName", &[("name", &profile.name)]);
         let content = profile.content;
         let handle = tasks::spawn_blocking(move || {
             options_profiles::create_options_profile(&name, &content)
@@ -2847,7 +2981,7 @@ impl SettingsView {
                 view.state.options.busy = false;
                 match result {
                     Ok(_) => {
-                        view.state.options.notice = "Perfil creado".to_string();
+                        view.state.options.notice = i18n::t("optionsProfiles.created");
                         view.state.options.error.clear();
                         view.refresh_options_profiles(cx);
                     }
@@ -2877,13 +3011,14 @@ impl SettingsView {
         else {
             return;
         };
-        let description = format!(
-            "¿Seguro que quieres eliminar el perfil \"{}\"? Esta acción no se puede deshacer.",
-            profile.name
+        let description = i18n::t_params(
+            "optionsProfiles.deleteConfirmDesc",
+            &[("name", &profile.name)],
         );
+        let title = i18n::t("optionsProfiles.deleteConfirmTitle");
         let handle = tasks::spawn_blocking(move || {
             rfd::MessageDialog::new()
-                .set_title("Eliminar perfil")
+                .set_title(title)
                 .set_description(description)
                 .set_level(rfd::MessageLevel::Warning)
                 .set_buttons(rfd::MessageButtons::OkCancel)
@@ -2923,7 +3058,7 @@ impl SettingsView {
                         {
                             view.state.options.editing = None;
                         }
-                        view.state.options.notice = "Perfil eliminado".to_string();
+                        view.state.options.notice = i18n::t("optionsProfiles.deleted");
                         view.state.options.error.clear();
                         view.refresh_options_profiles(cx);
                     }
@@ -2943,9 +3078,10 @@ impl SettingsView {
         if self.state.options.busy {
             return;
         }
-        let handle = tasks::spawn_blocking(|| {
+        let title = i18n::t("optionsProfiles.importFromFile");
+        let handle = tasks::spawn_blocking(move || {
             rfd::FileDialog::new()
-                .set_title("Importar desde archivo")
+                .set_title(title)
                 .add_filter("options.txt", &["txt"])
                 .pick_file()
         });
@@ -2975,7 +3111,7 @@ impl SettingsView {
                 view.state.options.busy = false;
                 match result {
                     Ok(_) => {
-                        view.state.options.notice = "Perfil creado".to_string();
+                        view.state.options.notice = i18n::t("optionsProfiles.created");
                         view.state.options.error.clear();
                         view.refresh_options_profiles(cx);
                     }
@@ -3083,11 +3219,9 @@ impl SettingsView {
         if self.state.storage.instances_moving {
             return;
         }
-        let handle = tasks::spawn_blocking(|| {
-            rfd::FileDialog::new()
-                .set_title("Elige la carpeta de instancias")
-                .pick_folder()
-        });
+        let title = i18n::t("settings.storage.pickTitle");
+        let handle =
+            tasks::spawn_blocking(move || rfd::FileDialog::new().set_title(title).pick_folder());
         cx.spawn(async move |this, cx| {
             let picked = handle.await.ok().flatten();
             if let Some(path) = picked {
@@ -3145,9 +3279,12 @@ impl SettingsView {
         });
         let on_changed = self.on_instances_dir_changed.clone();
         cx.spawn(async move |this, cx| {
-            let result = handle
-                .await
-                .unwrap_or_else(|error| Err(format!("La tarea de traslado falló: {error}")));
+            let result = handle.await.unwrap_or_else(|error| {
+                Err(i18n::t_params(
+                    "settings.storage.moveTaskFailed",
+                    &[("error", &error.to_string())],
+                ))
+            });
             let changed = result.is_ok();
             this.update(cx, |view, cx| {
                 if view.state.storage.move_gen != token {
@@ -3184,13 +3321,11 @@ impl SettingsView {
         }
         let handle = tasks::spawn_blocking(|| {
             let path = rfd::FileDialog::new()
-                .set_title("Elige la carpeta compartida")
+                .set_title(i18n::t("settings.storage.sharedPickTitle"))
                 .pick_folder()?;
             let confirmed = rfd::MessageDialog::new()
-                .set_title("¿Cambiar la carpeta compartida?")
-                .set_description(
-                    "Se borrará todo lo que haya en la carpeta nueva. Los archivos actuales no se copiarán.",
-                )
+                .set_title(i18n::t("settings.storage.sharedChangeTitle"))
+                .set_description(i18n::t("settings.storage.sharedChangeDesc"))
                 .set_level(rfd::MessageLevel::Warning)
                 .set_buttons(rfd::MessageButtons::OkCancel)
                 .show()
@@ -3216,13 +3351,14 @@ impl SettingsView {
         let Some(info) = self.state.storage.shared_info.as_ref() else {
             return;
         };
-        let description = format!(
-            "Se borrarán {}. Minecraft los descargará de nuevo cuando hagan falta.",
-            usage_label(info.total)
+        let description = i18n::t_params(
+            "settings.storage.sharedPurgeDesc",
+            &[("usage", &usage_label(info.total))],
         );
+        let title = i18n::t("settings.storage.sharedPurgeTitle");
         let handle = tasks::spawn_blocking(move || {
             rfd::MessageDialog::new()
-                .set_title("¿Borrar los archivos compartidos?")
+                .set_title(title)
                 .set_description(description)
                 .set_level(rfd::MessageLevel::Warning)
                 .set_buttons(rfd::MessageButtons::OkCancel)
@@ -3257,26 +3393,27 @@ impl SettingsView {
             SharedOp::Purge => storage::purge_shared_dir(),
         });
         cx.spawn(async move |this, cx| {
-            let result = handle
-                .await
-                .unwrap_or_else(|error| Err(format!("La tarea de purga falló: {error}")));
+            let result = handle.await.unwrap_or_else(|error| {
+                Err(i18n::t_params(
+                    "settings.storage.purgeTaskFailed",
+                    &[("error", &error.to_string())],
+                ))
+            });
             this.update(cx, |view, cx| {
                 let storage = &mut view.state.storage;
                 storage.shared_busy = false;
                 match result {
                     Ok(usage) => {
                         storage.shared_error.clear();
+                        let size = format_bytes(usage.bytes);
+                        let files = files_label(usage.files);
                         storage.shared_result = if is_purge {
-                            format!(
-                                "{} liberados ({})",
-                                format_bytes(usage.bytes),
-                                files_label(usage.files)
+                            i18n::t_params(
+                                "settings.storage.sharedPurged",
+                                &[("size", &size), ("files", &files)],
                             )
                         } else {
-                            format!(
-                                "Carpeta actualizada. Se borraron {}.",
-                                format_bytes(usage.bytes)
-                            )
+                            i18n::t_params("settings.storage.sharedUpdated", &[("size", &size)])
                         };
                     }
                     Err(error) => {
@@ -3299,13 +3436,14 @@ impl SettingsView {
         let Some(info) = self.state.storage.cache_info.as_ref() else {
             return;
         };
-        let description = format!(
-            "Se borrarán {}. El launcher los descargará de nuevo cuando los necesite.",
-            usage_label(info.total)
+        let description = i18n::t_params(
+            "settings.storage.cachePurgeDesc",
+            &[("usage", &usage_label(info.total))],
         );
+        let title = i18n::t("settings.storage.cachePurgeTitle");
         let handle = tasks::spawn_blocking(move || {
             rfd::MessageDialog::new()
-                .set_title("¿Borrar la caché del launcher?")
+                .set_title(title)
                 .set_description(description)
                 .set_level(rfd::MessageLevel::Warning)
                 .set_buttons(rfd::MessageButtons::OkCancel)
@@ -3335,19 +3473,23 @@ impl SettingsView {
         }
         let handle = tasks::spawn_blocking(storage::purge_cache);
         cx.spawn(async move |this, cx| {
-            let result = handle
-                .await
-                .unwrap_or_else(|error| Err(format!("La tarea de purga falló: {error}")));
+            let result = handle.await.unwrap_or_else(|error| {
+                Err(i18n::t_params(
+                    "settings.storage.purgeTaskFailed",
+                    &[("error", &error.to_string())],
+                ))
+            });
             this.update(cx, |view, cx| {
                 let storage = &mut view.state.storage;
                 storage.cache_busy = false;
                 match result {
                     Ok(usage) => {
                         storage.cache_error.clear();
-                        storage.cache_result = format!(
-                            "{} liberados ({})",
-                            format_bytes(usage.bytes),
-                            files_label(usage.files)
+                        let size = format_bytes(usage.bytes);
+                        let files = files_label(usage.files);
+                        storage.cache_result = i18n::t_params(
+                            "settings.storage.cachePurged",
+                            &[("size", &size), ("files", &files)],
                         );
                     }
                     Err(error) => {
@@ -3395,6 +3537,9 @@ impl SettingsView {
                         .filter(|list| !list.is_empty())
                         .cloned()
                         .unwrap_or(defaults);
+                    view.state
+                        .jre_available_vendors
+                        .insert(version, available.clone());
                     let selected = view
                         .state
                         .jre_vendors
