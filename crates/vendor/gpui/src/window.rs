@@ -3560,6 +3560,12 @@ impl Window {
             .render_to_image(&self.rendered_frame.scene)
     }
 
+    /// Renders the most recent frame offscreen and returns it as an image.
+    pub fn capture_scene(&self) -> anyhow::Result<crate::RenderImage> {
+        self.platform_window
+            .capture_scene(&self.rendered_frame.scene)
+    }
+
     /// Borrows the most recently rendered frame's scene, so benchmarks can validate their
     /// output and report batch counts without cloning it.
     #[cfg(feature = "bench-support")]

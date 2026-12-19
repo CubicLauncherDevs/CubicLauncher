@@ -1039,7 +1039,8 @@ impl Render for CubicApp {
             sidebar::context_menu::render(&self.tokens, &target, window.viewport_size(), &handlers)
         });
 
-        let ripple_overlay = self.theme_ripple.as_ref().map(|ripple| {
+        let ripple_overlay = self.theme_ripple.as_ref().and_then(|ripple| {
+            let screenshot = ripple.screenshot.clone()?;
             let viewport = window.viewport_size();
             let width = f32::from(viewport.width);
             let height = f32::from(viewport.height);
@@ -1047,46 +1048,42 @@ impl Render for CubicApp {
             let origin_y = f32::from(ripple.origin.y);
             let dx = origin_x.max(width - origin_x);
             let dy = origin_y.max(height - origin_y);
-            let max_radius = (dx * dx + dy * dy).sqrt() + 2.0;
-            let from = ripple.from;
-            let to = ripple.to;
+            let max_radius = (dx * dx + dy * dy).sqrt() + 4.0;
             let id = ripple.id as usize;
-            div()
+            let build_canvas = move |progress: f32| {
+                let t = progress.clamp(0.0, 1.0);
+                let radius = 8.0 + (max_radius - 8.0) * t;
+                let image = screenshot.clone();
+                gpui::canvas(
+                    |_bounds, _window, _cx| {},
+                    move |bounds, _state: (), window, _cx| {
+                        paint_old_outside_circle(
+                            window, bounds, &image, origin_x, origin_y, radius, width, height,
+                        );
+                    },
+                )
                 .absolute()
                 .top(px(0.0))
                 .left(px(0.0))
                 .size_full()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(origin_y))
-                        .left(px(origin_x))
-                        .w(px(0.0))
-                        .h(px(0.0))
-                        .rounded_full()
-                        .with_animation(
-                            ("theme-ripple-anim", id),
-                            Animation::new(Duration::from_millis(340))
-                                .with_easing(|t| cubic_bezier(t, 0.22, 1.0, 0.36, 1.0)),
-                            move |this, progress| {
-                                let t = progress.clamp(0.0, 1.0);
-                                let radius = max_radius * t;
-                                let color = lerp_hsla(from, to, t);
-                                let opacity = if t < 0.72 {
-                                    0.92
-                                } else {
-                                    ((1.0 - (t - 0.72) / 0.28).clamp(0.0, 1.0)) * 0.92
-                                };
-                                this.left(px(origin_x - radius))
-                                    .top(px(origin_y - radius))
-                                    .w(px(radius * 2.0))
-                                    .h(px(radius * 2.0))
-                                    .bg(color)
-                                    .opacity(opacity)
-                            },
+            };
+            let initial = build_canvas(0.0);
+            Some(
+                div()
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .size_full()
+                    .overflow_hidden()
+                    .child(
+                        initial.with_animation(
+                            ("theme-reveal", id),
+                            Animation::new(Duration::from_millis(super::THEME_RIPPLE_MS))
+                                .with_easing(|t| cubic_bezier(t, 0.4, 0.0, 0.2, 1.0)),
+                            move |_this, progress| build_canvas(progress),
                         ),
-                )
+                    ),
+            )
         });
 
         div()
@@ -1225,18 +1222,78 @@ impl Render for CubicApp {
     }
 }
 
-fn lerp_hsla(from: gpui::Hsla, to: gpui::Hsla, t: f32) -> gpui::Hsla {
-    let mut delta_h = to.h - from.h;
-    if delta_h > 0.5 {
-        delta_h -= 1.0;
-    } else if delta_h < -0.5 {
-        delta_h += 1.0;
+fn paint_old_outside_circle(
+    window: &mut Window,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    image: &std::sync::Arc<gpui::RenderImage>,
+    origin_x: f32,
+    origin_y: f32,
+    radius: f32,
+    width: f32,
+    height: f32,
+) {
+    if width <= 0.0 || height <= 0.0 {
+        return;
     }
-    let h = (from.h + delta_h * t).rem_euclid(1.0);
-    gpui::hsla(
-        h,
-        from.s + (to.s - from.s) * t,
-        from.l + (to.l - from.l) * t,
-        from.a + (to.a - from.a) * t,
-    )
+    let corner = |x: f32, y: f32| (x - origin_x).powi(2) + (y - origin_y).powi(2);
+    let max_corner = corner(0.0, 0.0)
+        .max(corner(width, 0.0))
+        .max(corner(0.0, height))
+        .max(corner(width, height));
+    if radius * radius >= max_corner {
+        return;
+    }
+    let strips = width.ceil().max(1.0) as usize;
+    let strip_width = width / strips as f32;
+    let base_x = f32::from(bounds.origin.x);
+    let base_y = f32::from(bounds.origin.y);
+    for index in 0..strips {
+        let x0 = index as f32 * strip_width;
+        let x1 = (x0 + strip_width).min(width);
+        if x1 <= x0 {
+            continue;
+        }
+        let mid = (x0 + x1) * 0.5 - origin_x;
+        if mid.abs() >= radius {
+            paint_strip(window, bounds, image, base_x + x0, base_y, x1 - x0, height);
+        } else {
+            let half = (radius * radius - mid * mid).max(0.0).sqrt();
+            let top_end = (origin_y - half).clamp(0.0, height);
+            let bottom_start = (origin_y + half).clamp(0.0, height);
+            if top_end > 0.0 {
+                paint_strip(window, bounds, image, base_x + x0, base_y, x1 - x0, top_end);
+            }
+            if bottom_start < height {
+                paint_strip(
+                    window,
+                    bounds,
+                    image,
+                    base_x + x0,
+                    base_y + bottom_start,
+                    x1 - x0,
+                    height - bottom_start,
+                );
+            }
+        }
+    }
+}
+
+fn paint_strip(
+    window: &mut Window,
+    image_bounds: gpui::Bounds<gpui::Pixels>,
+    image: &std::sync::Arc<gpui::RenderImage>,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+) {
+    let dest = gpui::Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(width), px(height)));
+    let _ = window.paint_image(
+        dest,
+        image_bounds,
+        gpui::Corners::default(),
+        image.clone(),
+        0,
+        false,
+    );
 }

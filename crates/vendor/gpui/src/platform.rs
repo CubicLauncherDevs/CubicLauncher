@@ -1552,6 +1552,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn render_to_image(&self, _scene: &Scene) -> Result<RgbaImage> {
         anyhow::bail!("render_to_image not implemented for this platform")
     }
+
+    /// Renders `scene` offscreen using the window renderer and returns the result as a BGRA image.
+    fn capture_scene(&self, _scene: &Scene) -> anyhow::Result<RenderImage> {
+        anyhow::bail!("capture_scene not implemented for this platform")
+    }
 }
 
 /// A renderer for headless windows that can produce real rendered output.

@@ -68,6 +68,12 @@ impl RenderImage {
         }
     }
 
+    /// Create an image from raw BGRA bytes.
+    pub fn from_bgra(width: u32, height: u32, pixels: Vec<u8>) -> Option<Self> {
+        let buffer = image::RgbaImage::from_raw(width, height, pixels)?;
+        Some(Self::new(vec![Frame::new(buffer)]))
+    }
+
     /// Convert this image into a byte slice.
     pub fn as_bytes(&self, frame_index: usize) -> Option<&[u8]> {
         self.data

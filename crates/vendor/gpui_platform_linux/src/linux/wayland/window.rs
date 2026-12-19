@@ -39,6 +39,7 @@ use gpui::{
     AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, ExternalDragPayload,
     FrameRequestSource, GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay,
     PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
+    RenderImage,
     PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size, Tiling, WindowAppearance,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls, WindowDecorations,
     WindowKind, WindowParams, WindowVisibility,
@@ -2283,6 +2284,17 @@ impl PlatformWindow for WaylandWindow {
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {
         self.borrow().renderer.as_ref()?.gpu_specs()
+    }
+
+    fn capture_scene(&self, scene: &Scene) -> anyhow::Result<RenderImage> {
+        let mut state = self.borrow_mut();
+        let renderer = state
+            .renderer
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("renderer unavailable"))?;
+        let (width, height, pixels) = renderer.capture_scene_bgra(scene)?;
+        RenderImage::from_bgra(width, height, pixels)
+            .ok_or_else(|| anyhow::anyhow!("invalid capture dimensions"))
     }
 
     fn play_system_bell(&self) {

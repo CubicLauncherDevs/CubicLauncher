@@ -5,7 +5,8 @@ use crate::linux::X11ClientStatePtr;
 use gpui::{
     AnyWindowHandle, Bounds, Decorations, DevicePixels, ForegroundExecutor, GpuSpecs, Modifiers,
     Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
-    Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, ScaledPixels, Scene, Size,
+    Point, PromptButton, PromptLevel, RenderImage, RequestFrameOptions, ResizeEdge, ScaledPixels,
+    Scene, Size,
     Tiling, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
     WindowDecorations, WindowKind, WindowParams, WindowVisibility, popup::PopupNotSupportedError,
     px,
@@ -2008,6 +2009,17 @@ impl PlatformWindow for X11Window {
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {
         self.0.state.borrow().renderer.as_ref()?.gpu_specs()
+    }
+
+    fn capture_scene(&self, scene: &Scene) -> anyhow::Result<RenderImage> {
+        let mut state = self.0.state.borrow_mut();
+        let renderer = state
+            .renderer
+            .as_mut()
+            .ok_or_else(|| anyhow!("renderer unavailable"))?;
+        let (width, height, pixels) = renderer.capture_scene_bgra(scene)?;
+        RenderImage::from_bgra(width, height, pixels)
+            .ok_or_else(|| anyhow!("invalid capture dimensions"))
     }
 
     fn play_system_bell(&self) {

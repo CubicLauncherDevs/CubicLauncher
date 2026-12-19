@@ -28,10 +28,11 @@ use crate::views::servers::ServersView;
 use crate::views::settings::SettingsView;
 use crate::views::worlds::WorldsView;
 
+const THEME_RIPPLE_MS: u64 = 500;
+
 pub(super) struct ThemeRipple {
     pub origin: gpui::Point<gpui::Pixels>,
-    pub from: gpui::Hsla,
-    pub to: gpui::Hsla,
+    pub screenshot: Option<Arc<gpui::RenderImage>>,
     pub id: u64,
 }
 
@@ -227,11 +228,51 @@ impl CubicApp {
         &mut self,
         id: &str,
         origin: Option<gpui::Point<gpui::Pixels>>,
+        window: Option<&mut gpui::Window>,
         cx: &mut Context<Self>,
     ) {
         self.theme_generation = self.theme_generation.wrapping_add(1);
         let token = self.theme_generation;
-        let old_accent = self.tokens.accent;
+        if let Some(origin) = origin {
+            let screenshot = window.and_then(|window| window.capture_scene().ok().map(Arc::new));
+            self.theme_ripple_id = self.theme_ripple_id.wrapping_add(1);
+            let ripple_id = self.theme_ripple_id;
+            self.theme_ripple = Some(ThemeRipple {
+                origin,
+                screenshot,
+                id: ripple_id,
+            });
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(THEME_RIPPLE_MS + 20))
+                    .await;
+                this.update(cx, |app, cx| {
+                    if app
+                        .theme_ripple
+                        .as_ref()
+                        .is_some_and(|ripple| ripple.id == ripple_id)
+                    {
+                        app.theme_ripple = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        } else {
+            self.theme_ripple = None;
+        }
+        if let Some(cached) = crate::services::theme::cached_theme(id) {
+            self.tokens = crate::theme::install_theme(cached.snapshot);
+            self.background_image = cached.background;
+            self.refresh_appearance(cx);
+            return;
+        }
+        if let Some(snapshot) = crate::services::theme::snapshot_for(id) {
+            self.tokens = crate::theme::install_theme(snapshot);
+            self.background_image = None;
+            self.refresh_appearance(cx);
+        }
         let id = id.to_string();
         let handle = crate::services::tasks::spawn_blocking(move || {
             crate::services::theme::prepare_theme(&id)
@@ -245,33 +286,6 @@ impl CubicApp {
                 if let Some(prepared) = prepared {
                     app.tokens = crate::theme::install_theme(prepared.snapshot);
                     app.background_image = prepared.background;
-                    if let Some(origin) = origin {
-                        app.theme_ripple_id = app.theme_ripple_id.wrapping_add(1);
-                        let ripple_id = app.theme_ripple_id;
-                        app.theme_ripple = Some(ThemeRipple {
-                            origin,
-                            from: old_accent,
-                            to: app.tokens.accent,
-                            id: ripple_id,
-                        });
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor()
-                                .timer(Duration::from_millis(360))
-                                .await;
-                            this.update(cx, |app, cx| {
-                                if app
-                                    .theme_ripple
-                                    .as_ref()
-                                    .is_some_and(|ripple| ripple.id == ripple_id)
-                                {
-                                    app.theme_ripple = None;
-                                    cx.notify();
-                                }
-                            })
-                            .ok();
-                        })
-                        .detach();
-                    }
                     app.refresh_appearance(cx);
                 }
             })

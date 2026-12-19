@@ -1100,9 +1100,11 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             }
                         }));
                         let weak_theme = weak_view.clone();
-                        settings.set_on_theme_change(Rc::new(move |id, origin, _window, cx| {
+                        settings.set_on_theme_change(Rc::new(move |id, origin, window, cx| {
                             if let Some(app) = weak_theme.upgrade() {
-                                app.update(cx, |app, cx| app.apply_theme(&id, Some(origin), cx));
+                                app.update(cx, |app, cx| {
+                                    app.apply_theme(&id, Some(origin), Some(window), cx)
+                                });
                             }
                         }));
                         let weak_language = weak_view.clone();
@@ -1168,6 +1170,12 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                 }
             })
             .detach();
+            crate::services::tasks::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                crate::services::tasks::spawn_blocking(crate::services::theme::warm_cache)
+                    .await
+                    .ok();
+            });
             cx.activate(true);
         });
 }

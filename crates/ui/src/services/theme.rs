@@ -6,13 +6,15 @@ use gpui::{Hsla, RenderImage};
 use serde_json::Value;
 
 use super::instances::cubic_home;
-use crate::theme::{ThemeSnapshot, install_theme, theme_preview, theme_snapshot};
+use crate::theme::{ThemeSnapshot, install_theme, theme_snapshot};
 
 const BUILTIN_THEMES: [&str; 4] = ["dark", "light", "lima", "navidad"];
 
 static STATIC_DIR: OnceLock<PathBuf> = OnceLock::new();
 static THEME_LIST: LazyLock<Mutex<Option<Vec<ThemeInfo>>>> = LazyLock::new(|| Mutex::new(None));
 static BACKGROUND_CACHE: LazyLock<Mutex<HashMap<PathBuf, Option<Arc<RenderImage>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static PREPARED_THEMES: LazyLock<Mutex<HashMap<String, PreparedTheme>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Clone)]
@@ -25,8 +27,10 @@ pub struct ThemeInfo {
     pub bg: Hsla,
     pub accent: Hsla,
     pub text: Hsla,
+    pub snapshot: ThemeSnapshot,
 }
 
+#[derive(Clone)]
 pub struct PreparedTheme {
     pub snapshot: ThemeSnapshot,
     pub background: Option<Arc<RenderImage>>,
@@ -82,20 +86,17 @@ fn parse_info(id: &str, json: &str, builtin: bool, theme_name_fallback: &str) ->
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let (bg, accent, text) = theme_preview(json).unwrap_or((
-        gpui::hsla(0.0, 0.0, 0.08, 1.0),
-        gpui::hsla(0.0, 0.0, 1.0, 1.0),
-        gpui::hsla(0.0, 0.0, 0.94, 1.0),
-    ));
+    let snapshot = theme_snapshot(json);
     Some(ThemeInfo {
         id: id.to_string(),
         name,
         author,
         version,
         builtin,
-        bg,
-        accent,
-        text,
+        bg: snapshot.bg_main,
+        accent: snapshot.accent,
+        text: snapshot.text_primary,
+        snapshot,
     })
 }
 
@@ -179,7 +180,33 @@ fn cached_background(path: &Path, blur: f32, brightness: f32) -> Option<Arc<Rend
     loaded
 }
 
+pub fn snapshot_for(id: &str) -> Option<ThemeSnapshot> {
+    list_themes()
+        .into_iter()
+        .find(|theme| theme.id == id)
+        .map(|theme| theme.snapshot)
+}
+
+pub fn cached_theme(id: &str) -> Option<PreparedTheme> {
+    PREPARED_THEMES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(id)
+        .cloned()
+}
+
+pub fn warm_cache() {
+    for theme in list_themes() {
+        if theme.builtin {
+            let _ = prepare_theme(&theme.id);
+        }
+    }
+}
+
 pub fn prepare_theme(id: &str) -> Option<PreparedTheme> {
+    if let Some(cached) = cached_theme(id) {
+        return Some(cached);
+    }
     let (json, dir, builtin, _) = read_theme_source(id)?;
     let value: Value = serde_json::from_str(&json).ok()?;
     let snapshot = theme_snapshot(&json);
@@ -192,10 +219,15 @@ pub fn prepare_theme(id: &str) -> Option<PreparedTheme> {
     };
     let background = background_path
         .and_then(|path| cached_background(&path, snapshot.bg_image_blur, brightness));
-    Some(PreparedTheme {
+    let prepared = PreparedTheme {
         snapshot,
         background,
-    })
+    };
+    PREPARED_THEMES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(id.to_string(), prepared.clone());
+    Some(prepared)
 }
 
 pub fn apply_theme(id: &str) -> Option<Option<Arc<RenderImage>>> {

@@ -581,19 +581,6 @@ impl Deref for Tokens {
     }
 }
 
-pub fn theme_preview(json: &str) -> Option<(Hsla, Hsla, Hsla)> {
-    let value: serde_json::Value = serde_json::from_str(json).ok()?;
-    if value
-        .get("variables")
-        .and_then(serde_json::Value::as_object)
-        .is_none()
-    {
-        return None;
-    }
-    let snapshot = ThemeSnapshot::from_theme_json(json);
-    Some((snapshot.bg_main, snapshot.accent, snapshot.text_primary))
-}
-
 fn extract_url(value: &str) -> String {
     let value = value.trim();
     let inner = value

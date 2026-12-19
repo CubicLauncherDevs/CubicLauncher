@@ -20,7 +20,24 @@ strip = "symbols"
 debug-assertions = false
 overflow-checks = false
 
+# Decodificar y desenfocar fondos en debug sin optimizar cuesta segundos.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.gif]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.zune-core]
+opt-level = 3
+[profile.dev.package.zune-inflate]
+opt-level = 3
+
 [patch.crates-io]
 gpui-macros = { path = "crates/vendor/gpui-macros" }
 gpui = { path = "crates/vendor/gpui" }
 gpui_platform_linux = { path = "crates/vendor/gpui_platform_linux" }
+gpui_renderer_wgpu = { path = "crates/vendor/gpui_renderer_wgpu" }
