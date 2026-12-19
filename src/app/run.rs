@@ -29,6 +29,10 @@ use super::instance_editor::InstanceEditorState;
 use crate::callbacks::*;
 
 pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
+    // Sin subscriber, todos los tracing::info! del proceso se descartan.
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .init();
     let boot_settings = crate::services::instances::load_settings_document();
     let boot_language = boot_settings
         .get("language")
@@ -104,6 +108,30 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                 },
                 move |window, cx| {
                     window.set_zoom_factor(interface_prefs.scale as f32 / 100.0);
+                    tracing::info!(
+                        "━━━━━━━━━━━━━━━━ CubicLauncher {} ━━━━━━━━━━━━━━━━",
+                        version
+                    );
+                    tracing::info!(
+                        "  Sistema: {} ({}) · RAM: {} GB · Proceso: {}MB",
+                        std::env::consts::OS,
+                        std::env::consts::ARCH,
+                        crate::services::system::recommended_ram().total_gb,
+                        crate::services::system::process_memory_mb()
+                    );
+                    match window.gpu_specs() {
+                        Some(gpu) => {
+                            tracing::info!(
+                                "  GPU: {} · driver {}",
+                                gpu.device_name,
+                                gpu.driver_name
+                            );
+                            if gpu.is_software_emulated {
+                                tracing::warn!("  GPU emulada por software");
+                            }
+                        }
+                        None => tracing::info!("  GPU: no disponible"),
+                    }
                     let settings_view = cx.new(|cx| {
                         SettingsView::new(
                             cx,
