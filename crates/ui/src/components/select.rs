@@ -1,10 +1,12 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Anchor, AnimationExt, AnyElement, App, Context, FocusHandle, Focusable, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, Render, SharedString, SpringAnimation, SpringConfig,
-    StatefulInteractiveElement, Styled, Window, anchored, deferred, div, px, svg,
+    StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px, size, svg,
 };
 
 use crate::theme::Tokens;
@@ -84,6 +86,8 @@ pub struct Select {
     menu_scroll: gpui::Pixels,
     toggle_lock: Option<Instant>,
     active_index: usize,
+    trigger_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    menu_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     focus_handle: FocusHandle,
     on_change: Option<Box<dyn Fn(SharedString, &mut Window, &mut App) + 'static>>,
 }
@@ -120,6 +124,8 @@ impl Select {
             menu_scroll: px(0.0),
             toggle_lock: None,
             active_index: 0,
+            trigger_bounds: Rc::new(RefCell::new(None)),
+            menu_bounds: Rc::new(RefCell::new(None)),
             focus_handle: cx.focus_handle(),
             on_change: None,
         }
@@ -248,6 +254,7 @@ impl Select {
         self.open = true;
         self.menu_mounted = true;
         self.menu_closing = false;
+        *self.menu_bounds.borrow_mut() = None;
         self.menu_scroll = px(0.0);
         self.menu_animation_id = self.menu_animation_id.wrapping_add(1);
         cx.notify();
@@ -262,6 +269,7 @@ impl Select {
         }
         self.open = false;
         self.menu_closing = true;
+        *self.menu_bounds.borrow_mut() = None;
         self.menu_animation_id = self.menu_animation_id.wrapping_add(1);
         let animation_id = self.menu_animation_id;
         cx.notify();
@@ -697,36 +705,30 @@ impl Render for Select {
             );
         }
 
-        let mut container = container.child(trigger);
+        let trigger_bounds = self.trigger_bounds.clone();
+        let menu_bounds = self.menu_bounds.clone();
+        let trigger = div()
+            .w_full()
+            .flex_shrink_0()
+            .child(trigger)
+            .on_children_prepainted(move |bounds, _window, _cx| {
+                if let Some(bounds) = bounds.first() {
+                    *trigger_bounds.borrow_mut() = Some(*bounds);
+                }
+            })
+            .on_mouse_down_out(cx.listener(
+                move |this, event: &gpui::MouseDownEvent, _window, cx| {
+                    let position = event.position;
+                    let inside_menu = menu_bounds
+                        .borrow()
+                        .is_some_and(|bounds| bounds.contains(&position));
+                    if !inside_menu {
+                        this.close(cx);
+                    }
+                },
+            ));
 
-        if self.open {
-            let backdrop_id = SharedString::from(format!("{}-backdrop", self.id));
-            let viewport = window.viewport_size();
-            container = container.child(
-                deferred(
-                    anchored()
-                        .anchor(Anchor::TopLeft)
-                        .position(gpui::point(px(0.0), px(0.0)))
-                        .snap_to_window()
-                        .child(
-                            div()
-                                .id(backdrop_id)
-                                .w(viewport.width)
-                                .h(viewport.height)
-                                .occlude()
-                                .on_mouse_down(
-                                    gpui::MouseButton::Left,
-                                    cx.listener(
-                                        |this, _event: &gpui::MouseDownEvent, _window, cx| {
-                                            this.close(cx);
-                                        },
-                                    ),
-                                ),
-                        ),
-                )
-                .priority(999),
-            );
-        }
+        let mut container = container.child(trigger);
 
         if self.menu_mounted {
             let closing = self.menu_closing;
@@ -737,14 +739,48 @@ impl Render for Select {
                         && option.icon.is_none()
                         && option.status.is_none()
                 });
-            let menu_width = self.menu_width;
+            let trigger_rect = self.trigger_bounds.borrow().unwrap_or_else(|| {
+                gpui::Bounds::new(point(px(0.0), px(0.0)), size(px(240.0), px(38.0)))
+            });
+            let viewport = window.viewport_size();
+            let viewport_width = f32::from(viewport.width);
+            let viewport_height = f32::from(viewport.height);
+            let margin = 8.0f32;
+            let rect_left = f32::from(trigger_rect.left());
+            let rect_top = f32::from(trigger_rect.top());
+            let rect_bottom = f32::from(trigger_rect.bottom());
+            let rect_width = f32::from(trigger_rect.size.width);
+            let mut width = self.menu_width.map(f32::from).unwrap_or(if self.compact {
+                rect_width.max(240.0)
+            } else {
+                rect_width
+            });
+            width = width.min((viewport_width - margin * 2.0).max(1.0));
+            let left = rect_left
+                .min(viewport_width - width - margin)
+                .max(margin);
+            let below = viewport_height - rect_bottom - margin * 2.0;
+            let above = rect_top - margin * 2.0;
+            let open_above = below < 240.0 && above > below;
+            let max_height = 280.0f32
+                .min(if open_above { above } else { below })
+                .max(1.0);
+            let anchor = if open_above {
+                Anchor::BottomLeft
+            } else {
+                Anchor::TopLeft
+            };
+            let position = if open_above {
+                point(px(left), trigger_rect.top() - px(margin))
+            } else {
+                point(px(left), trigger_rect.bottom() + px(margin))
+            };
             let menu = if virtualized {
                 let row_height = f32::from(tokens.select_padding_y) * 2.0 + 22.0;
                 let padding = f32::from(tokens.select_menu_padding);
                 let content_height = self.options.len() as f32 * row_height;
-                let max_height = f32::from(tokens.select_max_height);
-                let viewport_height = (content_height + padding * 2.0).min(max_height);
-                let visible_height = (viewport_height - padding * 2.0).max(row_height);
+                let menu_height = (content_height + padding * 2.0).min(max_height);
+                let visible_height = (menu_height - padding * 2.0).max(row_height);
                 let max_scroll = (content_height - visible_height).max(0.0);
                 let scroll = f32::from(self.menu_scroll).clamp(0.0, max_scroll);
                 let first = (scroll / row_height).floor() as usize;
@@ -768,17 +804,24 @@ impl Render for Select {
                     .id(list_id)
                     .flex()
                     .flex_col()
-                    .when_some(menu_width, |this, width| this.w(width).min_w(width))
-                    .when(menu_width.is_none(), |this| this.w_full().min_w(px(240.0)))
-                    .h(px(viewport_height))
+                    .w(px(width))
+                    .min_w(px(width))
+                    .h(px(menu_height))
                     .overflow_hidden()
                     .p(tokens.select_menu_padding)
                     .bg(tokens.surface_dropdown)
                     .border_1()
-                    .border_color(tokens.border)
-                    .rounded(tokens.radius_sm)
-                    .shadow(vec![tokens.shadow_floating.to_box_shadow()])
-                    .mt(px(8.0))
+                    .border_color(if self.compact {
+                        tokens.accent_rgb.with_alpha(0.25)
+                    } else {
+                        tokens.border
+                    })
+                    .rounded(if self.compact {
+                        tokens.radius
+                    } else {
+                        tokens.radius_sm
+                    })
+                    .shadow(vec![tokens.shadow_lg.to_box_shadow()])
                     .occlude()
                     .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
                         cx.stop_propagation();
@@ -808,17 +851,24 @@ impl Render for Select {
                     .id(list_id)
                     .flex()
                     .flex_col()
-                    .when_some(menu_width, |this, width| this.w(width).min_w(width))
-                    .when(menu_width.is_none(), |this| this.w_full().min_w(px(240.0)))
-                    .max_h(tokens.select_max_height)
+                    .w(px(width))
+                    .min_w(px(width))
+                    .max_h(px(max_height))
                     .overflow_y_scroll()
                     .p(tokens.select_menu_padding)
                     .bg(tokens.surface_dropdown)
                     .border_1()
-                    .border_color(tokens.border)
-                    .rounded(tokens.radius_sm)
-                    .shadow(vec![tokens.shadow_floating.to_box_shadow()])
-                    .mt(px(8.0))
+                    .border_color(if self.compact {
+                        tokens.accent_rgb.with_alpha(0.25)
+                    } else {
+                        tokens.border
+                    })
+                    .rounded(if self.compact {
+                        tokens.radius
+                    } else {
+                        tokens.radius_sm
+                    })
+                    .shadow(vec![tokens.shadow_lg.to_box_shadow()])
                     .occlude()
                     .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
                         cx.stop_propagation();
@@ -844,17 +894,26 @@ impl Render for Select {
                         } else {
                             8.0 * (1.0 - factor)
                         };
-                        this.mt(px(8.0 + offset)).opacity(factor)
+                        this.mt(px(offset)).opacity(factor)
                     },
                 )
                 .into_any_element();
+            let menu_bounds_slot = self.menu_bounds.clone();
+            let menu_wrapper = div()
+                .w(px(width))
+                .on_children_prepainted(move |bounds, _window, _cx| {
+                    if let Some(bounds) = bounds.first() {
+                        *menu_bounds_slot.borrow_mut() = Some(*bounds);
+                    }
+                })
+                .child(animated_menu);
 
             container.child(
                 deferred(
                     anchored()
-                        .anchor(Anchor::TopLeft)
-                        .snap_to_window_with_margin(px(8.0))
-                        .child(animated_menu),
+                        .anchor(anchor)
+                        .position(position)
+                        .child(menu_wrapper),
                 )
                 .priority(1000),
             )

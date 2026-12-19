@@ -3,7 +3,8 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnimationExt, AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, SpringAnimation, SpringConfig, Styled, Window, div, px, svg,
+    ParentElement, SharedString, SpringAnimation, SpringConfig, Styled, Window, div, percentage,
+    px, svg,
 };
 
 use crate::theme::Tokens;
@@ -13,6 +14,7 @@ pub struct Collapsible {
     title: SharedString,
     icon: Option<SharedString>,
     open: bool,
+    content_visible: bool,
     content_height: f32,
     divider: bool,
     on_toggle: Option<Box<dyn Fn(bool, &gpui::MouseDownEvent, &mut Window, &mut App) + 'static>>,
@@ -26,6 +28,7 @@ impl Collapsible {
             title: title.into(),
             icon: None,
             open: true,
+            content_visible: false,
             content_height: 320.0,
             divider: false,
             on_toggle: None,
@@ -45,6 +48,11 @@ impl Collapsible {
 
     pub fn default_open(mut self, open: bool) -> Self {
         self.open = open;
+        self
+    }
+
+    pub fn content_visible(mut self, visible: bool) -> Self {
+        self.content_visible = visible;
         self
     }
 
@@ -74,6 +82,7 @@ impl Collapsible {
     pub fn render(self, tokens: &Tokens, content: impl FnOnce() -> AnyElement) -> AnyElement {
         let next_open = !self.open;
         let open = self.open;
+        let show_content = open || self.content_visible;
         let divider = self.divider;
         let on_toggle = self.on_toggle;
         let id = self.id.clone();
@@ -138,14 +147,19 @@ impl Collapsible {
             )
             .child(
                 svg()
-                    .path(if open {
-                        "icons/log/chevron-up.svg"
-                    } else {
-                        "icons/ui/chevron-down.svg"
-                    })
+                    .path("icons/ui/chevron-down.svg")
                     .size(px(16.0))
                     .flex_shrink_0()
-                    .text_color(tokens.accent),
+                    .text_color(tokens.accent)
+                    .with_spring(
+                        ElementId::Name(SharedString::from(format!("{id}-chevron"))),
+                        SpringAnimation::new(SpringConfig::new(1200.0, 69.0, 1.0))
+                            .to(if open { 0.5 } else { 0.0 })
+                            .from(if open { 0.5 } else { 0.0 }),
+                        |this, turn| {
+                            this.with_transformation(gpui::Transformation::rotate(percentage(turn)))
+                        },
+                    ),
             );
 
         let root = div()
@@ -183,7 +197,7 @@ impl Collapsible {
             .flex_shrink_0()
             .min_h(px(0.0))
             .overflow_hidden();
-        if open {
+        if show_content {
             body = body
                 .child(
                     div()
@@ -207,12 +221,18 @@ impl Collapsible {
         let body = if open && full_height <= 0.0 {
             body.into_any_element()
         } else {
+            let denominator = full_height.max(1.0);
             body.with_spring(
                 ElementId::Name(SharedString::from(format!("{id}-height"))),
-                SpringAnimation::new(SpringConfig::new(420.0, 41.0, 1.0))
+                SpringAnimation::new(SpringConfig::new(1200.0, 69.0, 1.0))
+                    .with_epsilon(0.5)
                     .to(if open { full_height } else { 0.0 })
-                    .from(if open { full_height } else { 0.0 }),
-                move |this, height| this.max_h(px(height.clamp(0.0, full_height))),
+                    .from(0.0),
+                move |this, height| {
+                    let height = height.clamp(0.0, full_height);
+                    this.max_h(px(height))
+                        .opacity((height / denominator).clamp(0.0, 1.0))
+                },
             )
             .into_any_element()
         };

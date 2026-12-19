@@ -354,6 +354,7 @@ fn section_shell(
     let collapsible = Collapsible::new(SECTION_IDS[index], SECTION_TITLES[index])
         .icon(SECTION_ICONS[index])
         .open(state.sections[index])
+        .content_visible(true)
         .content_height(section_height(index, state))
         .divider(index + 1 < SECTION_TITLES.len())
         .on_toggle(move |_new_open, _event, window, cx| on_toggle(index, window, cx))

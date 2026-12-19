@@ -68,6 +68,7 @@ pub struct JreCardState {
 pub struct SettingsState {
     pub tab: usize,
     pub sections: Vec<bool>,
+    pub closing_sections: Vec<bool>,
     pub section_heights: Vec<f32>,
     pub bools: HashMap<String, bool>,
     pub language: Entity<Select>,
@@ -123,6 +124,7 @@ impl SettingsState {
         Self {
             tab: 0,
             sections: vec![true; SECTION_COUNT],
+            closing_sections: vec![false; SECTION_COUNT],
             section_heights: vec![0.0; SECTION_COUNT],
             bools,
             language,
@@ -454,6 +456,7 @@ fn accordion(
     )
     .icon(icon)
     .open(open)
+    .content_visible(open || state.closing_sections[index])
     .content_height(state.section_heights[index])
     .on_measure(move |height, window, cx| {
         on_measure_section(index, height, window, cx);
@@ -3489,8 +3492,28 @@ impl gpui::Render for SettingsView {
                             "settings_sections",
                             serde_json::json!(view.state.sections),
                         );
-                        if now_open && index == 1 {
-                            view.refresh_storage(cx);
+                        if now_open {
+                            view.state.closing_sections[index] = false;
+                            if index == 1 {
+                                view.refresh_storage(cx);
+                            }
+                        } else {
+                            view.state.closing_sections[index] = true;
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor()
+                                    .timer(Duration::from_millis(280))
+                                    .await;
+                                this.update(cx, |view, cx| {
+                                    if !view.state.sections[index]
+                                        && view.state.closing_sections[index]
+                                    {
+                                        view.state.closing_sections[index] = false;
+                                        cx.notify();
+                                    }
+                                })
+                                .ok();
+                            })
+                            .detach();
                         }
                         cx.notify();
                     });
