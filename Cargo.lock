@@ -1430,6 +1430,7 @@ dependencies = [
  "hickory-resolver",
  "image",
  "launchwerk",
+ "libc",
  "notify",
  "open",
  "pulldown-cmark",

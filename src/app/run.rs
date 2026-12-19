@@ -28,7 +28,22 @@ use super::CubicApp;
 use super::instance_editor::InstanceEditorState;
 use crate::callbacks::*;
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn tune_allocator() {
+    // Sin esto, cada thread retiene su propia arena con páginas ya liberadas
+    // y el RSS crecía ~40MB tras los primeros cambios de theme.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 64 * 1024);
+        libc::mallopt(libc::M_TOP_PAD, 0);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn tune_allocator() {}
+
 pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
+    tune_allocator();
     // Sin subscriber, todos los tracing::info! del proceso se descartan.
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)

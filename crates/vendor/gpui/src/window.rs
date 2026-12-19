@@ -4498,13 +4498,16 @@ impl Window {
 
         let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
         let root_size = {
-            let mut size = self.viewport_size();
+            let size = self.viewport_size();
             #[cfg(any(feature = "inspector", debug_assertions))]
-            {
-                if self.inspector.is_some() {
-                    size.width = (size.width - _inspector_width).max(px(0.0));
+            let size = if self.inspector.is_some() {
+                Size {
+                    width: (size.width - _inspector_width).max(px(0.0)),
+                    height: size.height,
                 }
-            }
+            } else {
+                size
+            };
             size
         };
 
