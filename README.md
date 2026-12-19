@@ -6,7 +6,7 @@
 
 CubicLauncher es un launcher de código abierto para Minecraft: Java Edition. Está pensado para tener varias instalaciones del juego separadas, cada una con su propia versión, configuración y contenido, sin que se pisen entre sí.
 
-Está hecho con Tauri v2, Rust y SvelteKit, y funciona en Windows, Linux y macOS.
+Está hecho en Rust con una interfaz nativa en [GPUI](https://gpui.rs), y funciona en Windows, Linux y macOS.
 
 [![CI](https://github.com/CubicLauncherDevs/CubicLauncher/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/CubicLauncherDevs/CubicLauncher/actions/workflows/ci.yml)
 [![Última versión](https://img.shields.io/github/v/release/CubicLauncherDevs/CubicLauncher)](https://github.com/CubicLauncherDevs/CubicLauncher/releases/latest)
@@ -123,96 +123,111 @@ Se copian mundos, mods, configuraciones, packs, capturas, servidores y opciones.
 
 # Cómo funciona
 
-CubicLauncher separa la interfaz del trabajo pesado. El frontend SvelteKit envía comandos al backend Tauri y este responde con eventos (`app-event`) y transmisiones de logs. Cada instancia guarda su configuración en `instance.cub`, mientras que los archivos compartidos (versiones, librerías, assets y JRE) viven en el directorio `shared`.
+CubicLauncher es un único proceso: la interfaz GPUI y los servicios viven en el
+mismo binario Rust. `CubicApp` posee el estado global y orquesta las vistas; los
+servicios acceden a disco, red y procesos, y los crates internos concentran la
+lógica de Minecraft. Cada instancia guarda su configuración en `instance.cub`,
+mientras que los archivos compartidos (versiones, librerías, assets y JRE) viven
+en el directorio `shared`.
 
 - `~/.cubic/instances/<nombre>/`: datos de la instancia y su archivo `instance.cub`.
 - `~/.cubic/shared/`: `versions`, `libraries`, `assets`, `natives` y `runtimes`.
 - `~/.cubic/settings/settings.cub`: ajustes, cuentas y preferencias.
+- `~/.cubic/settings/ui-state.json`: preferencias de la barra lateral.
+- `~/.cubic/settings/options_profiles.cub`: perfiles de `options.txt`.
 - `~/.cubic/themes/`: temas del usuario.
-- `~/.cubic/cache/skins/`: skins descargadas, en caché por contenido.
+- `~/.cubic/logs/<instancia>.log`: salida de cada sesión de juego.
+
+## Crates
+
+| Crate | Responsabilidad |
+| --- | --- |
+| `aqua` | Descarga de versiones, assets, librerías, nativos y JRE. |
+| `zellkern` | Manifiestos de Minecraft, loaders, resolución de comandos y `LaunchConfig`. |
+| `launchwerk` | Lanzamiento del proceso Java y autenticación (Microsoft, Yggdrasil, offline). |
+| `cubrinth` | Importación y exportación de modpacks `.mrpack`. |
+| `communicator` | Cliente de Discord Rich Presence. |
+| `ablage` | Almacén direccionado por contenido para cachés y metadatos. |
+
+`crates/vendor/` contiene forks locales de GPUI y sus backends, aplicados con
+`[patch.crates-io]` en `Cargo.toml`.
 
 ## Flujo general
 
 ```mermaid
 flowchart TD
     subgraph ARRANQUE["1. Arranque"]
-        A(["Inicio"]) --> B["Tauri: PathManager.ensure_dirs<br/>~/.cubic/{instances,shared,settings,themes,cache}<br/>y scopes de assets"]
-        B --> C["Crea la ventana principal"]
-        C --> D["Inicializa en paralelo<br/>DownloadQueue · Launcher · InstanceManager<br/>EventBus · ThemeWatcher · auto-guardado de Settings"]
-        D --> E["Carga settings.cub, instance.cub<br/>y el tema activo"]
-        E --> F["SvelteKit: initEventListeners, syncSettings<br/>y get_instances; versiones instaladas bajo demanda"]
+        A(["Inicio"]) --> B["main.rs: ubica assets y llama app::run"]
+        B --> C["Carga settings.cub, idioma y tema activo"]
+        C --> D["gpui_platform::application().run<br/>registra fuentes, i18n e íconos"]
+        D --> E["Abre la ventana y crea CubicApp<br/>carga instancias, sidebar y preferencias"]
+        E --> F["Watchers: instancias (notify) y descargas (watch)"]
     end
 
     F --> G{"Acción del usuario"}
 
     subgraph INSTANCIAS["2. Instancias"]
-        G -->|"Crear"| H["create_instance<br/>validar nombre/versión · crear carpeta · instance.cub"]
-        G -->|"Importar / migrar"| I["import_instance_zip<br/>o migrate_launcher_instances"]
-        H --> J["Frontend: consultar versiones instaladas"]
-        I --> K["Instancia creada<br/>encolar su versión"]
-        J --> L{"¿Versión y dependencias<br/>completas?"}
-        L -->|"No"| M["add_to_queue o download_fabric / forge / neoforge / quilt / optifine"]
-        L -->|"Sí"| N["Instancia lista"]
-        K --> M
+        G -->|"Crear"| H["CubicApp: validar nombre/versión<br/>crear carpeta e instance.cub"]
+        G -->|"Importar / migrar"| I["import_instance_zip / import_mrpack<br/>o migration::migrate"]
+        H --> J["services::versions::install_version"]
+        I --> J
+        J --> K["services::downloads<br/>cola visible en la sidebar"]
     end
 
     subgraph DESCARGAS["3. Descarga de versiones"]
-        M --> O["Worker de DownloadQueue<br/>lock de shared + provider"]
+        K --> O["aqua::DownloadManager<br/>provider configurado"]
         O --> P{"Tipo de versión"}
         P -->|"Vanilla"| Q["Manifiesto de Mojang"]
         P -->|"Fabric / Quilt"| R["Metadatos del loader + MC base"]
         P -->|"Forge / NeoForge"| S["JRE + MC base + instalador"]
         P -->|"OptiFine"| T["JRE + MC base + instalador"]
-        P -->|"JRE (jre-N)"| U["Batch de runtime"]
+        P -->|"JRE (jre-N)"| U["JreBatch"]
         Q --> V["aqua descarga<br/>librerías · assets · JAR · nativos"]
         R --> V
         S --> V
         T --> V
         U --> V
-        V --> W["Marcadores .cubic-installing<br/>y .cubic-complete"]
-        W --> N
+        V --> N["Versión instalada"]
     end
 
     subgraph AUTH["4. Cuentas"]
         G -->|"Iniciar sesión"| X{"Proveedor"}
-        X -->|"Microsoft"| Y["Device code o WebView OAuth"]
+        X -->|"Microsoft"| Y["Device code"]
         X -->|"Yggdrasil"| Z["Servidor + authlib-injector"]
         X -->|"Sin conexión"| AA["Usuario local"]
-        Y --> AB["Tokens cifrados en almacenamiento seguro"]
+        Y --> AB["Tokens cifrados (launchwerk::auth::SecureStorage)"]
         Z --> AB
-        AA --> AC["Perfil local en settings.cub"]
+        AA --> AC["Usuario en settings.cub"]
         AB --> F
         AC --> F
     end
 
     subgraph LANZAR["5. Lanzamiento"]
-        N --> AD["Comando launch"]
-        AD --> AE["Launcher.launch<br/>lock de shared y archivos · estado Starting"]
+        N --> AD["CubicApp::begin_launch"]
+        AD --> AE["services::launch::start_launch<br/>canal de LaunchEvent"]
         AE --> AF{"¿Faltan dependencias?"}
-        AF -->|"Sí"| M
+        AF -->|"Sí"| J
         AF -->|"No"| AG["Leer version.json y resolver herencia<br/>Vanilla → loader"]
-        AG --> AH["Preparar assets legacy<br/>(legacyfix)"]
-        AH --> AI["Resolver Java requerido<br/>manifest → loader → overrides"]
-        AI --> AJ{"¿JRE disponible?"}
-        AJ -->|"No"| AK["JreNotFound: pedir / encolar JRE"]
-        AJ -->|"Sí"| AL["Refrescar tokens<br/>Microsoft / Yggdrasil"]
-        AL --> AM["Construir LaunchConfig<br/>RAM · JVM args · env · auth · quickPlay"]
-        AM --> AN["Aplicar options.txt y minecraft.jar<br/>si están configurados"]
-        AN --> AO["launchwerk: extraer natives<br/>+ CommandBuilder (zellkern)"]
-        AO --> AP["Lanzar proceso Java<br/>stdout/stderr → logs y UI"]
-        AP --> AQ["Estado Started<br/>Discord Presence"]
+        AG --> AH["Resolver Java requerido<br/>manifest → loader → overrides"]
+        AH --> AI{"¿JRE disponible?"}
+        AI -->|"No"| AK["JavaMissing: modal java_prompt"]
+        AI -->|"Sí"| AL["Resolver cuenta y construir LaunchConfig<br/>RAM · JVM args · env · auth · quickPlay"]
+        AL --> AM["Aplicar options.txt y minecraft.jar<br/>si están configurados"]
+        AM --> AO["launchwerk::Launchwerk::prepare<br/>extraer natives + CommandBuilder (zellkern)"]
+        AO --> AP["Lanzar proceso Java<br/>stdout/stderr → eventos Log y logs/<instancia>.log"]
+        AP --> AQ["LaunchEvent::Started<br/>Discord Presence y playtime"]
     end
 
     subgraph EJECUCION["6. Ejecución y cierre"]
         AQ --> AR{"¿Cómo termina el proceso?"}
-        AR -->|"Salida normal / kill / Stopping!"| AS["Estado Off"]
-        AR -->|"Código != 0<br/>sin kill ni Stopping!"| AT["Crash detectado<br/>snapshot de logs + ventana de consola"]
+        AR -->|"Salida normal o kill"| AS["LaunchEvent::Exited<br/>estado Idle"]
+        AR -->|"Error de lanzamiento"| AT["LaunchEvent::Failed<br/>estado Error"]
         AS --> F
         AT --> F
     end
 
-    W -.->|"DProgress / DStage / DFinish / DError"| F
-    AP -.->|"logs y eventos app-event"| F
+    K -.->|"watch de downloads"| F
+    AP -.->|"LaunchEvent::Log"| F
 ```
 
 ## Ciclo de lanzamiento
@@ -220,42 +235,35 @@ flowchart TD
 ```mermaid
 sequenceDiagram
     autonumber
-    participant UI as Frontend SvelteKit
-    participant IPC as Comandos Tauri
-    participant L as Launcher
-    participant Q as DownloadQueue
+    participant UI as CubicApp / InstanceView
+    participant L as services::launch
     participant A as aqua
     participant Z as zellkern / launchwerk
     participant J as Java / Minecraft
-    participant EV as EventBus
+    participant EV as mpsc LaunchEvent
 
-    UI->>IPC: invoke("launch")
-    IPC->>L: launch(handle)
-    L->>L: Bloquear archivos y marcar Starting
+    UI->>L: start_launch(nombre, dir, servidor)
+    L->>L: Marcar instancia en ejecución
     L->>L: Verificar dependencias de la versión
     alt Faltan dependencias
-        L->>Q: enqueue(version)
-        Q->>A: Descargar versión, loader o JRE
-        A-->>Q: Progreso de descarga
-        Q->>EV: DProgress / DFinish / DError
-        EV-->>UI: app-event
-        L-->>UI: Error VersionNotFound
-    else Dependencias completas
-        L->>L: Leer manifiesto y resolver Java
+        L->>A: install_version(loader, mc, versión)
+        A-->>L: Progreso y archivos en shared
+    end
+    L->>L: Leer manifiesto y resolver Java
+    alt JRE faltante
+        L->>EV: JavaMissing { version }
+        EV-->>UI: modal java_prompt
+    else JRE disponible
         L->>L: Refrescar token y construir LaunchConfig
-        L->>Z: prepare(manifest, config, instancia)
+        L->>Z: Launchwerk::prepare(manifest, config, instancia)
         Z->>Z: Extraer natives + CommandBuilder
         Z->>J: Spawn del proceso Java
         J-->>L: stdout / stderr
-        L->>EV: Logs e InstanceEdited
-        EV-->>UI: app-event
+        L->>EV: Log { line }
+        EV-->>UI: estado, consola y ocultar al jugar
         J-->>L: El proceso termina
-        alt Salida normal o kill
-            L->>EV: Estado Off
-        else Crash
-            L->>EV: InstanceCrashed + snapshot de logs
-        end
-        EV-->>UI: app-event
+        L->>EV: Exited
+        EV-->>UI: estado Idle y restaurar ventana
     end
 ```
 
@@ -280,39 +288,36 @@ Si quieres contribuir, lee antes [CONTRIBUTING.md](CONTRIBUTING.md) y [TESTING.m
 Necesitas:
 
 - [Git](https://git-scm.com/)
-- [Bun](https://bun.sh/)
-- [Node.js](https://nodejs.org/) (una versión LTS)
 - [Rust](https://www.rust-lang.org/tools/install) estable con edición 2024, junto con Cargo, rustfmt y Clippy
-- Las [dependencias del sistema de Tauri v2](https://v2.tauri.app/start/prerequisites/) para tu plataforma
+- Las dependencias de compilación de GPUI para tu plataforma (en Linux: X11, Wayland, Vulkan/Mesa, GTK 3, ALSA/PulseAudio, `pkg-config` y `mold`)
 
 ```bash
 git clone https://github.com/CubicLauncherDevs/CubicLauncher.git
 cd CubicLauncher
-bun install --frozen-lockfile
-bun run tauri dev
+nix develop                     # opcional, recomendado en NixOS
+cargo run --bin cubiclauncher
 ```
 
-`bun run dev` levanta solo el frontend con Vite, pero lo que depende del backend no funcionará fuera de Tauri. Si usas Nix, corre `nix develop` primero.
+Si usas Nix, corre `nix develop` primero. El empaquetado se arma con los scripts
+de `packaging/` (`build-deb.sh`, `build-rpm.sh`, `build-appimage.sh`,
+`installer.nsi`, `build-dmg.sh`).
 
 | Comando                                   | Qué hace                                      |
 | ----------------------------------------- | --------------------------------------------- |
-| `bun run tauri dev`                       | Abre la app en modo desarrollo                |
-| `bun run tauri build`                     | Compila y empaqueta para tu plataforma        |
-| `bun run lint`                            | ESLint sobre el frontend                      |
-| `bun run check`                           | Tipos y diagnósticos de Svelte                |
-| `bun run test:all`                        | Tests del frontend y de Rust                  |
+| `cargo run --bin cubiclauncher`           | Abre la app en modo desarrollo                |
+| `cargo build --release -p cubiclauncher`  | Compila el binario de release                 |
 | `cargo fmt --all --check`                 | Revisa el formato de Rust                     |
 | `cargo clippy --workspace -- -D warnings` | Análisis estático de Rust                     |
+| `cargo test --workspace`                  | Tests de todos los crates                     |
 
 ## Estructura
 
 ```text
-src/          Frontend (interfaz, estado y servicios)
-src-tauri/    Aplicación Tauri, comandos y servicios nativos
+src/          App GPUI (app, views, components, layouts, services, theme)
 crates/       Bibliotecas internas del workspace de Rust
-tests/        Tests del frontend
-static/       Recursos estáticos
-dist/         Archivos de empaquetado para distribuciones
+assets/       Fuentes, íconos, imágenes, temas e i18n empaquetados
+packaging/    Scripts de empaquetado (deb, rpm, AppImage, NSIS, dmg)
+dist/         Archivos para distribuciones (AUR, Nix)
 .github/      CI y flujos de publicación
 ```
 

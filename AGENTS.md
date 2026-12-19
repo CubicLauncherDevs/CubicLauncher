@@ -1,8 +1,8 @@
 # AGENTS.md
 
 AI Slop Reduction Policy: reglas para agentes de IA que trabajan en CubicLauncher.
-Aplican a todo `src/` (Svelte 5 + TypeScript), `src-tauri/` (Rust + Tauri 2) y
-`crates/`.
+Aplican a todo el workspace Rust: la app de escritorio en `src/` (GPUI) y las
+bibliotecas internas en `crates/`.
 
 El objetivo es código que parezca escrito por alguien del proyecto: conciso,
 coherente con lo que ya existe y fácil de mantener. Nada de código inflado,
@@ -24,16 +24,14 @@ Los comentarios explican **por qué**, no **qué**.
 - Nada de `// Obtiene el usuario`, `// Recorre la lista`, `// Retorna el resultado`
   ni encabezados por bloque que repiten el nombre de la función.
 - Un comentario es válido cuando documenta una decisión no obvia: un workaround
-  de Tauri/WebKit/WebView2, un límite impuesto por una API externa, una
-  invariante que el tipo no expresa, un orden de operaciones que no se puede
-  cambiar.
+  de GPUI o del backend de plataforma (X11/Wayland/Windows), un límite impuesto
+  por una API externa, una invariante que el tipo no expresa, un orden de
+  operaciones que no se puede cambiar.
 - No dejes comentarios de proceso: `// TODO agregar`, `// fix`, `// cambio de IA`,
   `// aquí antes había X`. Si algo es temporal, se arregla o se abre un issue.
 - No comentes código para desactivarlo. Se borra (Git lo recuerda).
 - Doc comments de Rust solo en APIs públicas con comportamiento no evidente;
   diffs comentados línea por línea no van.
-- En Svelte, `<!-- svelte-ignore regla -->` solo para casos reales de a11y ya
-  revisados (ver `ProfileView.svelte:268`), nunca para silenciar el linter.
 
 ## 3. Lo que no queremos
 
@@ -64,42 +62,83 @@ Los comentarios explican **por qué**, no **qué**.
 
 Leé [CONTRIBUTING.md](CONTRIBUTING.md) antes de empezar. Lo imprescindible:
 
-### Frontend (`src/`)
+### Arquitectura
 
-- Svelte 5 con runes (`$state`, `$derived`, `$props`, `$effect`). Nada de stores
-  viejos ni de `export let`.
-- `SvelteMap` / `SvelteSet` sin envolver en `$state(...)`.
-- Calculá con `$derived` / `$derived.by` en lugar de `$state` + `$effect`.
-- `key` en los `{#each}`; nada de `any`; íconos SVG tipados con
-  `SVGAttributes<SVGSVGElement>`.
-- Alias `#lib/...` para imports internos.
-- Textos visibles siempre pasan por `t()` con clave en `src/lib/i18n/es-ES.json`
-  **y** `en-US.json`.
-- Indentación con tabs (`.prettierrc`). Lógica reutilizable va en
-  `src/lib/utils/` o `src/lib/state/`, no dentro del componente.
+La app es un único binario Rust con interfaz nativa en [GPUI](https://gpui.rs).
+No hay frontend JS, IPC ni comandos: la UI y los servicios viven en el mismo
+proceso y se comunican por estado compartido y canales de Tokio.
 
-### Backend (`src-tauri/`, `crates/`)
+- `src/app.rs` + `src/app/`: `CubicApp`, la única `Entity` raíz que posee el
+  estado global y despacha acciones. Cada submódulo (`create`, `market`,
+  `modpack`, `instance`, `instance_editor`, `render`, `run`, `profile`) agrupa
+  un área.
+- `src/views/`: pantallas y paneles. Algunos son `Entity` con `impl Render`
+  (`SettingsView`, `ServersView`, `WorldsView`, `ProfileView`); otros son
+  `render(props) -> AnyElement` con un `*State` prestado.
+- `src/components/`: widgets reutilizables (`Button`, `Modal`, `Select`,
+  `TextInput`, `Collapsible`, `Tooltip`, etc.). Si falta un control, extendé
+  uno existente antes de crear otro.
+- `src/layouts/`: layout principal y sidebar (expandida/compacta).
+- `src/theme/`: `Tokens` y `ThemeSnapshot`; los colores y medidas salen del
+  tema activo, nunca hardcodeados.
+- `src/services/`: lógica de negocio y acceso a disco/red (instancias, launch,
+  versiones, cuentas, market, modpacks, tema, i18n, migración).
+- `src/callbacks.rs`: alias de callbacks que usan componentes y vistas.
+- `src/assets/mod.rs`: `AssetSource` de GPUI (fuentes, íconos, imágenes).
+- `crates/`: bibliotecas sin dependencia de GPUI — `aqua` (descargas de
+  versiones, assets y JRE), `zellkern` (manifiestos, loaders y `LaunchConfig`),
+  `launchwerk` (lanzamiento y auth), `cubrinth` (`.mrpack`), `communicator`
+  (Discord RPC) y `ablage` (almacén direccionado por contenido).
+- `crates/vendor/`: forks locales de GPUI y sus backends, aplicados con
+  `[patch.crates-io]` en `Cargo.toml`. Solo se tocan para cambios específicos
+  del launcher (ver `capture_scene_bgra` para el efecto de tema), y deben
+  justificarse en el resumen.
 
-- `cargo fmt` y `cargo clippy -- -D warnings` limpios.
-- Errores serializados como `{"code":"...","params":{...}}` para i18n.
-- Seguí la separación existente: `commands/` (puente con el frontend),
-  `services/` y `core/`. La lógica de negocio no va en un command.
-- No dupliques lógica entre crates: revisá `crates/` antes de escribir algo que
-  suene a descarga, autenticación o búsqueda de mods.
+### UI (GPUI)
+
+- Elementos con el builder de GPUI (`div()`, `.flex()`, `.child()`, `px()`,
+  `svg()`, `img()`). Las animaciones usan `Animation`/`AnimationExt`, no
+  temporizadores manuales.
+- El estado de la app vive en `CubicApp` y en las `Entity` hijas; las vistas
+  sin estado propio reciben un `*State` por referencia y callbacks tipados
+  (`Callback`, `Callback1<T>`, `RefCallback<T>`, etc.).
+- Para lógica asíncrona usá `services::tasks::spawn`/`spawn_blocking` y
+  `cx.spawn(...)` para volver al hilo de UI; no bloquees el hilo de render.
+- Colores, radios, espaciados, fuentes y tamaños salen de `tokens` (el
+  `ThemeSnapshot` activo), no de literales.
+- Textos visibles pasan por `services::i18n::t()` (o `t_params`) con clave en
+  `assets/i18n/es-ES.json` **y** `assets/i18n/en-US.json`.
+- Los estilos y helpers de layout van en `src/components/` o `src/layouts/`,
+  no duplicados dentro de cada vista.
+
+### Backend y crates
+
+- `cargo fmt --all` y `cargo clippy --workspace -- -D warnings` limpios.
+- La lógica de negocio va en `src/services/` o en el crate correspondiente;
+  `CubicApp` y las vistas orquestan, no implementan.
+- Los errores de servicios se propagan como `Result<T, String>` con mensajes
+  traducibles o errores tipados (`thiserror`) en los crates; la UI decide cómo
+  mostrarlos.
+- No dupliques lógica entre crates ni entre `services/` y `crates/`: revisá
+  `crates/` antes de escribir algo de descarga, versiones, lanzamiento, auth o
+  modpacks.
+- Los crates de `crates/` no dependen de GPUI; si algo necesita `gpui`, va en
+  `src/`.
 
 ## 5. Verificación antes de entregar
 
 En este host NixOS los comandos de Rust corren con `nix develop --command ...`:
 
 ```bash
-bun run lint && bun run check && bun run format
 nix develop --command cargo fmt --all
-nix develop --command cargo clippy -- -D warnings
+nix develop --command cargo clippy --workspace -- -D warnings
+nix develop --command cargo test --workspace
 ```
 
-Agregá o ajustá tests cuando cambies lógica no trivial, en la suite que
-corresponde (`tests/frontend/`, `src-tauri/src/tests/`). No declares un cambio
-terminado si el lint o los tests que tocan tu código fallan.
+Agregá o ajustá tests cuando cambies lógica no trivial. Los tests de cada crate
+van en `crates/<crate>/src/tests/`; los de `services/` pueden ir en un módulo
+`#[cfg(test)]` junto al código (ver `services/storage.rs`). No declares un
+cambio terminado si el lint o los tests que tocan tu código fallan.
 
 ## 6. Créditos
 
