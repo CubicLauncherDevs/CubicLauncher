@@ -301,8 +301,8 @@ impl CubicApp {
             self.theme_ripple = None;
         }
         if let Some(cached) = crate::services::theme::cached_theme(id) {
+            self.background_image = cached.background_image();
             self.tokens = crate::theme::install_theme(cached.snapshot);
-            self.background_image = cached.background;
             self.background_revision = self.background_revision.wrapping_add(1);
             crate::services::theme::ensure_theme_fonts(cx);
             tracing::info!(
@@ -330,8 +330,8 @@ impl CubicApp {
                     return;
                 }
                 if let Some(prepared) = prepared {
+                    app.background_image = prepared.background_image();
                     app.tokens = crate::theme::install_theme(prepared.snapshot);
-                    app.background_image = prepared.background;
                     app.background_revision = app.background_revision.wrapping_add(1);
                     crate::services::theme::ensure_theme_fonts(cx);
                     tracing::info!(

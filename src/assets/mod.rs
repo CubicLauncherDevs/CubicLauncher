@@ -40,7 +40,7 @@ impl AssetSource for Assets {
     }
 }
 
-const MAX_BACKGROUND_DIMENSION: u32 = 1600;
+const MAX_BACKGROUND_DIMENSION: u32 = 1024;
 
 pub fn load_background(path: &Path, blur: f32, brightness: f32) -> Option<Arc<RenderImage>> {
     let decoded = {

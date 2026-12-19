@@ -17,7 +17,7 @@ static THEME_LIST: LazyLock<Mutex<Option<Arc<Vec<ThemeInfo>>>>> =
 type BackgroundCacheKey = (PathBuf, u32, u32);
 // Solo el fondo activo y los últimos pocos: cada entrada es una imagen ya
 // procesada (resize/blur), y los themes cambian de a uno por vez.
-const MAX_BACKGROUND_CACHE: usize = 4;
+const MAX_BACKGROUND_CACHE: usize = 2;
 const MAX_USER_PREPARED_THEMES: usize = 3;
 const MAX_ICON_CACHE: usize = 32;
 static BACKGROUND_CACHE: LazyLock<Mutex<HashMap<BackgroundCacheKey, Option<Arc<RenderImage>>>>> =
@@ -46,10 +46,27 @@ pub struct ThemeInfo {
     pub snapshot: Arc<ThemeSnapshot>,
 }
 
+// La imagen decodificada vive solo en BACKGROUND_CACHE (cap chico); acá va la
+// receta para reconstruirla. Guardar el Arc en cada PreparedTheme retenía un
+// fondo por theme para siempre (~5MB c/u a 1600px).
+#[derive(Clone)]
+pub struct BackgroundRequest {
+    pub path: PathBuf,
+    pub blur: f32,
+    pub brightness: f32,
+}
+
 #[derive(Clone)]
 pub struct PreparedTheme {
     pub snapshot: ThemeSnapshot,
-    pub background: Option<Arc<RenderImage>>,
+    pub background: Option<BackgroundRequest>,
+}
+
+impl PreparedTheme {
+    pub fn background_image(&self) -> Option<Arc<RenderImage>> {
+        let request = self.background.as_ref()?;
+        cached_background(&request.path, request.blur, request.brightness)
+    }
 }
 
 pub fn init(static_dir: PathBuf) {
@@ -380,8 +397,11 @@ pub fn prepare_theme(id: &str) -> Option<PreparedTheme> {
     } else {
         snapshot.bg_image_brightness
     };
-    let background = background_path
-        .and_then(|path| cached_background(&path, snapshot.bg_image_blur, brightness));
+    let background = background_path.map(|path| BackgroundRequest {
+        path,
+        blur: snapshot.bg_image_blur,
+        brightness,
+    });
     let prepared = PreparedTheme {
         snapshot,
         background,
@@ -549,6 +569,7 @@ pub fn delete_theme(id: &str) -> Result<(), String> {
 
 pub fn apply_theme(id: &str) -> Option<Option<Arc<RenderImage>>> {
     let prepared = prepare_theme(id)?;
+    let background = prepared.background_image();
     install_theme(prepared.snapshot);
-    Some(prepared.background)
+    Some(background)
 }
