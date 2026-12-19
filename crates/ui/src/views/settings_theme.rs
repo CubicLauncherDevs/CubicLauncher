@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled, Window,
-    div, px, svg,
+    AnyElement, App, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
+    Styled, StyledImage, Window, div, img, px, svg,
 };
 
 use crate::services::i18n;
@@ -158,10 +158,9 @@ pub fn render(
                         .h(px(24.0))
                         .flex_shrink_0()
                         .child(
-                            svg()
-                                .path(icon)
+                            img(crate::components::image_source_for_path(&icon))
                                 .size(px(22.0))
-                                .text_color(tokens.text_primary),
+                                .object_fit(ObjectFit::Contain),
                         )
                         .into_any_element()
                 } else {

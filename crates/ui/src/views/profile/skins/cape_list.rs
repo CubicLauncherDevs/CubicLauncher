@@ -9,7 +9,6 @@ use gpui::{
     px,
 };
 
-use super::svg_icon;
 use crate::services::profile::ProfileCape;
 use crate::theme::Tokens;
 
@@ -87,11 +86,13 @@ pub fn render_cape_list(
                 .items_center()
                 .justify_center()
                 .size_full()
-                .child(svg_icon(
-                    tokens.cubic_logo.to_string(),
-                    16.0,
-                    tokens.text_muted,
-                ))
+                .child(
+                    img(crate::components::image_source_for_path(
+                        tokens.cubic_logo.as_ref(),
+                    ))
+                    .size(px(16.0))
+                    .object_fit(ObjectFit::Contain),
+                )
                 .into_any_element()
         } else {
             div().size_full().into_any_element()

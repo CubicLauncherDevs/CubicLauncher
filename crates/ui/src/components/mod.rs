@@ -19,6 +19,15 @@ pub use segmented::{SegmentedControl, SegmentedOption};
 pub use select::{Dropdown, Select, SelectOption, SelectStatus};
 pub use tooltip::{Tooltip, TooltipPlacement};
 
+pub fn image_source_for_path(path: &str) -> gpui::ImageSource {
+    let path = std::path::Path::new(path);
+    if path.is_absolute() {
+        path.to_path_buf().into()
+    } else {
+        path.to_string_lossy().into_owned().into()
+    }
+}
+
 pub(crate) fn cubic_bezier(t: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     if t <= 0.0 {
         return 0.0;

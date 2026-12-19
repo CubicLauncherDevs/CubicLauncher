@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Corners, InteractiveElement,
-    IntoElement, ParentElement, RenderImage, StatefulInteractiveElement, Styled, Window, canvas,
-    div, point, px, size, svg,
+    IntoElement, ObjectFit, ParentElement, RenderImage, StatefulInteractiveElement, Styled,
+    StyledImage, Window, canvas, div, img, point, px, size,
 };
 
 use super::View;
@@ -305,11 +305,12 @@ fn home(tokens: &Tokens) -> AnyElement {
         .justify_center()
         .gap(px(8.0))
         .child(
-            svg()
-                .path(tokens.cubic_logo.to_string())
-                .size(px(120.0))
-                .opacity(0.5)
-                .text_color(tokens.text_primary),
+            img(crate::components::image_source_for_path(
+                tokens.cubic_logo.as_ref(),
+            ))
+            .size(px(120.0))
+            .object_fit(ObjectFit::Contain)
+            .opacity(0.5),
         )
         .child(
             div()
