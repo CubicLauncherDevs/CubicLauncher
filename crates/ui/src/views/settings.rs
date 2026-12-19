@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 
+use crate::services::i18n;
 use crate::services::instances::{save_setting_bool, save_setting_value};
 use crate::services::interface::{
     FONT_THEME, INTERFACE_DENSITIES, INTERFACE_SCALES, InterfacePreferences, PROJECT_FONTS,
@@ -25,6 +26,7 @@ use crate::views::settings_options::{
 use crate::views::settings_storage::{
     self, StorageHandlers, StorageState, files_label, format_bytes, usage_label,
 };
+use crate::views::settings_theme;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -94,6 +96,7 @@ pub struct SettingsState {
     pub ram_loading: bool,
     pub jvm_args_value: String,
     pub options: OptionsProfilesState,
+    pub theme_id: String,
 }
 
 impl SettingsState {
@@ -148,6 +151,7 @@ impl SettingsState {
             ram_loading: false,
             jvm_args_value: String::new(),
             options,
+            theme_id: String::new(),
         }
     }
 
@@ -179,6 +183,7 @@ pub struct SettingsHandlers {
     pub on_interface_reset: Rc<dyn Fn(&mut Window, &mut App)>,
     pub on_ram_recommended: Rc<dyn Fn(&mut Window, &mut App)>,
     pub on_jvm_preset: Rc<dyn Fn(&'static str, &mut Window, &mut App)>,
+    pub on_theme_select: Rc<dyn Fn(String, &mut Window, &mut App)>,
     pub storage: StorageHandlers,
     pub options: OptionsHandlers,
 }
@@ -953,15 +958,7 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 "Temas",
                 state.sections[2],
                 handlers,
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(select_control(state.theme.clone()))
-                    .child(hint(
-                        tokens,
-                        "Los temas personalizados se aplican en tiempo real.",
-                    ))
-                    .into_any_element(),
+                settings_theme::render(tokens, &state.theme_id, handlers.on_theme_select.clone()),
             ),
             accordion(
                 tokens,
@@ -1955,12 +1952,16 @@ enum SharedOp {
     Purge,
 }
 
+type AppearanceCallback = Rc<RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>>;
+
 pub struct SettingsView {
     tokens: Tokens,
     state: SettingsState,
     version: String,
     on_close: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     on_instances_dir_changed: Option<Rc<dyn Fn(&mut App)>>,
+    on_theme_change: AppearanceCallback,
+    on_language_change: AppearanceCallback,
 }
 
 impl SettingsView {
@@ -1993,24 +1994,37 @@ impl SettingsView {
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(3000);
 
+        let language_callback: AppearanceCallback = Rc::new(RefCell::new(None));
+        let theme_callback: AppearanceCallback = Rc::new(RefCell::new(None));
         let language_value = get_str("language", "es");
-        let language = cx.new(|cx| {
-            Select::new(
-                cx,
-                tokens.clone(),
-                "settings-language",
-                language_value,
-                vec![
-                    SelectOption::new("es", "Español"),
-                    SelectOption::new("en", "English"),
-                ],
-            )
-            .label("Idioma")
-            .on_change(|value, _window, _cx| {
-                save_setting_value("language", serde_json::Value::String(value.to_string()));
+        let language = {
+            let callback = language_callback.clone();
+            cx.new(|cx| {
+                Select::new(
+                    cx,
+                    tokens.clone(),
+                    "settings-language",
+                    language_value,
+                    i18n::language_options()
+                        .into_iter()
+                        .map(|(value, label)| SelectOption::new(value, label))
+                        .collect(),
+                )
+                .label(i18n::t("settings.launcher.language"))
+                .on_change(move |value, window, cx| {
+                    save_setting_value("language", serde_json::Value::String(value.to_string()));
+                    let value = value.to_string();
+                    let callback = callback.clone();
+                    window.defer(cx, move |window, cx| {
+                        if let Some(callback) = callback.borrow().as_ref() {
+                            callback(value.clone(), window, cx);
+                        }
+                    });
+                })
             })
-        });
+        };
         let theme_value = get_str("theme", "dark");
+        let theme_id_value = theme_value.clone();
         let theme = cx.new(|cx| {
             Select::new(
                 cx,
@@ -2333,12 +2347,15 @@ impl SettingsView {
         state.memory_min_value = min_gb;
         state.memory_max_value = max_gb;
         state.jvm_args_value = jvm_args_state_value;
+        state.theme_id = theme_id_value;
         Self {
             tokens,
             state,
             version,
             on_close: None,
             on_instances_dir_changed: None,
+            on_theme_change: theme_callback,
+            on_language_change: language_callback,
         }
     }
 
@@ -2348,6 +2365,27 @@ impl SettingsView {
 
     pub fn set_on_instances_dir_changed(&mut self, handler: Rc<dyn Fn(&mut App)>) {
         self.on_instances_dir_changed = Some(handler);
+    }
+
+    pub fn set_on_theme_change(&mut self, handler: Rc<dyn Fn(String, &mut Window, &mut App)>) {
+        *self.on_theme_change.borrow_mut() = Some(handler);
+    }
+
+    pub fn set_on_language_change(&mut self, handler: Rc<dyn Fn(String, &mut Window, &mut App)>) {
+        *self.on_language_change.borrow_mut() = Some(handler);
+    }
+
+    pub fn refresh_language_options(&mut self, cx: &mut gpui::Context<Self>) {
+        let options = i18n::language_options()
+            .into_iter()
+            .map(|(value, label)| SelectOption::new(value, label))
+            .collect();
+        let current = i18n::current_language();
+        self.state.language.update(cx, |select, cx| {
+            select.set_options(options, cx);
+            select.set_value(current, cx);
+        });
+        cx.notify();
     }
 
     pub fn on_open(&mut self, cx: &mut gpui::Context<Self>) {
@@ -3450,6 +3488,20 @@ impl gpui::Render for SettingsView {
                 let entity = entity.clone();
                 Rc::new(move |preset, _window, cx| {
                     entity.update(cx, |view, cx| view.apply_jvm_preset(preset, cx));
+                })
+            },
+            on_theme_select: {
+                let entity = entity.clone();
+                let callback = self.on_theme_change.clone();
+                Rc::new(move |id, window, cx| {
+                    save_setting_value("theme", serde_json::Value::String(id.clone()));
+                    if let Some(callback) = callback.borrow().as_ref() {
+                        callback(id.clone(), window, cx);
+                    }
+                    entity.update(cx, |view, cx| {
+                        view.state.theme_id = id;
+                        cx.notify();
+                    });
                 })
             },
             on_env_add: {

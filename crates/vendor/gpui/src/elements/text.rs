@@ -243,6 +243,25 @@ impl Element for Text {
     }
 }
 
+type TextTranslator = fn(&str) -> Option<String>;
+
+static TEXT_TRANSLATOR: std::sync::RwLock<Option<TextTranslator>> =
+    std::sync::RwLock::new(None);
+
+/// Registers an application-level translator applied to rendered literal text.
+pub fn set_text_translator(translator: TextTranslator) {
+    *TEXT_TRANSLATOR
+        .write()
+        .unwrap_or_else(|error| error.into_inner()) = Some(translator);
+}
+
+fn translate_text(text: &str) -> Option<String> {
+    let translator = *TEXT_TRANSLATOR
+        .read()
+        .unwrap_or_else(|error| error.into_inner());
+    translator.and_then(|translator| translator(text))
+}
+
 impl Element for &'static str {
     type RequestLayoutState = TextLayout;
     type PrepaintState = ();
@@ -263,7 +282,10 @@ impl Element for &'static str {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state = TextLayout::default();
-        let layout_id = state.layout(SharedString::new_static(self), None, window, cx);
+        let text = translate_text(self)
+            .map(SharedString::from)
+            .unwrap_or_else(|| SharedString::new_static(self));
+        let layout_id = state.layout(text, None, window, cx);
         (layout_id, state)
     }
 
@@ -276,7 +298,9 @@ impl Element for &'static str {
         _window: &mut Window,
         _cx: &mut App,
     ) {
-        text_layout.prepaint(bounds, self)
+        let translated = translate_text(self);
+        let text = translated.as_deref().unwrap_or(self);
+        text_layout.prepaint(bounds, text)
     }
 
     fn paint(
@@ -289,7 +313,9 @@ impl Element for &'static str {
         window: &mut Window,
         cx: &mut App,
     ) {
-        text_layout.paint(self, window, cx)
+        let translated = translate_text(self);
+        let text = translated.as_deref().unwrap_or(self);
+        text_layout.paint(text, window, cx)
     }
 }
 
@@ -328,6 +354,9 @@ impl Element for SharedString {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
+        if let Some(translated) = translate_text(self.as_ref()) {
+            *self = SharedString::from(translated);
+        }
         let state = TextLayout::default();
         let layout_id = state.layout(self.clone(), None, window, cx);
         (layout_id, state)

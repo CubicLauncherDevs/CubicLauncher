@@ -644,6 +644,9 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
+            let placeholder = crate::services::i18n::translate_text(&placeholder)
+                .map(SharedString::from)
+                .unwrap_or(placeholder);
             (placeholder, self.placeholder_color)
         } else {
             (content, style.color)

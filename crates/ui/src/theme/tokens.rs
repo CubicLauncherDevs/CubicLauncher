@@ -1,5 +1,7 @@
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::ops::Deref;
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{LazyLock, Mutex};
 
 use gpui::{Font, FontWeight, Hsla, Pixels, SharedString, px, rgb, rgba};
 
@@ -25,7 +27,7 @@ use super::parse::{
 };
 
 #[derive(Clone)]
-pub struct Tokens {
+pub struct ThemeSnapshot {
     pub bg_main: Hsla,
     pub bg_sidebar: Hsla,
     pub bg_card: Hsla,
@@ -152,18 +154,18 @@ pub struct Tokens {
     pub cubic_logo: SharedString,
 }
 
-impl Default for Tokens {
+impl Default for ThemeSnapshot {
     fn default() -> Self {
         Self::from_variables(HashMap::new())
     }
 }
 
-impl Tokens {
+impl ThemeSnapshot {
     pub fn dark() -> Self {
         Self::default()
     }
 
-    pub fn from_theme_json(json: &str) -> Self {
+    pub(crate) fn from_theme_json(json: &str) -> Self {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
             return Self::default();
         };
@@ -542,6 +544,54 @@ impl Tokens {
             ..Default::default()
         }
     }
+}
+
+static CURRENT_THEME: AtomicPtr<ThemeSnapshot> = AtomicPtr::new(std::ptr::null_mut());
+static FALLBACK_THEME: LazyLock<ThemeSnapshot> = LazyLock::new(ThemeSnapshot::default);
+
+#[derive(Clone, Copy, Default)]
+pub struct Tokens;
+
+pub fn theme_snapshot(json: &str) -> ThemeSnapshot {
+    ThemeSnapshot::from_theme_json(json)
+}
+
+pub fn install_theme(snapshot: ThemeSnapshot) -> Tokens {
+    let pointer = Box::leak(Box::new(snapshot)) as *mut ThemeSnapshot;
+    CURRENT_THEME.store(pointer, Ordering::Release);
+    Tokens
+}
+
+impl Tokens {
+    pub fn from_theme_json(json: &str) -> Self {
+        install_theme(theme_snapshot(json))
+    }
+}
+
+impl Deref for Tokens {
+    type Target = ThemeSnapshot;
+
+    fn deref(&self) -> &Self::Target {
+        let pointer = CURRENT_THEME.load(Ordering::Acquire);
+        if pointer.is_null() {
+            &FALLBACK_THEME
+        } else {
+            unsafe { &*pointer }
+        }
+    }
+}
+
+pub fn theme_preview(json: &str) -> Option<(Hsla, Hsla, Hsla)> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    if value
+        .get("variables")
+        .and_then(serde_json::Value::as_object)
+        .is_none()
+    {
+        return None;
+    }
+    let snapshot = ThemeSnapshot::from_theme_json(json);
+    Some((snapshot.bg_main, snapshot.accent, snapshot.text_primary))
 }
 
 fn extract_url(value: &str) -> String {

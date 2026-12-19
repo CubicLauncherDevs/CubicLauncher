@@ -60,6 +60,7 @@ pub struct CubicApp {
     launch_hide_on_launch: bool,
     launch_hidden: bool,
     launch_hide_generation: u64,
+    theme_generation: u64,
     window_handle: gpui::AnyWindowHandle,
     java_prompt: Option<JavaPromptState>,
     drawer: DrawerState,
@@ -202,6 +203,69 @@ fn sort_instances(instances: &mut [Instance]) {
 }
 
 impl CubicApp {
+    pub(super) fn refresh_appearance(&mut self, cx: &mut Context<Self>) {
+        self.settings_view.update(cx, |_, cx| cx.notify());
+        self.servers_view.update(cx, |_, cx| cx.notify());
+        self.worlds_view.update(cx, |_, cx| cx.notify());
+        if let Some(profile_view) = self.profile_view.as_ref() {
+            profile_view.update(cx, |_, cx| cx.notify());
+        }
+        cx.refresh_windows();
+        cx.notify();
+    }
+
+    pub(super) fn apply_theme(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.theme_generation = self.theme_generation.wrapping_add(1);
+        let token = self.theme_generation;
+        let id = id.to_string();
+        let handle = crate::services::tasks::spawn_blocking(move || {
+            crate::services::theme::prepare_theme(&id)
+        });
+        cx.spawn(async move |this, cx| {
+            let prepared = handle.await.ok().flatten();
+            this.update(cx, |app, cx| {
+                if app.theme_generation != token {
+                    return;
+                }
+                if let Some(prepared) = prepared {
+                    app.tokens = Tokens::from_theme_json(&prepared.json);
+                    app.background_image = prepared.background;
+                    app.refresh_appearance(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn apply_language(&mut self, code: &str, cx: &mut Context<Self>) {
+        let code = code.to_string();
+        let loaded = crate::services::i18n::set_language(&code);
+        if !loaded && !matches!(code.as_str(), "es" | "en") {
+            let download_code = code.clone();
+            let handle = crate::services::tasks::spawn(async move {
+                crate::services::i18n::download_language(&download_code).await
+            });
+            cx.spawn(async move |this, cx| {
+                if handle.await.unwrap_or(false) {
+                    this.update(cx, |app, cx| {
+                        crate::services::i18n::set_language(&code);
+                        app.settings_view
+                            .update(cx, |view, cx| view.refresh_language_options(cx));
+                        crate::services::discord_presence::refresh_activity();
+                        app.refresh_appearance(cx);
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+        }
+        self.settings_view
+            .update(cx, |view, cx| view.refresh_language_options(cx));
+        crate::services::discord_presence::refresh_activity();
+        self.refresh_appearance(cx);
+    }
+
     fn close_drawer(&mut self, cx: &mut Context<Self>) {
         if !self.drawer.open {
             return;

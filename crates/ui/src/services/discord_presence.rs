@@ -1,4 +1,4 @@
-use std::sync::{LazyLock, Mutex as StdMutex, OnceLock};
+use std::sync::{Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use communicator::{Activity, DiscordRpcClient};
@@ -23,9 +23,6 @@ impl Default for PresenceStrings {
         }
     }
 }
-
-static PRESENCE_STRINGS: LazyLock<StdMutex<PresenceStrings>> =
-    LazyLock::new(|| StdMutex::new(PresenceStrings::default()));
 
 fn now_secs() -> u64 {
     SystemTime::now()
@@ -268,14 +265,24 @@ async fn run_worker(mut rx: watch::Receiver<PresenceState>) {
     }
 }
 
+pub fn refresh_activity() {
+    let Some(presence) = DISCORD.get() else {
+        return;
+    };
+    let state = presence.state_tx.borrow().clone();
+    crate::services::tasks::spawn(async move {
+        apply(&state).await;
+    });
+}
+
 async fn apply(state: &PresenceState) -> bool {
     let Some(presence) = DISCORD.get() else {
         return false;
     };
-    let strings = PRESENCE_STRINGS
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .clone();
+    let strings = PresenceStrings {
+        idle: super::i18n::t("discord.presence.idle"),
+        playing: super::i18n::t("discord.presence.playing"),
+    };
     let activity = state.to_activity(&strings, presence.session_start);
     let guard = presence.client.lock().await;
     let Some(client) = guard.as_ref() else {

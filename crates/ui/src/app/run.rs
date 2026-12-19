@@ -28,18 +28,23 @@ use super::CubicApp;
 use super::instance_editor::InstanceEditorState;
 
 pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
-    let theme_json =
-        std::fs::read_to_string(static_dir.join("themes/dark/dark.json")).unwrap_or_default();
-    let tokens = Tokens::from_theme_json(&theme_json);
-    let background_image = tokens.bg_image.as_ref().and_then(|image| {
-        let path = static_dir.join(image.trim_start_matches('/'));
-        let brightness = if tokens.bg_image_filter_disabled {
-            1.0
-        } else {
-            tokens.bg_image_brightness
-        };
-        crate::assets::load_background(&path, tokens.bg_image_blur, brightness)
-    });
+    let boot_settings = crate::services::instances::load_settings_document();
+    let boot_language = boot_settings
+        .get("language")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("es")
+        .to_string();
+    let language_loaded = crate::services::i18n::set_language(&boot_language);
+    gpui::set_text_translator(crate::services::i18n::translate_text);
+    crate::services::theme::init(static_dir.clone());
+    let theme_id = boot_settings
+        .get("theme")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("dark");
+    let background_image = crate::services::theme::apply_theme(theme_id)
+        .or_else(|| crate::services::theme::apply_theme("dark"))
+        .flatten();
+    let tokens = Tokens::default();
 
     application()
         .with_assets(Assets::new(static_dir))
@@ -627,6 +632,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         launch_hide_on_launch: false,
                         launch_hidden: false,
                         launch_hide_generation: 0,
+                        theme_generation: 0,
                         window_handle: window.window_handle(),
                         java_prompt: None,
                         drawer: DrawerState::default(),
@@ -1091,8 +1097,38 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                                 app.update(cx, |app, cx| app.refresh_instances(cx));
                             }
                         }));
+                        let weak_theme = weak_view.clone();
+                        settings.set_on_theme_change(Rc::new(move |id, _window, cx| {
+                            if let Some(app) = weak_theme.upgrade() {
+                                app.update(cx, |app, cx| app.apply_theme(&id, cx));
+                            }
+                        }));
+                        let weak_language = weak_view.clone();
+                        settings.set_on_language_change(Rc::new(move |code, _window, cx| {
+                            if let Some(app) = weak_language.upgrade() {
+                                app.update(cx, |app, cx| app.apply_language(&code, cx));
+                            }
+                        }));
                         cx.notify();
                     });
+                    if !language_loaded && !matches!(boot_language.as_str(), "es" | "en") {
+                        let weak_language = weak_view.clone();
+                        let code = boot_language.clone();
+                        let handle = crate::services::tasks::spawn(async move {
+                            crate::services::i18n::download_language(&code).await
+                        });
+                        cx.spawn(async move |cx| {
+                            let ok = handle.await.unwrap_or(false);
+                            if ok && let Some(app) = weak_language.upgrade() {
+                                let code = boot_language.clone();
+                                app.update(cx, |app, cx| {
+                                    crate::services::i18n::set_language(&code);
+                                    app.refresh_appearance(cx);
+                                });
+                            }
+                        })
+                        .detach();
+                    }
                     view.update(cx, |app, cx| {
                         app.refresh_active_user(cx);
                         cx.observe_window_bounds(window, |_, _, cx| cx.notify())

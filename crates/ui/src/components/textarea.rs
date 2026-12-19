@@ -538,6 +538,9 @@ impl Element for TextAreaElement {
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let (display_text, text_color) = if content_is_empty {
+            let placeholder = crate::services::i18n::translate_text(&placeholder)
+                .map(SharedString::from)
+                .unwrap_or(placeholder);
             (placeholder, self.placeholder_color)
         } else {
             (content, style.color)

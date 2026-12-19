@@ -728,7 +728,9 @@ fn instance_icon(tokens: &Tokens, instance: &Instance, size: f32, radius: f32) -
 }
 
 fn measure_button_text(tokens: &Tokens, window: &Window, text: &str) -> f32 {
-    let text: SharedString = text.to_string().into();
+    let text: SharedString = crate::services::i18n::translate_text(text)
+        .unwrap_or_else(|| text.to_string())
+        .into();
     let run = TextRun {
         len: text.len(),
         font: tokens.font(gpui::FontWeight(800.0)),

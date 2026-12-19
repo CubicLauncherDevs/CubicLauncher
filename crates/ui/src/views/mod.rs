@@ -14,4 +14,5 @@ pub mod servers;
 pub mod settings;
 pub mod settings_options;
 pub mod settings_storage;
+pub mod settings_theme;
 pub mod worlds;
