@@ -70,6 +70,9 @@ fn fit_frame(frame: image::Frame) -> image::Frame {
 }
 
 fn decode_image(bytes: &[u8]) -> Option<Vec<image::Frame>> {
+    if crate::assets::exceeds_dimension(bytes, 2048) {
+        return None;
+    }
     let format = image::guess_format(bytes).ok()?;
     match format {
         image::ImageFormat::Gif => {

@@ -158,6 +158,11 @@ impl CubicApp {
             return;
         }
         self.modpack_update_open = true;
+        tracing::info!(
+            "modal actualizar modpack {} · {}MB",
+            pack.name,
+            crate::services::system::process_memory_mb()
+        );
         self.modpack_applied = false;
         self.modpack_update_error = None;
         self.modpack_versions.clear();

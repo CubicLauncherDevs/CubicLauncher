@@ -300,7 +300,7 @@ impl ThemeSnapshot {
         };
         let family = raw("--font-family")
             .and_then(|value| value.split(',').next().map(str::trim).map(str::to_string))
-            .map(|name| name.trim_matches(['"', '\'']).to_string())
+            .map(|name| normalize_font_family(name.trim_matches(['"', '\'']).to_string()))
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "Cantarell".to_string());
 
@@ -528,7 +528,9 @@ impl ThemeSnapshot {
             backdrop_blur_dropdown: length("--backdrop-blur-dropdown", px(4.0)),
             font_family: SharedString::from(family),
             font_family_mono: SharedString::from(
-                raw("--font-family-mono").unwrap_or_else(|| "monospace".to_string()),
+                raw("--font-family-mono")
+                    .map(normalize_font_family)
+                    .unwrap_or_else(|| "monospace".to_string()),
             ),
             font_size_base: length("--font-size-base", px(14.0)),
             font_size_sm: length("--font-size-sm", px(12.0)),
@@ -611,6 +613,21 @@ pub struct Tokens;
 
 pub fn theme_snapshot(json: &str) -> ThemeSnapshot {
     ThemeSnapshot::from_theme_json(json)
+}
+
+fn normalize_font_family(name: String) -> String {
+    // -apple-system solo existe en macOS: fuera de ahí fontdb no lo encuentra
+    // y GPUI loguea un WARN por cada peso en cada repaint.
+    if name.trim_matches(['"', '\'']) != "-apple-system" {
+        return name;
+    }
+    if cfg!(target_os = "windows") {
+        "Segoe UI".to_string()
+    } else if cfg!(target_os = "macos") {
+        name
+    } else {
+        "sans-serif".to_string()
+    }
 }
 
 pub fn install_theme(snapshot: ThemeSnapshot) -> Tokens {

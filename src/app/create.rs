@@ -21,6 +21,10 @@ use super::sort_instances;
 impl CubicApp {
     pub(super) fn open_create_modal(&mut self, cx: &mut Context<Self>) {
         self.create_modal_open = true;
+        tracing::info!(
+            "modal crear instancia · {}MB",
+            crate::services::system::process_memory_mb()
+        );
         self.create_mode = "choose".to_string();
         self.create_loader = "vanilla".to_string();
         self.create_icon = None;
@@ -35,7 +39,9 @@ impl CubicApp {
         self.create_busy = false;
         self.create_error = None;
         self.create_tab = "manual".to_string();
-        self.modrinth_results.clear();
+        // Sin clear de resultados ni reset de top_requested: ya los limpia
+        // close_create_modal. Limpiar acá relanzaba los fetches de top en
+        // cada apertura y ciclar el modal los solapaba.
         self.modrinth_selected_project = None;
         self.modrinth_versions.clear();
         self.modrinth_selected_version = None;
@@ -48,11 +54,8 @@ impl CubicApp {
         self.modrinth_error = None;
         self.modrinth_request_id = self.modrinth_request_id.wrapping_add(1);
         self.modrinth_search_debounce = self.modrinth_search_debounce.wrapping_add(1);
-        self.modrinth_top_requested = false;
         self.curseforge_request_id = self.curseforge_request_id.wrapping_add(1);
         self.curseforge_search_debounce = self.curseforge_search_debounce.wrapping_add(1);
-        self.curseforge_top_requested = false;
-        self.curseforge_results.clear();
         self.curseforge_selected_project = None;
         self.curseforge_versions.clear();
         self.curseforge_selected_version = None;
@@ -160,6 +163,10 @@ impl CubicApp {
         self.create_icon_picker_open = false;
         self.modrinth_request_id = self.modrinth_request_id.wrapping_add(1);
         self.curseforge_request_id = self.curseforge_request_id.wrapping_add(1);
+        self.modrinth_loading = false;
+        self.curseforge_loading = false;
+        self.modrinth_top_requested = false;
+        self.curseforge_top_requested = false;
         self.modrinth_results.clear();
         self.modrinth_results.shrink_to_fit();
         self.curseforge_results.clear();
@@ -205,6 +212,11 @@ impl CubicApp {
         }
         self.create_mode = mode;
         if self.create_mode == "pack" {
+            tracing::info!(
+                "crear instancia basada en modpack (tab {}) · {}MB",
+                self.create_tab,
+                crate::services::system::process_memory_mb()
+            );
             match self.create_tab.as_str() {
                 "curseforge" => self.ensure_curseforge_top(cx),
                 "modrinth" => self.ensure_modrinth_top(cx),
@@ -216,6 +228,11 @@ impl CubicApp {
 
     pub(super) fn select_create_tab(&mut self, tab: String, cx: &mut Context<Self>) {
         self.create_tab = tab;
+        tracing::info!(
+            "crear instancia tab {} · {}MB",
+            self.create_tab,
+            crate::services::system::process_memory_mb()
+        );
         self.create_error = None;
         self.reset_pack_custom_name(cx);
         if self.create_mode == "pack" {
@@ -234,6 +251,10 @@ impl CubicApp {
     }
 
     pub(super) fn select_modrinth_back(&mut self, cx: &mut Context<Self>) {
+        tracing::info!(
+            "salir de modpack modrinth · {}MB",
+            crate::services::system::process_memory_mb()
+        );
         self.reset_pack_custom_name(cx);
         self.modrinth_selected_project = None;
         self.modrinth_versions.clear();
@@ -391,6 +412,10 @@ impl CubicApp {
             let result = handle.await;
             this.update(cx, |app, cx| {
                 if request_id != app.modrinth_request_id {
+                    if !app.create_modal_open {
+                        app.modrinth_loading = false;
+                        app.modrinth_top_requested = false;
+                    }
                     return;
                 }
                 app.modrinth_loading = false;
@@ -421,6 +446,16 @@ impl CubicApp {
     }
 
     pub(super) fn select_modrinth_project(&mut self, id: String, cx: &mut Context<Self>) {
+        let title = self
+            .modrinth_results
+            .iter()
+            .find(|project| project.id == id)
+            .map(|project| project.title.clone())
+            .unwrap_or_else(|| id.clone());
+        tracing::info!(
+            "modpack modrinth {title} · {}MB",
+            crate::services::system::process_memory_mb()
+        );
         self.reset_pack_custom_name(cx);
         self.modrinth_selected_project = Some(id.clone());
         self.modrinth_versions.clear();
@@ -914,6 +949,10 @@ impl CubicApp {
             let result = handle.await;
             this.update(cx, |app, cx| {
                 if request_id != app.curseforge_request_id {
+                    if !app.create_modal_open {
+                        app.curseforge_loading = false;
+                        app.curseforge_top_requested = false;
+                    }
                     return;
                 }
                 app.curseforge_loading = false;
@@ -944,6 +983,10 @@ impl CubicApp {
     }
 
     pub(super) fn select_curseforge_back(&mut self, cx: &mut Context<Self>) {
+        tracing::info!(
+            "salir de modpack curseforge · {}MB",
+            crate::services::system::process_memory_mb()
+        );
         self.reset_pack_custom_name(cx);
         self.curseforge_selected_project = None;
         self.curseforge_versions.clear();
@@ -961,6 +1004,16 @@ impl CubicApp {
     }
 
     pub(super) fn select_curseforge_project(&mut self, id: String, cx: &mut Context<Self>) {
+        let title = self
+            .curseforge_results
+            .iter()
+            .find(|project| project.id == id)
+            .map(|project| project.name.clone())
+            .unwrap_or_else(|| id.clone());
+        tracing::info!(
+            "modpack curseforge {title} · {}MB",
+            crate::services::system::process_memory_mb()
+        );
         self.reset_pack_custom_name(cx);
         self.curseforge_selected_project = Some(id.clone());
         self.curseforge_versions.clear();

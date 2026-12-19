@@ -16,12 +16,15 @@ static THEME_LIST: LazyLock<Mutex<Option<Arc<Vec<ThemeInfo>>>>> =
     LazyLock::new(|| Mutex::new(None));
 const MAX_USER_PREPARED_THEMES: usize = 3;
 const MAX_ICON_CACHE: usize = 32;
+const MAX_THEME_ICON_DIMENSION: u32 = 256;
 static PREPARED_THEMES: LazyLock<Mutex<HashMap<String, PreparedTheme>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static PREPARED_ORDER: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 static ICON_CACHE: LazyLock<Mutex<HashMap<PathBuf, SvgOverride>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static LOADED_FONTS: LazyLock<Mutex<HashSet<PathBuf>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+static ATTEMPTED_FONTS: LazyLock<Mutex<HashSet<PathBuf>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
 #[derive(Clone)]
@@ -438,6 +441,22 @@ fn load_icon_file(path: &Path) -> Option<SvgOverride> {
         "png" | "webp" | "jpg" | "jpeg" | "gif" => {
             let bytes = std::fs::read(path).ok()?;
             let decoded = image::load_from_memory(&bytes).ok()?.into_rgba8();
+            // A tamaño nativo un PNG de 512px retiene 1MB en la caché; los
+            // iconos se muestran a <=112px.
+            let decoded = if decoded.width().max(decoded.height()) > MAX_THEME_ICON_DIMENSION {
+                let scale =
+                    MAX_THEME_ICON_DIMENSION as f32 / decoded.width().max(decoded.height()) as f32;
+                let target_width = ((decoded.width() as f32 * scale).round() as u32).max(1);
+                let target_height = ((decoded.height() as f32 * scale).round() as u32).max(1);
+                image::imageops::resize(
+                    &decoded,
+                    target_width,
+                    target_height,
+                    image::imageops::FilterType::Triangle,
+                )
+            } else {
+                decoded
+            };
             let (width, height) = decoded.dimensions();
             let mut pixels = decoded.into_raw();
             for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -492,9 +511,12 @@ pub fn read_theme_font_files(fonts: &[String]) -> PendingFonts {
     let loaded = LOADED_FONTS
         .lock()
         .unwrap_or_else(|error| error.into_inner());
+    let attempted = ATTEMPTED_FONTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     for font in fonts {
         let path = PathBuf::from(font);
-        if loaded.contains(&path) || pending.paths.contains(&path) {
+        if loaded.contains(&path) || attempted.contains(&path) || pending.paths.contains(&path) {
             continue;
         }
         if let Ok(bytes) = std::fs::read(&path) {
@@ -509,12 +531,19 @@ pub fn register_theme_fonts(cx: &gpui::App, pending: PendingFonts) {
     if pending.bytes.is_empty() {
         return;
     }
-    match cx.text_system().add_fonts(pending.bytes) {
+    let PendingFonts { paths, bytes } = pending;
+    // Marcar intentadas también las fallidas: una fuente corrupta se relee y
+    // re-parsea en cada cambio de theme si solo se registran los éxitos.
+    ATTEMPTED_FONTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .extend(paths.iter().cloned());
+    match cx.text_system().add_fonts(bytes) {
         Ok(()) => {
             LOADED_FONTS
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
-                .extend(pending.paths);
+                .extend(paths);
         }
         Err(error) => {
             tracing::warn!("No se pudo cargar la fuente del theme: {error:#}");

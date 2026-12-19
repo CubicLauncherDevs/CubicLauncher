@@ -390,6 +390,10 @@ impl CubicApp {
         if self.market.key.is_empty() {
             return;
         }
+        tracing::info!(
+            "market search reset={reset} · {}MB",
+            crate::services::system::process_memory_mb()
+        );
         if self.market.filters.source == MarketSource::Local {
             self.market.error = None;
             self.sync_market_selects(cx);

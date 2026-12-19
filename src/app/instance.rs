@@ -23,6 +23,7 @@ impl CubicApp {
 
     pub(super) fn select(&mut self, view: View, cx: &mut Context<Self>) {
         self.view = view;
+        tracing::info!("vista {:?}", self.view);
         self.clear_instance_hover();
         cx.notify();
     }
@@ -190,12 +191,26 @@ impl CubicApp {
             .iter()
             .position(|instance| instance.uuid == updated.uuid);
         if let Some(index) = old_index {
+            let old_icon =
+                super::instance_editor::instance_icon_string(self.instances[index].icon.as_ref());
+            let new_icon = super::instance_editor::instance_icon_string(updated.icon.as_ref());
+            if old_icon.as_deref() != new_icon.as_deref()
+                && let Some(old_icon) = old_icon
+            {
+                Self::remove_instance_icon_asset(cx, &old_icon);
+            }
             self.instances[index] = updated;
         } else {
             self.instances.push(updated);
         }
         sort_instances(&mut self.instances);
         cx.notify();
+    }
+
+    fn remove_instance_icon_asset(cx: &mut Context<Self>, icon: &str) {
+        // La asset cache de GPUI no evicta sola: sin esto, el icono viejo
+        // queda retenido aunque la instancia ya no lo use.
+        cx.remove_asset::<gpui::ImageAssetLoader>(&gpui::Resource::Embedded(icon.into()));
     }
 
     pub(super) fn flush_playtime(&mut self, cx: &mut Context<Self>) {
@@ -345,6 +360,10 @@ impl CubicApp {
     }
 
     pub(super) fn select_instance_section(&mut self, section: String, cx: &mut Context<Self>) {
+        tracing::info!(
+            "sección {section} · {}MB",
+            crate::services::system::process_memory_mb()
+        );
         self.clear_instance_hover();
         if !matches!(section.as_str(), "market" | "resources" | "shaderpacks") {
             self.leave_market(cx);
@@ -720,6 +739,11 @@ impl CubicApp {
         ));
         self.delete_busy = false;
         self.delete_error = None;
+        tracing::info!(
+            "modal borrar instancia {} · {}MB",
+            instance.name,
+            crate::services::system::process_memory_mb()
+        );
         cx.notify();
     }
 
@@ -761,6 +785,16 @@ impl CubicApp {
                 app.delete_busy = false;
                 match result {
                     Ok(Ok(())) => {
+                        if let Some(icon) = app
+                            .instances
+                            .iter()
+                            .find(|instance| instance.uuid == uuid)
+                            .and_then(|instance| {
+                                super::instance_editor::instance_icon_string(instance.icon.as_ref())
+                            })
+                        {
+                            Self::remove_instance_icon_asset(cx, &icon);
+                        }
                         app.instances.retain(|instance| instance.uuid != uuid);
                         if app.selected_instance.as_deref() == Some(uuid.as_str()) {
                             app.selected_instance = None;
@@ -854,6 +888,10 @@ impl CubicApp {
                     instance_uuid,
                     server_address: self.launch_server.take(),
                 });
+                tracing::info!(
+                    "modal java requerido · {}MB",
+                    crate::services::system::process_memory_mb()
+                );
             }
             LaunchEvent::Log { line } => {
                 if self.launch_hide_on_launch

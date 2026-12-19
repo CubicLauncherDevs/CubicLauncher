@@ -41,12 +41,25 @@ impl AssetSource for Assets {
 }
 
 const MAX_BACKGROUND_DIMENSION: u32 = 1024;
+const MAX_SOURCE_DIMENSION: u32 = 2048;
+
+/// True when the encoded image header declares a side over `max_dimension`.
+/// Reading dimensions costs parsing the header only; decoding a huge image
+/// just to shrink it afterwards spikes hundreds of MB transiently.
+pub(crate) fn exceeds_dimension(bytes: &[u8], max_dimension: u32) -> bool {
+    image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_dimensions().ok())
+        .is_some_and(|(width, height)| width.max(height) > max_dimension)
+}
 
 pub fn load_background(path: &Path, blur: f32, brightness: f32) -> Option<Arc<RenderImage>> {
-    let decoded = {
-        let bytes = std::fs::read(path).ok()?;
-        image::load_from_memory(&bytes).ok()?.into_rgba8()
-    };
+    let bytes = std::fs::read(path).ok()?;
+    if exceeds_dimension(&bytes, MAX_SOURCE_DIMENSION) {
+        return None;
+    }
+    let decoded = image::load_from_memory(&bytes).ok()?.into_rgba8();
     let (width, height) = decoded.dimensions();
     let max_dimension = width.max(height);
     let (mut processed, blur_scale) = if max_dimension > MAX_BACKGROUND_DIMENSION {

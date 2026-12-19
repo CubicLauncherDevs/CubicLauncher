@@ -293,6 +293,11 @@ impl CubicApp {
             return;
         };
         let icon = instance_icon_string(instance.icon.as_ref());
+        tracing::info!(
+            "editor instancia {} · {}MB",
+            instance.name,
+            crate::services::system::process_memory_mb()
+        );
         let (loader, mc_version, loader_version) = versions::parse_version_id(&instance.version);
         let saved = crate::services::instances::load_saved_settings();
         let (use_overrides, java_version, min_value, max_value, jvm_text) =
