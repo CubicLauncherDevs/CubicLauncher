@@ -13,9 +13,13 @@ const MAX_PACK_ICON_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PACK_ICON_DIMENSION: u32 = 8192;
 const PACK_ICON_DIMENSION: u32 = 256;
 const MAX_CACHED_IMAGES: usize = 32;
-// Los iconos se muestran a <=112px y las imágenes de README a <=600px; decodificar
-// a resolución completa (p. ej. 2000x2000 = 16MB por imagen) era el pico al abrir modales.
-const MAX_DECODE_DIMENSION: u32 = 512;
+// Los iconos de lista/detalle se muestran a <=112px; las imágenes de README
+// hasta ~600px. Decodificar todo a 512px retenía hasta 1MB por icono.
+pub const ICON_MAX_DIMENSION: u32 = 256;
+pub const IMAGE_MAX_DIMENSION: u32 = 512;
+// Un GIF/WebP animado retiene todos sus frames: sin tope, uno de 50 frames a
+// 512px son 50MB por imagen. Presupuesto total de píxeles decodificados.
+const MAX_DECODED_PIXELS: u64 = 4_000_000;
 
 static IMAGE_CACHE: LazyLock<Mutex<HashMap<String, Arc<RenderImage>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -51,13 +55,13 @@ fn swap_red_blue(frame: &mut image::Frame) {
     }
 }
 
-fn fit_frame(frame: image::Frame) -> image::Frame {
+fn fit_frame(frame: image::Frame, max_dimension: u32) -> image::Frame {
     let (width, height) = frame.buffer().dimensions();
     let longest = width.max(height);
-    if longest <= MAX_DECODE_DIMENSION || frame.left() != 0 || frame.top() != 0 {
+    if longest <= max_dimension || frame.left() != 0 || frame.top() != 0 {
         return frame;
     }
-    let scale = MAX_DECODE_DIMENSION as f32 / longest as f32;
+    let scale = max_dimension as f32 / longest as f32;
     let target_width = ((width as f32 * scale).round() as u32).max(1);
     let target_height = ((height as f32 * scale).round() as u32).max(1);
     let resized = image::imageops::resize(
@@ -69,7 +73,20 @@ fn fit_frame(frame: image::Frame) -> image::Frame {
     image::Frame::from_parts(resized, 0, 0, frame.delay())
 }
 
-fn decode_image(bytes: &[u8]) -> Option<Vec<image::Frame>> {
+fn truncate_frames(mut frames: Vec<image::Frame>) -> Vec<image::Frame> {
+    let mut pixels: u64 = 0;
+    for (index, frame) in frames.iter().enumerate() {
+        let (width, height) = frame.buffer().dimensions();
+        pixels += u64::from(width) * u64::from(height);
+        if pixels > MAX_DECODED_PIXELS && index > 0 {
+            frames.truncate(index);
+            break;
+        }
+    }
+    frames
+}
+
+fn decode_image(bytes: &[u8], max_dimension: u32) -> Option<Vec<image::Frame>> {
     if crate::assets::exceeds_dimension(bytes, 2048) {
         return None;
     }
@@ -82,13 +99,13 @@ fn decode_image(bytes: &[u8]) -> Option<Vec<image::Frame>> {
                 .filter_map(Result::ok)
                 .map(|mut frame| {
                     swap_red_blue(&mut frame);
-                    fit_frame(frame)
+                    fit_frame(frame, max_dimension)
                 })
                 .collect();
             if frames.is_empty() {
                 return None;
             }
-            Some(frames)
+            Some(truncate_frames(frames))
         }
         image::ImageFormat::WebP => {
             let decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).ok()?;
@@ -98,11 +115,11 @@ fn decode_image(bytes: &[u8]) -> Option<Vec<image::Frame>> {
                     .filter_map(Result::ok)
                     .map(|mut frame| {
                         swap_red_blue(&mut frame);
-                        frame
+                        fit_frame(frame, max_dimension)
                     })
                     .collect();
                 if !frames.is_empty() {
-                    return Some(frames);
+                    return Some(truncate_frames(frames));
                 }
             }
             let mut decoded = image::load_from_memory_with_format(bytes, format)
@@ -111,7 +128,7 @@ fn decode_image(bytes: &[u8]) -> Option<Vec<image::Frame>> {
             for pixel in decoded.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
-            Some(vec![fit_frame(image::Frame::new(decoded))])
+            Some(vec![fit_frame(image::Frame::new(decoded), max_dimension)])
         }
         _ => {
             let mut decoded = image::load_from_memory_with_format(bytes, format)
@@ -120,17 +137,22 @@ fn decode_image(bytes: &[u8]) -> Option<Vec<image::Frame>> {
             for pixel in decoded.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
-            Some(vec![fit_frame(image::Frame::new(decoded))])
+            Some(vec![fit_frame(image::Frame::new(decoded), max_dimension)])
         }
     }
 }
 
 pub async fn fetch_image(url: &str) -> Option<Arc<RenderImage>> {
+    fetch_image_sized(url, IMAGE_MAX_DIMENSION).await
+}
+
+pub async fn fetch_image_sized(url: &str, max_dimension: u32) -> Option<Arc<RenderImage>> {
     let url = url.trim();
     if url.is_empty() {
         return None;
     }
-    if let Some(image) = cached_image(url) {
+    let cache_key = format!("{max_dimension}:{url}");
+    if let Some(image) = cached_image(&cache_key) {
         return Some(image);
     }
     let bytes = reqwest::Client::builder()
@@ -150,19 +172,22 @@ pub async fn fetch_image(url: &str) -> Option<Arc<RenderImage>> {
     if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
         return None;
     }
-    let frames = decode_image(&bytes)?;
+    let frames = decode_image(&bytes, max_dimension)?;
     let image = Arc::new(RenderImage::new(frames));
-    cache_image(url.to_string(), image.clone());
+    cache_image(cache_key, image.clone());
     Some(image)
 }
 
 /// Descarga en grupos chicos: lanzar todas las URLs a la vez (página completa de
 /// iconos o README) dispara el pico de red y de memoria al abrir el modal.
-pub async fn fetch_images(urls: Vec<String>) -> Vec<(String, Option<Arc<RenderImage>>)> {
+pub async fn fetch_images(
+    urls: Vec<String>,
+    max_dimension: u32,
+) -> Vec<(String, Option<Arc<RenderImage>>)> {
     let mut out = Vec::with_capacity(urls.len());
     for chunk in urls.chunks(4) {
         let fetched = futures::future::join_all(chunk.iter().cloned().map(|url| async move {
-            let image = fetch_image(&url).await;
+            let image = fetch_image_sized(&url, max_dimension).await;
             (url, image)
         }))
         .await;

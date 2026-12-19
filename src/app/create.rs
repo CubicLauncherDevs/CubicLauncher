@@ -355,7 +355,11 @@ impl CubicApp {
             return;
         }
         let handle = crate::services::tasks::spawn(async move {
-            let results = crate::services::modpack_icons::fetch_images(urls).await;
+            let results = crate::services::modpack_icons::fetch_images(
+                urls,
+                crate::services::modpack_icons::ICON_MAX_DIMENSION,
+            )
+            .await;
             let mut map = HashMap::new();
             for (url, image) in results {
                 if let Some(image) = image {
@@ -499,7 +503,11 @@ impl CubicApp {
                 return;
             }
             let images = crate::services::tasks::spawn(async move {
-                let fetched = crate::services::modpack_icons::fetch_images(urls).await;
+                let fetched = crate::services::modpack_icons::fetch_images(
+                    urls,
+                    crate::services::modpack_icons::IMAGE_MAX_DIMENSION,
+                )
+                .await;
                 let mut map = HashMap::new();
                 for (url, image) in fetched {
                     if let Some(image) = image {
@@ -892,7 +900,11 @@ impl CubicApp {
             return;
         }
         let handle = crate::services::tasks::spawn(async move {
-            let results = crate::services::modpack_icons::fetch_images(urls).await;
+            let results = crate::services::modpack_icons::fetch_images(
+                urls,
+                crate::services::modpack_icons::ICON_MAX_DIMENSION,
+            )
+            .await;
             let mut map = HashMap::new();
             for (url, image) in results {
                 if let Some(image) = image {
@@ -1056,7 +1068,11 @@ impl CubicApp {
                 return;
             }
             let images = crate::services::tasks::spawn(async move {
-                let fetched = crate::services::modpack_icons::fetch_images(urls).await;
+                let fetched = crate::services::modpack_icons::fetch_images(
+                    urls,
+                    crate::services::modpack_icons::IMAGE_MAX_DIMENSION,
+                )
+                .await;
                 let mut map = HashMap::new();
                 for (url, image) in fetched {
                     if let Some(image) = image {

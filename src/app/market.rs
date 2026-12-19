@@ -815,7 +815,11 @@ impl CubicApp {
             self.market.icon_requests.insert(url.clone());
         }
         let handle = crate::services::tasks::spawn(async move {
-            crate::services::modpack_icons::fetch_images(pending).await
+            crate::services::modpack_icons::fetch_images(
+                pending,
+                crate::services::modpack_icons::ICON_MAX_DIMENSION,
+            )
+            .await
         });
         cx.spawn(async move |this, cx| {
             let fetched = handle.await.unwrap_or_default();
@@ -868,7 +872,11 @@ impl CubicApp {
         }
         let key = self.market.key.clone();
         let handle = crate::services::tasks::spawn(async move {
-            crate::services::modpack_icons::fetch_images(urls).await
+            crate::services::modpack_icons::fetch_images(
+                urls,
+                crate::services::modpack_icons::IMAGE_MAX_DIMENSION,
+            )
+            .await
         });
         cx.spawn(async move |this, cx| {
             let fetched = handle.await.unwrap_or_default();
