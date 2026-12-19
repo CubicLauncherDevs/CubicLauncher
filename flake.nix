@@ -122,10 +122,11 @@
             fi
             echo "Entorno de desarrollo de CubicLauncher listo."
             echo "Comandos útiles:"
-            echo "  bun install"
-            echo "  bun run tauri dev"
-            echo "  bun run build"
-            echo "  cargo build --release -p cubiclauncher"
+            echo "  cargo run --bin cubic-ui"
+            echo "  cargo build --release --bin cubic-ui"
+            echo "  cargo fmt --all"
+            echo "  cargo clippy -- -D warnings"
+            echo "  cargo test --workspace"
           '';
         };
       });
