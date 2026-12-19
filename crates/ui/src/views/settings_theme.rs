@@ -36,7 +36,7 @@ fn theme_name(info: &ThemeInfo) -> String {
 pub fn render(
     tokens: &Tokens,
     active_id: &str,
-    on_select: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    on_select: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
 ) -> AnyElement {
     let mut root = div()
         .flex()
@@ -140,9 +140,9 @@ pub fn render(
                     }
                 })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     cx.stop_propagation();
-                    handler(click_id.clone(), window, cx);
+                    handler(click_id.clone(), event.position, window, cx);
                 })
                 .child(
                     div()

@@ -633,6 +633,8 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         launch_hidden: false,
                         launch_hide_generation: 0,
                         theme_generation: 0,
+                        theme_ripple: None,
+                        theme_ripple_id: 0,
                         window_handle: window.window_handle(),
                         java_prompt: None,
                         drawer: DrawerState::default(),
@@ -1098,9 +1100,9 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             }
                         }));
                         let weak_theme = weak_view.clone();
-                        settings.set_on_theme_change(Rc::new(move |id, _window, cx| {
+                        settings.set_on_theme_change(Rc::new(move |id, origin, _window, cx| {
                             if let Some(app) = weak_theme.upgrade() {
-                                app.update(cx, |app, cx| app.apply_theme(&id, cx));
+                                app.update(cx, |app, cx| app.apply_theme(&id, Some(origin), cx));
                             }
                         }));
                         let weak_language = weak_view.clone();

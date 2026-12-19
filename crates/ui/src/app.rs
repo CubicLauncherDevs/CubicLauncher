@@ -28,6 +28,13 @@ use crate::views::servers::ServersView;
 use crate::views::settings::SettingsView;
 use crate::views::worlds::WorldsView;
 
+pub(super) struct ThemeRipple {
+    pub origin: gpui::Point<gpui::Pixels>,
+    pub from: gpui::Hsla,
+    pub to: gpui::Hsla,
+    pub id: u64,
+}
+
 enum PendingInstance {
     Select(String),
     Deselect,
@@ -61,6 +68,8 @@ pub struct CubicApp {
     launch_hidden: bool,
     launch_hide_generation: u64,
     theme_generation: u64,
+    theme_ripple: Option<ThemeRipple>,
+    theme_ripple_id: u64,
     window_handle: gpui::AnyWindowHandle,
     java_prompt: Option<JavaPromptState>,
     drawer: DrawerState,
@@ -214,9 +223,15 @@ impl CubicApp {
         cx.notify();
     }
 
-    pub(super) fn apply_theme(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn apply_theme(
+        &mut self,
+        id: &str,
+        origin: Option<gpui::Point<gpui::Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
         self.theme_generation = self.theme_generation.wrapping_add(1);
         let token = self.theme_generation;
+        let old_accent = self.tokens.accent;
         let id = id.to_string();
         let handle = crate::services::tasks::spawn_blocking(move || {
             crate::services::theme::prepare_theme(&id)
@@ -228,8 +243,35 @@ impl CubicApp {
                     return;
                 }
                 if let Some(prepared) = prepared {
-                    app.tokens = Tokens::from_theme_json(&prepared.json);
+                    app.tokens = crate::theme::install_theme(prepared.snapshot);
                     app.background_image = prepared.background;
+                    if let Some(origin) = origin {
+                        app.theme_ripple_id = app.theme_ripple_id.wrapping_add(1);
+                        let ripple_id = app.theme_ripple_id;
+                        app.theme_ripple = Some(ThemeRipple {
+                            origin,
+                            from: old_accent,
+                            to: app.tokens.accent,
+                            id: ripple_id,
+                        });
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(360))
+                                .await;
+                            this.update(cx, |app, cx| {
+                                if app
+                                    .theme_ripple
+                                    .as_ref()
+                                    .is_some_and(|ripple| ripple.id == ripple_id)
+                                {
+                                    app.theme_ripple = None;
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    }
                     app.refresh_appearance(cx);
                 }
             })

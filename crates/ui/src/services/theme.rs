@@ -6,7 +6,7 @@ use gpui::{Hsla, RenderImage};
 use serde_json::Value;
 
 use super::instances::cubic_home;
-use crate::theme::{Tokens, theme_preview, theme_snapshot};
+use crate::theme::{ThemeSnapshot, install_theme, theme_preview, theme_snapshot};
 
 const BUILTIN_THEMES: [&str; 4] = ["dark", "light", "lima", "navidad"];
 
@@ -28,7 +28,7 @@ pub struct ThemeInfo {
 }
 
 pub struct PreparedTheme {
-    pub json: String,
+    pub snapshot: ThemeSnapshot,
     pub background: Option<Arc<RenderImage>>,
 }
 
@@ -182,25 +182,24 @@ fn cached_background(path: &Path, blur: f32, brightness: f32) -> Option<Arc<Rend
 pub fn prepare_theme(id: &str) -> Option<PreparedTheme> {
     let (json, dir, builtin, _) = read_theme_source(id)?;
     let value: Value = serde_json::from_str(&json).ok()?;
+    let snapshot = theme_snapshot(&json);
     let background_path =
         resolve_background(value.get("bg_image").and_then(Value::as_str), &dir, builtin);
-    let background = background_path.map(|path| {
-        let snapshot = theme_snapshot(&json);
-        let brightness = if snapshot.bg_image_filter_disabled {
-            1.0
-        } else {
-            snapshot.bg_image_brightness
-        };
-        cached_background(&path, snapshot.bg_image_blur, brightness)
-    });
+    let brightness = if snapshot.bg_image_filter_disabled {
+        1.0
+    } else {
+        snapshot.bg_image_brightness
+    };
+    let background = background_path
+        .and_then(|path| cached_background(&path, snapshot.bg_image_blur, brightness));
     Some(PreparedTheme {
-        json,
-        background: background.flatten(),
+        snapshot,
+        background,
     })
 }
 
 pub fn apply_theme(id: &str) -> Option<Option<Arc<RenderImage>>> {
     let prepared = prepare_theme(id)?;
-    Tokens::from_theme_json(&prepared.json);
+    install_theme(prepared.snapshot);
     Some(prepared.background)
 }

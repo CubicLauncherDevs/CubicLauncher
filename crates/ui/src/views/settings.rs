@@ -183,7 +183,7 @@ pub struct SettingsHandlers {
     pub on_interface_reset: Rc<dyn Fn(&mut Window, &mut App)>,
     pub on_ram_recommended: Rc<dyn Fn(&mut Window, &mut App)>,
     pub on_jvm_preset: Rc<dyn Fn(&'static str, &mut Window, &mut App)>,
-    pub on_theme_select: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub on_theme_select: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
     pub storage: StorageHandlers,
     pub options: OptionsHandlers,
 }
@@ -1952,7 +1952,9 @@ enum SharedOp {
     Purge,
 }
 
-type AppearanceCallback = Rc<RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>>;
+type LanguageCallback = Rc<RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>>;
+type ThemeCallback =
+    Rc<RefCell<Option<Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>>>>;
 
 pub struct SettingsView {
     tokens: Tokens,
@@ -1960,8 +1962,8 @@ pub struct SettingsView {
     version: String,
     on_close: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     on_instances_dir_changed: Option<Rc<dyn Fn(&mut App)>>,
-    on_theme_change: AppearanceCallback,
-    on_language_change: AppearanceCallback,
+    on_theme_change: ThemeCallback,
+    on_language_change: LanguageCallback,
 }
 
 impl SettingsView {
@@ -1994,8 +1996,8 @@ impl SettingsView {
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(3000);
 
-        let language_callback: AppearanceCallback = Rc::new(RefCell::new(None));
-        let theme_callback: AppearanceCallback = Rc::new(RefCell::new(None));
+        let language_callback: LanguageCallback = Rc::new(RefCell::new(None));
+        let theme_callback: ThemeCallback = Rc::new(RefCell::new(None));
         let language_value = get_str("language", "es");
         let language = {
             let callback = language_callback.clone();
@@ -2367,7 +2369,10 @@ impl SettingsView {
         self.on_instances_dir_changed = Some(handler);
     }
 
-    pub fn set_on_theme_change(&mut self, handler: Rc<dyn Fn(String, &mut Window, &mut App)>) {
+    pub fn set_on_theme_change(
+        &mut self,
+        handler: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
+    ) {
         *self.on_theme_change.borrow_mut() = Some(handler);
     }
 
@@ -3493,10 +3498,10 @@ impl gpui::Render for SettingsView {
             on_theme_select: {
                 let entity = entity.clone();
                 let callback = self.on_theme_change.clone();
-                Rc::new(move |id, window, cx| {
+                Rc::new(move |id, origin, window, cx| {
                     save_setting_value("theme", serde_json::Value::String(id.clone()));
                     if let Some(callback) = callback.borrow().as_ref() {
-                        callback(id.clone(), window, cx);
+                        callback(id.clone(), origin, window, cx);
                     }
                     entity.update(cx, |view, cx| {
                         view.state.theme_id = id;

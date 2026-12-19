@@ -7,6 +7,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 
+use crate::components::cubic_bezier;
 use crate::components::drawer::{DrawerHandlers, render as render_drawer};
 use crate::layouts::View;
 use crate::layouts::main_layout;
@@ -1038,6 +1039,56 @@ impl Render for CubicApp {
             sidebar::context_menu::render(&self.tokens, &target, window.viewport_size(), &handlers)
         });
 
+        let ripple_overlay = self.theme_ripple.as_ref().map(|ripple| {
+            let viewport = window.viewport_size();
+            let width = f32::from(viewport.width);
+            let height = f32::from(viewport.height);
+            let origin_x = f32::from(ripple.origin.x);
+            let origin_y = f32::from(ripple.origin.y);
+            let dx = origin_x.max(width - origin_x);
+            let dy = origin_y.max(height - origin_y);
+            let max_radius = (dx * dx + dy * dy).sqrt() + 2.0;
+            let from = ripple.from;
+            let to = ripple.to;
+            let id = ripple.id as usize;
+            div()
+                .absolute()
+                .top(px(0.0))
+                .left(px(0.0))
+                .size_full()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(origin_y))
+                        .left(px(origin_x))
+                        .w(px(0.0))
+                        .h(px(0.0))
+                        .rounded_full()
+                        .with_animation(
+                            ("theme-ripple-anim", id),
+                            Animation::new(Duration::from_millis(340))
+                                .with_easing(|t| cubic_bezier(t, 0.22, 1.0, 0.36, 1.0)),
+                            move |this, progress| {
+                                let t = progress.clamp(0.0, 1.0);
+                                let radius = max_radius * t;
+                                let color = lerp_hsla(from, to, t);
+                                let opacity = if t < 0.72 {
+                                    0.92
+                                } else {
+                                    ((1.0 - (t - 0.72) / 0.28).clamp(0.0, 1.0)) * 0.92
+                                };
+                                this.left(px(origin_x - radius))
+                                    .top(px(origin_y - radius))
+                                    .w(px(radius * 2.0))
+                                    .h(px(radius * 2.0))
+                                    .bg(color)
+                                    .opacity(opacity)
+                            },
+                        ),
+                )
+        });
+
         div()
             .id("app-root")
             .relative()
@@ -1170,5 +1221,22 @@ impl Render for CubicApp {
             .when_some(modpack_update_modal, |this, modal| this.child(modal))
             .when_some(context_menu, |this, menu| this.child(menu))
             .when_some(market_deps_modal, |this, modal| this.child(modal))
+            .when_some(ripple_overlay, |this, ripple| this.child(ripple))
     }
+}
+
+fn lerp_hsla(from: gpui::Hsla, to: gpui::Hsla, t: f32) -> gpui::Hsla {
+    let mut delta_h = to.h - from.h;
+    if delta_h > 0.5 {
+        delta_h -= 1.0;
+    } else if delta_h < -0.5 {
+        delta_h += 1.0;
+    }
+    let h = (from.h + delta_h * t).rem_euclid(1.0);
+    gpui::hsla(
+        h,
+        from.s + (to.s - from.s) * t,
+        from.l + (to.l - from.l) * t,
+        from.a + (to.a - from.a) * t,
+    )
 }
