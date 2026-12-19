@@ -1,6 +1,7 @@
 mod compact;
 pub mod context_menu;
 mod item;
+pub mod tooltip;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -8,9 +9,9 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, InteractiveElement, IntoElement, MouseDownEvent,
-    ParentElement, Pixels, RenderImage, SpringAnimation, SpringConfig, SpringPlayback,
-    StatefulInteractiveElement, Styled, Window, div, percentage, px, svg,
+    Animation, AnimationExt, AnyElement, App, Bounds, InteractiveElement, IntoElement,
+    MouseDownEvent, ParentElement, Pixels, RenderImage, SpringAnimation, SpringConfig,
+    SpringPlayback, StatefulInteractiveElement, Styled, Window, div, percentage, px, svg,
 };
 
 use super::View;
@@ -27,14 +28,15 @@ pub const SIDEBAR_DEFAULT_WIDTH: f32 = 260.0;
 
 pub type ClickHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 pub type ToggleHandler = Rc<dyn Fn(&mut Window, &mut App)>;
-pub type HoverHandler = Rc<dyn Fn(Option<String>, bool, &mut Window, &mut App)>;
+pub type HoverHandler =
+    Rc<dyn Fn(Option<String>, bool, Option<Bounds<Pixels>>, &mut Window, &mut App)>;
 pub type ResizeStartHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 pub type ContextHandler = Rc<dyn Fn(String, f32, f32, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub struct SidebarHandlers {
     pub on_select: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_hover: Rc<dyn Fn(Option<String>, bool, &mut Window, &mut App)>,
+    pub on_hover: HoverHandler,
     pub on_create: ClickHandler,
     pub on_settings: ClickHandler,
     pub on_delete: Rc<dyn Fn(String, &mut Window, &mut App)>,

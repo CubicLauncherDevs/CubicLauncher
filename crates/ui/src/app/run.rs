@@ -617,6 +617,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         instance_view_fading_out: false,
                         pending_instance: None,
                         hovered_instance: None,
+                        hovered_instance_bounds: None,
                         user,
                         user_avatar: None,
                         user_avatar_uuid: String::new(),

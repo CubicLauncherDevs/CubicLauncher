@@ -1,11 +1,12 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ObjectFit, ParentElement, RenderImage,
-    StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px, svg,
+    AnyElement, App, Bounds, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels,
+    RenderImage, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px, svg,
 };
 
 use super::{ClickHandler, HoverHandler, ToggleHandler};
@@ -106,6 +107,9 @@ pub fn render(
             let uuid_select = instance.uuid.clone();
             let uuid_hover = instance.uuid.clone();
             let uuid_context = instance.uuid.clone();
+            let bounds = Rc::new(RefCell::new(None::<Bounds<Pixels>>));
+            let bounds_for_paint = bounds.clone();
+            let bounds_for_hover = bounds;
             let icon = match instance.icon.as_ref() {
                 Some(InstanceIcon::Asset(path)) => img(path.clone())
                     .object_fit(ObjectFit::Contain)
@@ -148,8 +152,21 @@ pub fn render(
                             this.bg(tokens.surface_hover)
                         })
                         .cursor_pointer()
+                        .child(
+                            gpui::canvas(
+                                move |bounds, _window, _cx| {
+                                    *bounds_for_paint.borrow_mut() = Some(bounds);
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .top(px(0.0))
+                            .left(px(0.0))
+                            .size_full(),
+                        )
                         .on_hover(move |hovered_now, window, cx| {
-                            hover(Some(uuid_hover.clone()), *hovered_now, window, cx);
+                            let bounds = *bounds_for_hover.borrow();
+                            hover(Some(uuid_hover.clone()), *hovered_now, bounds, window, cx);
                         })
                         .on_click(move |_event, window, cx| {
                             select(uuid_select.clone(), window, cx);

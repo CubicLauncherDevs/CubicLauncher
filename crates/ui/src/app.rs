@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Entity, RenderImage};
+use gpui::{Bounds, Context, Entity, Pixels, RenderImage};
 
 use crate::components::drawer::DrawerState;
 use crate::components::input::TextInput;
@@ -53,6 +53,7 @@ pub struct CubicApp {
     instance_view_fading_out: bool,
     pending_instance: Option<PendingInstance>,
     hovered_instance: Option<String>,
+    hovered_instance_bounds: Option<Bounds<Pixels>>,
     user: ActiveUser,
     user_avatar: Option<Arc<RenderImage>>,
     user_avatar_uuid: String,

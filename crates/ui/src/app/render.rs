@@ -44,17 +44,19 @@ impl Render for CubicApp {
                 entity.update(cx, |app, cx| app.select_instance(uuid, cx));
             })
         };
-        let on_hover: Rc<dyn Fn(Option<String>, bool, &mut Window, &mut App)> = {
+        let on_hover: sidebar::HoverHandler = {
             let entity = entity.clone();
-            Rc::new(move |uuid, hovering, _window, cx| {
+            Rc::new(move |uuid, hovering, bounds, _window, cx| {
                 entity.update(cx, |app, cx| {
                     if hovering {
-                        if app.hovered_instance != uuid {
+                        if app.hovered_instance != uuid || app.hovered_instance_bounds != bounds {
                             app.hovered_instance = uuid;
+                            app.hovered_instance_bounds = bounds;
                             cx.notify();
                         }
                     } else if app.hovered_instance == uuid {
                         app.hovered_instance = None;
+                        app.hovered_instance_bounds = None;
                         cx.notify();
                     }
                 });
@@ -1039,6 +1041,22 @@ impl Render for CubicApp {
             sidebar::context_menu::render(&self.tokens, &target, window.viewport_size(), &handlers)
         });
 
+        let sidebar_tooltip = if self.sidebar.is_compact() && self.context_menu.is_none() {
+            self.hovered_instance_bounds
+                .zip(self.hovered_instance.as_deref())
+                .and_then(|(bounds, uuid)| {
+                    self.instances
+                        .iter()
+                        .find(|instance| instance.uuid == uuid)
+                        .map(|instance| {
+                            let app: &App = cx;
+                            sidebar::tooltip::render(&self.tokens, instance, bounds, window, app)
+                        })
+                })
+        } else {
+            None
+        };
+
         let drag_tokens = self.tokens;
         let ripple_overlay = self.theme_ripple.as_ref().and_then(|ripple| {
             let screenshot = ripple.screenshot.clone()?;
@@ -1219,6 +1237,7 @@ impl Render for CubicApp {
             .when_some(java_prompt_modal, |this, modal| this.child(modal))
             .when_some(modpack_update_modal, |this, modal| this.child(modal))
             .when_some(context_menu, |this, menu| this.child(menu))
+            .when_some(sidebar_tooltip, |this, tooltip| this.child(tooltip))
             .when_some(market_deps_modal, |this, modal| this.child(modal))
             .when_some(ripple_overlay, |this, ripple| this.child(ripple))
             .when(self.drag_overlay, |this| {

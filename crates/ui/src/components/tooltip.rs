@@ -1,6 +1,9 @@
+use std::time::Duration;
+
 use gpui::{
-    Anchor, AnyElement, App, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
-    SharedString, Styled, Window, anchored, deferred, div, point, px,
+    Anchor, Animation, AnimationExt, AnyElement, App, Bounds, ElementId, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Point, SharedString, Styled, Window, anchored, deferred,
+    div, point, px,
 };
 
 use crate::theme::Tokens;
@@ -15,7 +18,7 @@ pub enum TooltipPlacement {
 
 pub struct Tooltip {
     id: SharedString,
-    content: SharedString,
+    content: AnyElement,
     open: bool,
     x: Pixels,
     y: Pixels,
@@ -24,9 +27,13 @@ pub struct Tooltip {
 
 impl Tooltip {
     pub fn new(id: impl Into<SharedString>, content: impl Into<SharedString>) -> Self {
+        Self::element(id, content.into())
+    }
+
+    pub fn element(id: impl Into<SharedString>, content: impl IntoElement) -> Self {
         Self {
             id: id.into(),
-            content: content.into(),
+            content: content.into_any_element(),
             open: false,
             x: px(0.0),
             y: px(0.0),
@@ -72,7 +79,7 @@ impl Tooltip {
                 .snap_to_window_with_margin(px(8.0))
                 .child(
                     div()
-                        .id(self.id)
+                        .id(self.id.clone())
                         .min_w(px(140.0))
                         .max_w(px(220.0))
                         .px(px(10.0))
@@ -85,7 +92,14 @@ impl Tooltip {
                         .text_size(tokens.font_size_sm)
                         .font(tokens.font(tokens.font_weight_normal))
                         .text_color(tokens.text_primary)
-                        .child(self.content),
+                        .child(self.content)
+                        .with_animation(
+                            ElementId::Name(SharedString::from(format!("{}-anim", self.id))),
+                            Animation::new(Duration::from_millis(120)),
+                            move |this, progress| {
+                                this.mt(px(-4.0 * (1.0 - progress))).opacity(progress)
+                            },
+                        ),
                 ),
         )
         .priority(9999)

@@ -187,7 +187,7 @@ pub fn render(
         })
         .cursor_pointer()
         .on_hover(move |is_hovered, window, cx| {
-            on_hover(Some(uuid_for_hover.clone()), *is_hovered, window, cx);
+            on_hover(Some(uuid_for_hover.clone()), *is_hovered, None, window, cx);
         })
         .on_click(move |_event, window, cx| {
             on_select(uuid_for_select.clone(), window, cx);

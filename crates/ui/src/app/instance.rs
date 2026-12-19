@@ -102,6 +102,7 @@ impl CubicApp {
                         .any(|instance| instance.uuid == hovered)
                 {
                     app.hovered_instance = None;
+                    app.hovered_instance_bounds = None;
                 }
                 if app.selected_instance.is_some() {
                     app.load_modpack(cx);
