@@ -4,7 +4,7 @@ on:
     workflow_dispatch:
         inputs:
             cache_only:
-                description: "Preparar la caché Rust de release sin publicar un borrador"
+                description: "Solo compilar sin publicar"
                 type: boolean
                 default: false
 
@@ -20,75 +20,90 @@ jobs:
             fail-fast: false
             matrix:
                 include:
-                    - platform: "macos-latest"
-                      rust_target: "aarch64-apple-darwin"
-                      args: "--target aarch64-apple-darwin"
-                      short_target: "aarch64"
-                      bundle_path: "src-tauri/target/aarch64-apple-darwin/release/bundle/"
-                    - platform: "macos-latest"
-                      rust_target: "x86_64-apple-darwin"
-                      args: "--target x86_64-apple-darwin"
-                      short_target: "x86_64"
-                      bundle_path: "src-tauri/target/x86_64-apple-darwin/release/bundle/"
-                    - platform: "ubuntu-22.04"
-                      rust_target: "x86_64-unknown-linux-gnu"
-                      args: ""
-                      short_target: "x86_64"
-                      bundle_path: "src-tauri/target/release/bundle/"
-                    - platform: "windows-latest"
-                      rust_target: "x86_64-pc-windows-msvc"
-                      args: "-b nsis"
-                      short_target: "x86_64"
-                      bundle_path: "src-tauri/target/release/bundle/"
-
-        runs-on: ${{ matrix.platform }}
+                    - os: ubuntu-22.04
+                    - os: windows-latest
+                    - os: macos-latest
+        runs-on: ${{ matrix.os }}
         steps:
             - uses: actions/checkout@v4
-            - name: Setup Bun
-              uses: oven-sh/setup-bun@v2
-              with:
-                  bun-version: latest
-            - name: Install dependencies (ubuntu only)
-              if: matrix.platform == 'ubuntu-22.04'
-              run: |
-                  sudo apt-get update
-                  sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
             - name: Install Rust stable
               uses: dtolnay/rust-toolchain@stable
               with:
-                  targets: ${{ matrix.rust_target }}
+                  targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin,aarch64-apple-darwin' || '' }}
+            - name: Install Linux dependencies
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y --no-install-recommends \
+                    libgtk-3-dev libxkbcommon-dev libx11-dev libxcursor-dev \
+                    libxi-dev libxrandr-dev libxinerama-dev libxxf86vm-dev \
+                    libvulkan-dev libwayland-dev libxcb1-dev libgl1-mesa-dev \
+                    libegl1-mesa-dev libasound2-dev libpulse-dev pkg-config \
+                    rpm dpkg-dev imagemagick librsvg2-dev patchelf
+            - name: Install NSIS
+              if: runner.os == 'Windows'
+              run: choco install nsis -y
+            - name: Install create-dmg
+              if: runner.os == 'macOS'
+              run: brew install create-dmg
             - name: Rust cache
               uses: Swatinem/rust-cache@v2
               with:
                   workspaces: ". -> target"
-                  # Must match release.yml. develop is the default branch: its caches
-                  # can be restored by tag builds; caches saved under other tags cannot.
-                  shared-key: tauri-release-${{ matrix.platform }}-${{ matrix.rust_target }}
-                  cache-on-failure: "true"
+                  shared-key: native-prerelease-${{ matrix.os }}
                   save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-            - name: Install frontend dependencies
-              run: bun install
-            - name: Verify bundled version
-              run: bun test --conditions=browser ./tests/frontend/ui/versionMetadata.test.mjs
-            - name: Warm release cache without publishing
+            - name: Build (Linux)
+              if: runner.os == 'Linux' && !inputs.cache_only
+              run: |
+                  cargo build --release -p cubic-ui --locked
+                  packaging/linux/build-deb.sh
+                  packaging/linux/build-rpm.sh
+            - name: Build (Windows)
+              if: runner.os == 'Windows' && !inputs.cache_only
+              shell: pwsh
+              run: |
+                  cargo build --release -p cubic-ui --locked
+                  $version = (Select-String -Path crates/ui/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+                  New-Item -ItemType Directory -Force dist/windows | Out-Null
+                  makensis /DPRODUCT_VERSION=$version packaging/windows/installer.nsi
+            - name: Build (macOS)
+              if: runner.os == 'macOS' && !inputs.cache_only
+              run: |
+                  cargo build --release --locked -p cubic-ui --target x86_64-apple-darwin
+                  cargo build --release --locked -p cubic-ui --target aarch64-apple-darwin
+                  mkdir -p target/universal
+                  lipo -create \
+                    target/x86_64-apple-darwin/release/cubic-ui \
+                    target/aarch64-apple-darwin/release/cubic-ui \
+                    -output target/universal/cubic-ui
+                  BINARY=target/universal/cubic-ui packaging/macos/build-dmg.sh
+            - name: Warm cache
               if: inputs.cache_only
-              run: bun run tauri build --no-bundle ${{ matrix.platform == 'macos-latest' && format('--target {0}', matrix.rust_target) || '' }} -- --locked
-            - name: Build y publicar prerelease
-              if: ${{ !inputs.cache_only }}
-              uses: tauri-apps/tauri-action@v1
+              run: cargo check --locked -p cubic-ui
+            - name: Publish prerelease
+              if: ${{ !inputs.cache_only && runner.os == 'Windows' }}
               env:
-                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-                  TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-                  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-              with:
-                  tagName: v${{ github.run_number }}-dev
-                  releaseName: "CubicLauncher DEV Build #${{ github.run_number }}"
-                  releaseBody: |
-                      ⚠️ **Esta es una versión de desarrollo**
-                      Build automático desde la rama develop.
-                      ## Cambios en esta versión
-                      Ver los commits para más detalles.
-                  releaseDraft: true
-                  prerelease: true
-                  includeUpdaterJson: false
-                  args: ${{ matrix.args }} -- --locked
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              shell: pwsh
+              run: |
+                  $tag = "v${{ github.run_number }}-dev"
+                  gh release view $tag 2>$null; if ($LASTEXITCODE -ne 0) {
+                    gh release create $tag --draft --prerelease --title "CubicLauncher DEV Build #${{ github.run_number }}" --notes "Build automático desde develop."
+                  }
+                  gh release upload $tag dist/windows/*.exe --clobber
+            - name: Publish prerelease
+              if: ${{ !inputs.cache_only && runner.os != 'Windows' }}
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              shell: bash
+              run: |
+                  tag="v${{ github.run_number }}-dev"
+                  gh release view "$tag" >/dev/null 2>&1 || \
+                    gh release create "$tag" --draft --prerelease \
+                      --title "CubicLauncher DEV Build #${{ github.run_number }}" \
+                      --notes "Build automático desde develop."
+                  if [ "${{ runner.os }}" = "Linux" ]; then
+                    gh release upload "$tag" dist/linux/* --clobber
+                  else
+                    gh release upload "$tag" dist/macos/*.dmg --clobber
+                  fi

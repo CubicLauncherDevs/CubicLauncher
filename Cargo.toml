@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "src-tauri",
     "crates/aqua",
     "crates/launchwerk",
     "crates/communicator",
@@ -13,8 +12,8 @@ members = [
 
 [profile.release]
 opt-level = 3
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 panic = "abort"
 strip = "symbols"
 debug-assertions = false

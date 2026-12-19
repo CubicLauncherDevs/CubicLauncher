@@ -328,3 +328,136 @@ pub fn import_paths(paths: &[PathBuf]) -> Result<Option<String>, String> {
         None => Ok(None),
     }
 }
+
+/// Opens the picker and imports the selected `.zip`/`.cbth`. Meant to run on a blocking task.
+pub fn import_dialog() -> Result<Option<String>, String> {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title(super::i18n::t("settings.launcher.themesImport"))
+        .add_filter("Themes", &["zip", "cbth"])
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+    import_paths(&[path])
+}
+
+fn user_theme_id(id: &str) -> Result<&str, String> {
+    let raw = id.strip_prefix("user:").unwrap_or(id);
+    if raw.is_empty()
+        || raw == "."
+        || raw == ".."
+        || raw.contains(['/', '\\', ':', '\0'])
+        || !matches!(
+            Path::new(raw).components().next(),
+            Some(Component::Normal(_))
+        )
+        || Path::new(raw).components().count() != 1
+    {
+        return Err("Identificador de theme inválido".into());
+    }
+    Ok(raw)
+}
+
+fn validate_export_path(dest: &Path) -> Result<(), String> {
+    if dest.file_name().is_none()
+        || dest
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err("Ruta de exportación inválida".into());
+    }
+    let extension = dest
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        Some("cbth" | "zip") => Ok(()),
+        _ => Err("La exportación debe ser un archivo .cbth o .zip".into()),
+    }
+}
+
+fn add_theme_dir(
+    zip: &mut zip::ZipWriter<std::fs::File>,
+    dir: &Path,
+    prefix: &Path,
+    options: zip::write::SimpleFileOptions,
+) -> Result<(), String> {
+    let mut entries = std::fs::read_dir(dir)
+        .map_err(|error| format!("No se pudo leer el theme: {error}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("No se pudo leer el theme: {error}"))?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        if kind.is_symlink() {
+            return Err("El theme contiene enlaces simbólicos".into());
+        }
+        let relative = path
+            .strip_prefix(prefix)
+            .map_err(|error| error.to_string())?;
+        let name = relative.to_string_lossy().replace('\\', "/");
+        if kind.is_dir() {
+            zip.add_directory(name.as_str(), options)
+                .map_err(|error| format!("No se pudo agregar el directorio al ZIP: {error}"))?;
+            add_theme_dir(zip, &path, prefix, options)?;
+        } else if kind.is_file() {
+            let mut file = std::fs::File::open(&path)
+                .map_err(|error| format!("No se pudo leer {name}: {error}"))?;
+            zip.start_file(name.as_str(), options)
+                .map_err(|error| format!("No se pudo agregar el archivo al ZIP: {error}"))?;
+            std::io::copy(&mut file, &mut *zip)
+                .map_err(|error| format!("No se pudo escribir el ZIP: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Zips a user theme directory preserving its relative layout.
+pub fn export_theme(id: &str, dest: &Path) -> Result<(), String> {
+    let raw_id = user_theme_id(id)?;
+    validate_export_path(dest)?;
+    let theme_dir = theme::themes_root().join(raw_id);
+    if !theme_dir.is_dir() {
+        return Err("El theme no existe".into());
+    }
+    if dest.starts_with(&theme_dir) {
+        return Err("La ruta de exportación no puede estar dentro del theme".into());
+    }
+    let result = (|| -> Result<(), String> {
+        let file = std::fs::File::create(dest)
+            .map_err(|error| format!("No se pudo crear el archivo: {error}"))?;
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        add_theme_dir(&mut zip, &theme_dir, &theme_dir, options)?;
+        zip.finish()
+            .map_err(|error| format!("No se pudo finalizar el ZIP: {error}"))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(dest);
+    }
+    result
+}
+
+/// Opens the save dialog and exports the selected user theme. Meant to run on a blocking task.
+pub fn export_dialog(id: &str) -> Result<Option<String>, String> {
+    let raw_id = user_theme_id(id)?;
+    if !theme::themes_root().join(raw_id).is_dir() {
+        return Err("El theme no existe".into());
+    }
+    let Some(mut path) = rfd::FileDialog::new()
+        .set_title(super::i18n::t("settings.launcher.themesExport"))
+        .add_filter("CBTH Theme", &["cbth", "zip"])
+        .set_file_name(format!("{raw_id}.cbth"))
+        .save_file()
+    else {
+        return Ok(None);
+    };
+    if path.extension().is_none() {
+        path.set_extension("cbth");
+    }
+    export_theme(raw_id, &path)?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}

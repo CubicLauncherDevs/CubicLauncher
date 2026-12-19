@@ -74,18 +74,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                 ..
             } = load_launcher_state();
             let sidebar = SidebarState::from_prefs(&sidebar);
-            let version = std::fs::read_to_string(
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../package.json"),
-            )
-            .ok()
-            .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
-            .and_then(|value| {
-                value
-                    .get("version")
-                    .and_then(|v| v.as_str())
-                    .map(String::from)
-            })
-            .unwrap_or_else(|| "0.0.0".to_string());
+            let version = env!("CARGO_PKG_VERSION").to_string();
             let saved_settings = load_saved_settings();
             let settings_doc = load_settings_document();
             let provider = settings_doc

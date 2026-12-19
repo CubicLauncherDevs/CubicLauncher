@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CubicLauncher
+Comment=Open source Minecraft launcher
+Exec=/usr/bin/cubiclauncher
+Icon=cubiclauncher
+Terminal=false
+Categories=Game;
+StartupWMClass=cubiclauncher
