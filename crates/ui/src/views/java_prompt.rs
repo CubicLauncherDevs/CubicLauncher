@@ -1,10 +1,8 @@
-use std::rc::Rc;
-
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled, Window,
-    div, px,
+    AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled, div, px,
 };
 
+use crate::callbacks::*;
 use crate::components::Modal;
 use crate::components::modal::PixelsOrPercent;
 use crate::theme::Tokens;
@@ -17,8 +15,8 @@ pub struct JavaPromptState {
 }
 
 pub struct JavaPromptHandlers {
-    pub on_cancel: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_install: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_cancel: Callback,
+    pub on_install: Callback,
 }
 
 pub fn render(

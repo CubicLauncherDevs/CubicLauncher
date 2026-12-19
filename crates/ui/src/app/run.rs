@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::{App, AppContext, Bounds, Window, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
 
 use crate::assets::Assets;
@@ -26,6 +26,7 @@ use crate::views::worlds::WorldsView;
 
 use super::CubicApp;
 use super::instance_editor::InstanceEditorState;
+use crate::callbacks::*;
 
 pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
     let boot_settings = crate::services::instances::load_settings_document();
@@ -45,7 +46,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
     let background_image = crate::services::theme::apply_theme(theme_id)
         .or_else(|| crate::services::theme::apply_theme("dark"))
         .flatten();
-    let tokens = Tokens::default();
+    let tokens = Tokens;
 
     application()
         .with_assets(Assets::new(static_dir))
@@ -65,7 +66,6 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
             .detach();
 
             let bounds = Bounds::centered(None, size(px(1180.0), px(760.0)), cx);
-            let tokens = tokens.clone();
             let background_image = background_image.clone();
             let LauncherState {
                 instances,
@@ -107,41 +107,33 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                     let settings_view = cx.new(|cx| {
                         SettingsView::new(
                             cx,
-                            tokens.clone(),
+                            tokens,
                             version.clone(),
                             &settings_doc,
                             saved_settings,
                         )
                     });
-                    let name_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let name_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let create_name = {
                         let callback = name_change.clone();
                         cx.new(|cx| {
-                            TextInput::new(
-                                cx,
-                                tokens.clone(),
-                                "create-instance-name",
-                                "Mi instancia",
-                                "",
-                            )
-                            .on_change(move |value, window, cx| {
-                                if let Some(handler) = callback.borrow().as_ref() {
-                                    handler(value.to_string(), window, cx);
-                                }
-                            })
+                            TextInput::new(cx, tokens, "create-instance-name", "Mi instancia", "")
+                                .on_change(move |value, window, cx| {
+                                    if let Some(handler) = callback.borrow().as_ref() {
+                                        handler(value.to_string(), window, cx);
+                                    }
+                                })
                         })
                     };
-                    let modrinth_query_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let modrinth_query_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let modrinth_query = {
                         let callback = modrinth_query_change.clone();
                         cx.new(|cx| {
                             TextInput::new(
                                 cx,
-                                tokens.clone(),
+                                tokens,
                                 "modrinth-query",
                                 "Buscar modpacks en Modrinth",
                                 "",
@@ -153,15 +145,14 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             })
                         })
                     };
-                    let curseforge_query_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let curseforge_query_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let curseforge_query = {
                         let callback = curseforge_query_change.clone();
                         cx.new(|cx| {
                             TextInput::new(
                                 cx,
-                                tokens.clone(),
+                                tokens,
                                 "curseforge-query",
                                 "Buscar modpacks en CurseForge",
                                 "",
@@ -173,15 +164,14 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             })
                         })
                     };
-                    let modpack_name_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let modpack_name_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let modpack_custom_name = {
                         let callback = modpack_name_change.clone();
                         cx.new(|cx| {
                             TextInput::new(
                                 cx,
-                                tokens.clone(),
+                                tokens,
                                 "create-modpack-custom-name",
                                 "Mi instancia",
                                 "",
@@ -194,61 +184,46 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             })
                         })
                     };
-                    let modrinth_version_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let modrinth_version_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let modrinth_version_select = {
                         let callback = modrinth_version_change.clone();
                         cx.new(|cx| {
-                            Select::new(
-                                cx,
-                                tokens.clone(),
-                                "modrinth-version-select",
-                                "",
-                                Vec::new(),
-                            )
-                            .placeholder("Seleccionar versión")
-                            .dense(true)
-                            .menu_width(px(604.0))
-                            .on_change(move |value, window, cx| {
-                                if let Some(handler) = callback.borrow().as_ref() {
-                                    handler(value.to_string(), window, cx);
-                                }
-                            })
+                            Select::new(cx, tokens, "modrinth-version-select", "", Vec::new())
+                                .placeholder("Seleccionar versión")
+                                .dense(true)
+                                .menu_width(px(604.0))
+                                .on_change(move |value, window, cx| {
+                                    if let Some(handler) = callback.borrow().as_ref() {
+                                        handler(value.to_string(), window, cx);
+                                    }
+                                })
                         })
                     };
-                    let curseforge_version_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let curseforge_version_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let curseforge_version_select = {
                         let callback = curseforge_version_change.clone();
                         cx.new(|cx| {
-                            Select::new(
-                                cx,
-                                tokens.clone(),
-                                "curseforge-version-select",
-                                "",
-                                Vec::new(),
-                            )
-                            .placeholder("Seleccionar versión")
-                            .dense(true)
-                            .menu_width(px(604.0))
-                            .on_change(move |value, window, cx| {
-                                if let Some(handler) = callback.borrow().as_ref() {
-                                    handler(value.to_string(), window, cx);
-                                }
-                            })
+                            Select::new(cx, tokens, "curseforge-version-select", "", Vec::new())
+                                .placeholder("Seleccionar versión")
+                                .dense(true)
+                                .menu_width(px(604.0))
+                                .on_change(move |value, window, cx| {
+                                    if let Some(handler) = callback.borrow().as_ref() {
+                                        handler(value.to_string(), window, cx);
+                                    }
+                                })
                         })
                     };
-                    let local_name_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let local_name_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let local_pack_name = {
                         let callback = local_name_change.clone();
                         cx.new(|cx| {
                             TextInput::new(
                                 cx,
-                                tokens.clone(),
+                                tokens,
                                 "create-local-pack-name",
                                 "Nombre de la instancia",
                                 "",
@@ -260,15 +235,14 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             })
                         })
                     };
-                    let instance_name_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let instance_name_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let instance_import_name = {
                         let callback = instance_name_change.clone();
                         cx.new(|cx| {
                             TextInput::new(
                                 cx,
-                                tokens.clone(),
+                                tokens,
                                 "create-instance-import-name",
                                 "Nombre de la instancia",
                                 "",
@@ -280,13 +254,12 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             })
                         })
                     };
-                    let market_query_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let market_query_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let market_query = {
                         let callback = market_query_change.clone();
                         cx.new(|cx| {
-                            TextInput::new(cx, tokens.clone(), "market-query", "Buscar...", "")
+                            TextInput::new(cx, tokens, "market-query", "Buscar...", "")
                                 .bare()
                                 .on_change(move |value, window, cx| {
                                     if let Some(handler) = callback.borrow().as_ref() {
@@ -295,13 +268,12 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                                 })
                         })
                     };
-                    let market_sort_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let market_sort_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let market_sort_select = {
                         let callback = market_sort_change.clone();
                         cx.new(|cx| {
-                            Select::new(cx, tokens.clone(), "market-sort-select", "", Vec::new())
+                            Select::new(cx, tokens, "market-sort-select", "", Vec::new())
                                 .compact(true)
                                 .placeholder("Ordenar por")
                                 .on_change(move |value, window, cx| {
@@ -311,57 +283,42 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                                 })
                         })
                     };
-                    let market_category_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let market_category_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let market_category_select = {
                         let callback = market_category_change.clone();
                         cx.new(|cx| {
-                            Select::new(
-                                cx,
-                                tokens.clone(),
-                                "market-category-select",
-                                "",
-                                Vec::new(),
-                            )
-                            .compact(true)
-                            .placeholder("Categoría")
-                            .on_change(move |value, window, cx| {
-                                if let Some(handler) = callback.borrow().as_ref() {
-                                    handler(value.to_string(), window, cx);
-                                }
-                            })
+                            Select::new(cx, tokens, "market-category-select", "", Vec::new())
+                                .compact(true)
+                                .placeholder("Categoría")
+                                .on_change(move |value, window, cx| {
+                                    if let Some(handler) = callback.borrow().as_ref() {
+                                        handler(value.to_string(), window, cx);
+                                    }
+                                })
                         })
                     };
-                    let market_local_source_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let market_local_source_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let market_local_source_select = {
                         let callback = market_local_source_change.clone();
                         cx.new(|cx| {
-                            Select::new(
-                                cx,
-                                tokens.clone(),
-                                "market-local-source-select",
-                                "",
-                                Vec::new(),
-                            )
-                            .compact(true)
-                            .placeholder("Fuente")
-                            .on_change(move |value, window, cx| {
-                                if let Some(handler) = callback.borrow().as_ref() {
-                                    handler(value.to_string(), window, cx);
-                                }
-                            })
+                            Select::new(cx, tokens, "market-local-source-select", "", Vec::new())
+                                .compact(true)
+                                .placeholder("Fuente")
+                                .on_change(move |value, window, cx| {
+                                    if let Some(handler) = callback.borrow().as_ref() {
+                                        handler(value.to_string(), window, cx);
+                                    }
+                                })
                         })
                     };
-                    let market_version_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let market_version_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let market_version_select = {
                         let callback = market_version_change.clone();
                         cx.new(|cx| {
-                            Select::new(cx, tokens.clone(), "market-version-select", "", Vec::new())
+                            Select::new(cx, tokens, "market-version-select", "", Vec::new())
                                 .placeholder("Seleccionar versión")
                                 .on_change(move |value, window, cx| {
                                     if let Some(handler) = callback.borrow().as_ref() {
@@ -371,48 +328,34 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         })
                     };
                     let instance_editor_name = cx.new(|cx| {
-                        TextInput::new(
-                            cx,
-                            tokens.clone(),
-                            "instance-editor-name",
-                            "Mi instancia",
-                            "",
-                        )
+                        TextInput::new(cx, tokens, "instance-editor-name", "Mi instancia", "")
                     });
-                    let instance_editor_mc_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let instance_editor_mc_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let instance_editor_mc_select = {
                         let callback = instance_editor_mc_change.clone();
                         cx.new(|cx| {
-                            Select::new(
-                                cx,
-                                tokens.clone(),
-                                "instance-editor-mc-version",
-                                "",
-                                Vec::new(),
-                            )
-                            .placeholder("Seleccionar versión de Minecraft")
-                            .loading_placeholder("Cargando...")
-                            .dense(true)
-                            .joined_left()
-                            .disabled(true)
-                            .on_change(move |value, window, cx| {
-                                if let Some(handler) = callback.borrow().as_ref() {
-                                    handler(value.to_string(), window, cx);
-                                }
-                            })
+                            Select::new(cx, tokens, "instance-editor-mc-version", "", Vec::new())
+                                .placeholder("Seleccionar versión de Minecraft")
+                                .loading_placeholder("Cargando...")
+                                .dense(true)
+                                .joined_left()
+                                .disabled(true)
+                                .on_change(move |value, window, cx| {
+                                    if let Some(handler) = callback.borrow().as_ref() {
+                                        handler(value.to_string(), window, cx);
+                                    }
+                                })
                         })
                     };
-                    let instance_editor_loader_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let instance_editor_loader_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let instance_editor_loader_select = {
                         let callback = instance_editor_loader_change.clone();
                         cx.new(|cx| {
                             Select::new(
                                 cx,
-                                tokens.clone(),
+                                tokens,
                                 "instance-editor-loader-version",
                                 "",
                                 Vec::new(),
@@ -429,15 +372,14 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             })
                         })
                     };
-                    let instance_editor_java_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let instance_editor_java_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let instance_editor_java_select = {
                         let callback = instance_editor_java_change.clone();
                         cx.new(|cx| {
                             Select::new(
                                 cx,
-                                tokens.clone(),
+                                tokens,
                                 "instance-editor-java",
                                 "default",
                                 vec![
@@ -460,19 +402,18 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                     let instance_editor_jvm_args = cx.new(|cx| {
                         TextArea::new(
                             cx,
-                            tokens.clone(),
+                            tokens,
                             "instance-editor-jvm-args",
                             "-XX:+UseG1GC -Dsun.rmi.dgc.server.gcInterval=...",
                             "",
                         )
                     });
-                    let instance_editor_min_mem_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let instance_editor_min_mem_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let instance_editor_min_mem = {
                         let callback = instance_editor_min_mem_change.clone();
                         cx.new(|cx| {
-                            TextInput::new(cx, tokens.clone(), "instance-editor-min-mem", "1", "1")
+                            TextInput::new(cx, tokens, "instance-editor-min-mem", "1", "1")
                                 .align_center()
                                 .on_change(move |value, window, cx| {
                                     if let Some(handler) = callback.borrow().as_ref() {
@@ -481,13 +422,12 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                                 })
                         })
                     };
-                    let instance_editor_max_mem_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let instance_editor_max_mem_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let instance_editor_max_mem = {
                         let callback = instance_editor_max_mem_change.clone();
                         cx.new(|cx| {
-                            TextInput::new(cx, tokens.clone(), "instance-editor-max-mem", "2", "2")
+                            TextInput::new(cx, tokens, "instance-editor-max-mem", "2", "2")
                                 .align_center()
                                 .on_change(move |value, window, cx| {
                                     if let Some(handler) = callback.borrow().as_ref() {
@@ -497,14 +437,14 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         })
                     };
                     let instance_editor_options_profile_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
+                        RefCell<Option<Callback1<String>>>,
                     > = Rc::new(RefCell::new(None));
                     let instance_editor_options_profile_select = {
                         let callback = instance_editor_options_profile_change.clone();
                         cx.new(|cx| {
                             Select::new(
                                 cx,
-                                tokens.clone(),
+                                tokens,
                                 "instance-editor-options-profile",
                                 "",
                                 Vec::new(),
@@ -517,15 +457,14 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             })
                         })
                     };
-                    let instance_editor_new_profile_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
+                    let instance_editor_new_profile_change: Rc<RefCell<Option<Callback1<String>>>> =
+                        Rc::new(RefCell::new(None));
                     let instance_editor_new_profile = {
                         let callback = instance_editor_new_profile_change.clone();
                         cx.new(|cx| {
                             TextInput::new(
                                 cx,
-                                tokens.clone(),
+                                tokens,
                                 "instance-editor-new-profile",
                                 "Nombre del nuevo perfil",
                                 "",
@@ -537,15 +476,13 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             })
                         })
                     };
-                    let mc_change: Rc<RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>> =
+                    let mc_change: CallbackSlot1<String> = Rc::new(RefCell::new(None));
+                    let loader_change: Rc<RefCell<Option<Callback1<String>>>> =
                         Rc::new(RefCell::new(None));
-                    let loader_change: Rc<
-                        RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>,
-                    > = Rc::new(RefCell::new(None));
                     let create_mc_select = {
                         let callback = mc_change.clone();
                         cx.new(|cx| {
-                            Select::new(cx, tokens.clone(), "create-instance-mc", "", Vec::new())
+                            Select::new(cx, tokens, "create-instance-mc", "", Vec::new())
                                 .placeholder("Seleccionar versión de Minecraft")
                                 .loading_placeholder("Cargando...")
                                 .joined_left()
@@ -562,7 +499,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         cx.new(|cx| {
                             Select::new(
                                 cx,
-                                tokens.clone(),
+                                tokens,
                                 "create-instance-loader-version",
                                 "",
                                 Vec::new(),
@@ -579,22 +516,10 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         })
                     };
                     let servers_view = cx.new(|cx| {
-                        ServersView::new(
-                            cx,
-                            tokens.clone(),
-                            String::new(),
-                            String::new(),
-                            String::new(),
-                        )
+                        ServersView::new(cx, tokens, String::new(), String::new(), String::new())
                     });
                     let worlds_view = cx.new(|cx| {
-                        WorldsView::new(
-                            cx,
-                            tokens.clone(),
-                            String::new(),
-                            String::new(),
-                            String::new(),
-                        )
+                        WorldsView::new(cx, tokens, String::new(), String::new(), String::new())
                     });
                     let view = cx.new(|_| CubicApp {
                         view: View::Home,

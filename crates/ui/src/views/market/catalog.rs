@@ -11,6 +11,7 @@ use gpui::{
     Window, canvas, div, img, point, px, relative, svg,
 };
 
+use crate::callbacks::*;
 use crate::components::input::TextInput;
 use crate::components::select::Select;
 use crate::services::market_types::{
@@ -65,34 +66,34 @@ pub struct MarketCatalogProps<'a> {
 }
 
 pub struct MarketCatalogHandlers {
-    pub on_source_change: Rc<dyn Fn(MarketSource, &mut Window, &mut App)>,
-    pub on_search: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_retry: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_load_more: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_clear_filters: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_clear_query: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_select_project: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_install: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_open_url: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_toggle_checked: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_delete_local: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_toggle_local: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_update_local: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_update_all: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_cancel_updates: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_add_files: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_open_folder: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_refresh: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_set_view: Rc<dyn Fn(MarketView, &mut Window, &mut App)>,
-    pub on_select_all: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_clear_selection: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_ownership_change: Rc<dyn Fn(ModOwnership, &mut Window, &mut App)>,
-    pub on_status_change: Rc<dyn Fn(LocalStatusFilter, &mut Window, &mut App)>,
-    pub on_batch_action: Rc<dyn Fn(&'static str, &mut Window, &mut App)>,
-    pub on_copy_failures: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_toggle_failures_report: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_catalog_scroll: Rc<dyn Fn(f32, f32, &mut Window, &mut App)>,
-    pub on_catalog_measure: Rc<dyn Fn(f32, &mut Window, &mut App)>,
+    pub on_source_change: Callback1<MarketSource>,
+    pub on_search: Callback,
+    pub on_retry: Callback,
+    pub on_load_more: Callback,
+    pub on_clear_filters: Callback,
+    pub on_clear_query: Callback,
+    pub on_select_project: Callback1<String>,
+    pub on_install: Callback1<String>,
+    pub on_open_url: Callback1<String>,
+    pub on_toggle_checked: Callback1<String>,
+    pub on_delete_local: Callback1<String>,
+    pub on_toggle_local: Callback1<String>,
+    pub on_update_local: Callback1<String>,
+    pub on_update_all: Callback,
+    pub on_cancel_updates: Callback,
+    pub on_add_files: Callback,
+    pub on_open_folder: Callback,
+    pub on_refresh: Callback,
+    pub on_set_view: Callback1<MarketView>,
+    pub on_select_all: Callback,
+    pub on_clear_selection: Callback,
+    pub on_ownership_change: Callback1<ModOwnership>,
+    pub on_status_change: Callback1<LocalStatusFilter>,
+    pub on_batch_action: Callback1<&'static str>,
+    pub on_copy_failures: Callback,
+    pub on_toggle_failures_report: Callback,
+    pub on_catalog_scroll: Callback2<f32, f32>,
+    pub on_catalog_measure: Callback1<f32>,
 }
 
 pub fn project_install_key(project: &MarketProject) -> String {
@@ -354,7 +355,7 @@ fn secondary_small_button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     icon_path: Option<&'static str>,
-    handler: Rc<dyn Fn(&mut Window, &mut App)>,
+    handler: Callback,
 ) -> AnyElement {
     let label: SharedString = label.into();
     let mut button = div()
@@ -396,7 +397,7 @@ fn segment_button(
     icon: Option<AnyElement>,
     active: bool,
     disabled: bool,
-    on_click: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on_click: Option<Callback>,
 ) -> AnyElement {
     let label: SharedString = label.into();
     let mut button = div()
@@ -521,7 +522,7 @@ fn source_tab(
     source: MarketSource,
     label: &'static str,
     active: bool,
-    handler: Rc<dyn Fn(MarketSource, &mut Window, &mut App)>,
+    handler: Callback1<MarketSource>,
 ) -> AnyElement {
     div()
         .id(SharedString::from(format!(
@@ -1041,11 +1042,11 @@ fn installed_toolbar(
             })
         });
 
-    let list_handler: Rc<dyn Fn(&mut Window, &mut App)> = {
+    let list_handler: Callback = {
         let handler = handlers.on_set_view.clone();
         Rc::new(move |window: &mut Window, cx: &mut App| handler(MarketView::List, window, cx))
     };
-    let cards_handler: Rc<dyn Fn(&mut Window, &mut App)> = {
+    let cards_handler: Callback = {
         let handler = handlers.on_set_view.clone();
         Rc::new(move |window: &mut Window, cx: &mut App| handler(MarketView::Cards, window, cx))
     };
@@ -1092,7 +1093,7 @@ fn installed_toolbar(
         let buttons = [ModOwnership::Own, ModOwnership::Pack, ModOwnership::All]
             .into_iter()
             .map(|ownership| {
-                let handler: Rc<dyn Fn(&mut Window, &mut App)> = {
+                let handler: Callback = {
                     let handler = handlers.on_ownership_change.clone();
                     Rc::new(move |window: &mut Window, cx: &mut App| handler(ownership, window, cx))
                 };
@@ -1119,7 +1120,7 @@ fn installed_toolbar(
         let status_buttons = statuses
             .into_iter()
             .map(|(value, label, key)| {
-                let handler: Rc<dyn Fn(&mut Window, &mut App)> = {
+                let handler: Callback = {
                     let handler = handlers.on_status_change.clone();
                     Rc::new(move |window: &mut Window, cx: &mut App| handler(value, window, cx))
                 };
@@ -1226,13 +1227,13 @@ fn installed_toolbar(
                 let handler = handlers.on_batch_action.clone();
                 Rc::new(move |window: &mut Window, cx: &mut App| {
                     handler("enable", window, cx);
-                }) as Rc<dyn Fn(&mut Window, &mut App)>
+                }) as Callback
             };
             let disable_handler = {
                 let handler = handlers.on_batch_action.clone();
                 Rc::new(move |window: &mut Window, cx: &mut App| {
                     handler("disable", window, cx);
-                }) as Rc<dyn Fn(&mut Window, &mut App)>
+                }) as Callback
             };
             let enable = toolbar_button(tokens, "market-batch-enable", busy)
                 .child(svg_icon("icons/ui/check.svg", 15.0, tokens.text_primary))
@@ -1254,7 +1255,7 @@ fn installed_toolbar(
                 });
             batch = batch.child(enable).child(disable);
         }
-        let delete_handler: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let delete_handler: Callback = {
             let handler = handlers.on_batch_action.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| handler("delete", window, cx))
         };

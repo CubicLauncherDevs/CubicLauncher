@@ -1,11 +1,10 @@
-use std::rc::Rc;
-
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
 
+use crate::callbacks::*;
 use crate::components::Collapsible;
 use crate::components::input::TextInput;
 use crate::components::select::Select;
@@ -72,30 +71,30 @@ pub struct InstanceDrawerState<'a> {
 }
 
 pub struct InstanceDrawerHandlers {
-    pub on_close: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_toggle_section: Rc<dyn Fn(usize, &mut Window, &mut App)>,
-    pub on_select_icon: Rc<dyn Fn(Option<String>, &mut Window, &mut App)>,
-    pub on_upload_icon: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_select_loader: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_hover_loader: Rc<dyn Fn(String, bool, &mut Window, &mut App)>,
-    pub on_repair: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_toggle_overrides: Rc<dyn Fn(bool, &mut Window, &mut App)>,
-    pub on_java_change: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_min_mem_step: Rc<dyn Fn(f32, &mut Window, &mut App)>,
-    pub on_max_mem_step: Rc<dyn Fn(f32, &mut Window, &mut App)>,
-    pub on_options_auto_apply: Rc<dyn Fn(bool, &mut Window, &mut App)>,
-    pub on_options_apply_now: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_options_start_save: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_options_cancel_save: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_options_save_current: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_jar_retry: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_jar_add: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_jar_replace: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_jar_restore: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_jar_toggle: Rc<dyn Fn(String, bool, &mut Window, &mut App)>,
-    pub on_jar_move: Rc<dyn Fn(String, i32, &mut Window, &mut App)>,
-    pub on_jar_remove: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_save: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_close: Callback,
+    pub on_toggle_section: Callback1<usize>,
+    pub on_select_icon: Callback1<Option<String>>,
+    pub on_upload_icon: Callback,
+    pub on_select_loader: Callback1<String>,
+    pub on_hover_loader: Callback2<String, bool>,
+    pub on_repair: Callback,
+    pub on_toggle_overrides: Callback1<bool>,
+    pub on_java_change: Callback1<String>,
+    pub on_min_mem_step: Callback1<f32>,
+    pub on_max_mem_step: Callback1<f32>,
+    pub on_options_auto_apply: Callback1<bool>,
+    pub on_options_apply_now: Callback,
+    pub on_options_start_save: Callback,
+    pub on_options_cancel_save: Callback,
+    pub on_options_save_current: Callback,
+    pub on_jar_retry: Callback,
+    pub on_jar_add: Callback,
+    pub on_jar_replace: Callback,
+    pub on_jar_restore: Callback,
+    pub on_jar_toggle: Callback2<String, bool>,
+    pub on_jar_move: Callback2<String, i32>,
+    pub on_jar_remove: Callback1<String>,
+    pub on_save: Callback,
 }
 
 #[derive(Clone, Copy)]
@@ -112,7 +111,7 @@ pub(super) fn drawer_button(
     label: impl Into<SharedString>,
     kind: DrawerButtonKind,
     disabled: bool,
-    on_click: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_click: Callback,
 ) -> AnyElement {
     let id: SharedString = id.into();
     let label: SharedString = label.into();

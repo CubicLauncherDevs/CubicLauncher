@@ -17,6 +17,7 @@ use crate::layouts::sidebar::{
 };
 
 use super::CubicApp;
+use crate::callbacks::*;
 
 impl Render for CubicApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -38,7 +39,7 @@ impl Render for CubicApp {
             })
         };
 
-        let on_select: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+        let on_select: Callback1<String> = {
             let entity = entity.clone();
             Rc::new(move |uuid, _window, cx| {
                 entity.update(cx, |app, cx| app.select_instance(uuid, cx));
@@ -62,7 +63,7 @@ impl Render for CubicApp {
                 });
             })
         };
-        let on_toggle_tools: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let on_toggle_tools: Callback = {
             let entity = entity.clone();
             Rc::new(move |_window, cx| {
                 entity.update(cx, |app, cx| {
@@ -72,7 +73,7 @@ impl Render for CubicApp {
                 });
             })
         };
-        let on_toggle_downloads: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let on_toggle_downloads: Callback = {
             let entity = entity.clone();
             Rc::new(move |_window, cx| {
                 entity.update(cx, |app, cx| {
@@ -82,7 +83,7 @@ impl Render for CubicApp {
                 });
             })
         };
-        let on_toggle_compact: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let on_toggle_compact: Callback = {
             let entity = entity.clone();
             Rc::new(move |_window, cx| {
                 entity.update(cx, |app, cx| {
@@ -92,7 +93,7 @@ impl Render for CubicApp {
                 });
             })
         };
-        let on_resize_start: Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)> = {
+        let on_resize_start: RefCallback<MouseDownEvent> = {
             let entity = entity.clone();
             Rc::new(move |event, _window, cx| {
                 entity.update(cx, |app, cx| {
@@ -106,13 +107,13 @@ impl Render for CubicApp {
 
         let toggle_compact = on_toggle_compact.clone();
         let resize_start = on_resize_start.clone();
-        let on_delete_instance: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+        let on_delete_instance: Callback1<String> = {
             let entity = entity.clone();
             Rc::new(move |uuid, _window, cx| {
                 entity.update(cx, |app, cx| app.open_delete_modal(uuid, cx));
             })
         };
-        let on_edit_instance: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+        let on_edit_instance: Callback1<String> = {
             let entity = entity.clone();
             Rc::new(move |uuid, window, cx| {
                 entity.update(cx, |app, cx| app.open_instance_editor(uuid, window, cx));
@@ -130,7 +131,7 @@ impl Render for CubicApp {
                 entity.update(cx, |app, cx| app.open_profile(cx));
             })
         };
-        let on_measure_tools: Rc<dyn Fn(f32, &mut Window, &mut App)> = {
+        let on_measure_tools: Callback1<f32> = {
             let entity = entity.clone();
             Rc::new(move |height, window, cx| {
                 let entity = entity.clone();
@@ -161,18 +162,18 @@ impl Render for CubicApp {
         };
 
         let downloads = crate::services::downloads::snapshot();
-        let sidebar_element = sidebar::render(
-            &self.tokens,
-            &self.sidebar,
-            self.view,
-            &self.instances,
-            self.selected_instance.as_deref(),
-            self.hovered_instance.as_deref(),
-            &self.user,
-            self.user_avatar.as_ref(),
-            &downloads,
-            &handlers,
-        );
+        let sidebar_element = sidebar::render(sidebar::SidebarRender {
+            tokens: &self.tokens,
+            state: &self.sidebar,
+            view: self.view,
+            instances: &self.instances,
+            selected: self.selected_instance.as_deref(),
+            hovered: self.hovered_instance.as_deref(),
+            user: &self.user,
+            avatar: self.user_avatar.as_ref(),
+            downloads: &downloads,
+            handlers: &handlers,
+        });
 
         let on_nav_hover: crate::views::instance_view::BoolHandler = {
             let entity = entity.clone();
@@ -236,13 +237,13 @@ impl Render for CubicApp {
                 entity.update(cx, |app, cx| app.play_or_kill(cx));
             })
         };
-        let on_section: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+        let on_section: Callback1<String> = {
             let entity = entity.clone();
             Rc::new(move |section, _window, cx| {
                 entity.update(cx, |app, cx| app.select_instance_section(section, cx));
             })
         };
-        let on_open_dir: Rc<dyn Fn(Option<&'static str>, &mut Window, &mut App)> = {
+        let on_open_dir: Callback1<Option<&'static str>> = {
             let path = self
                 .selected_instance
                 .as_deref()
@@ -380,11 +381,13 @@ impl Render for CubicApp {
                 .find(|instance| instance.uuid == uuid)
                 .map(|instance| {
                     let view = crate::views::instance_view::render(
-                        &self.tokens,
-                        instance,
-                        &view_state,
-                        &view_handlers,
-                        available_width.max(0.0),
+                        crate::views::instance_view::InstanceViewProps {
+                            tokens: &self.tokens,
+                            instance,
+                            state: &view_state,
+                            handlers: &view_handlers,
+                            available_width: available_width.max(0.0),
+                        },
                         window,
                         modpack_bar,
                         market_panel.take(),
@@ -598,11 +601,7 @@ impl Render for CubicApp {
                     Rc::new(move |icon, _window, cx| {
                         entity.update(cx, |app, cx| {
                             app.create_icon = icon.clone();
-                            if icon.is_none() {
-                                app.create_custom_icon = None;
-                            } else {
-                                app.create_custom_icon = None;
-                            }
+                            app.create_custom_icon = None;
                             cx.notify();
                         });
                     })
@@ -1077,7 +1076,16 @@ impl Render for CubicApp {
                     |_bounds, _window, _cx| {},
                     move |bounds, _state: (), window, _cx| {
                         paint_old_outside_circle(
-                            window, bounds, &image, origin_x, origin_y, radius, width, height,
+                            window,
+                            bounds,
+                            &image,
+                            &RevealCircle {
+                                origin_x,
+                                origin_y,
+                                radius,
+                                width,
+                                height,
+                            },
                         );
                     },
                 )
@@ -1207,17 +1215,19 @@ impl Render for CubicApp {
                 }),
             )
             .child(main_layout::render(
-                &self.tokens,
-                self.background_image.as_ref(),
-                self.background_revision,
-                self.view,
-                sidebar_element,
-                instance_view,
-                self.profile_view.as_ref().map(|view| {
-                    view.clone()
-                        .cached(gpui::StyleRefinement::default().size_full())
-                        .into_any_element()
-                }),
+                main_layout::MainLayoutProps {
+                    tokens: &self.tokens,
+                    background_image: self.background_image.as_ref(),
+                    background_revision: self.background_revision,
+                    view: self.view,
+                    sidebar: sidebar_element,
+                    instance_view,
+                    profile_view: self.profile_view.as_ref().map(|view| {
+                        view.clone()
+                            .cached(gpui::StyleRefinement::default().size_full())
+                            .into_any_element()
+                    }),
+                },
                 on_home,
             ))
             .child(sidebar::render_resize_handle(
@@ -1322,16 +1332,28 @@ fn drag_drop_overlay(tokens: &crate::theme::Tokens) -> gpui::AnyElement {
         .into_any_element()
 }
 
-fn paint_old_outside_circle(
-    window: &mut Window,
-    bounds: gpui::Bounds<gpui::Pixels>,
-    image: &std::sync::Arc<gpui::RenderImage>,
+#[derive(Clone, Copy)]
+struct RevealCircle {
     origin_x: f32,
     origin_y: f32,
     radius: f32,
     width: f32,
     height: f32,
+}
+
+fn paint_old_outside_circle(
+    window: &mut Window,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    image: &std::sync::Arc<gpui::RenderImage>,
+    circle: &RevealCircle,
 ) {
+    let RevealCircle {
+        origin_x,
+        origin_y,
+        radius,
+        width,
+        height,
+    } = *circle;
     if width <= 0.0 || height <= 0.0 {
         return;
     }

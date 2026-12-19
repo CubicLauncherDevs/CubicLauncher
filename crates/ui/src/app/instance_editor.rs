@@ -14,6 +14,16 @@ use crate::services::options_profiles::{self, OptionsProfile};
 use crate::services::versions;
 
 use super::CubicApp;
+use crate::callbacks::*;
+
+type InstanceEditorPayload = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<InstOverrides>,
+);
 
 pub(super) struct InstanceEditorState {
     pub(super) uuid: String,
@@ -787,14 +797,7 @@ impl CubicApp {
     pub(super) fn instance_editor_build_payload(
         &self,
         cx: &Context<Self>,
-    ) -> Option<(
-        String,
-        String,
-        String,
-        String,
-        Option<String>,
-        Option<InstOverrides>,
-    )> {
+    ) -> Option<InstanceEditorPayload> {
         if !self.instance_editor_version_valid() {
             return None;
         }
@@ -973,7 +976,7 @@ impl CubicApp {
                 if let Some(updated) = updated_instance {
                     app.update_instance_in_state(updated, cx);
                 }
-                match save_result.and_then(|_| queue_result) {
+                match save_result.and(queue_result) {
                     Ok(()) => {
                         app.instance_editor.repairing = false;
                         app.sync_instance_editor_controls(cx);
@@ -1523,9 +1526,9 @@ impl CubicApp {
             },
             on_resize_start: Rc::new(
                 |_event: &MouseDownEvent, _window: &mut Window, _cx: &mut App| {},
-            ) as Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>,
+            ) as RefCallback<MouseDownEvent>,
             on_resize_step: Rc::new(|_amount: f32, _window: &mut Window, _cx: &mut App| {})
-                as Rc<dyn Fn(f32, &mut Window, &mut App)>,
+                as Callback1<f32>,
         };
         let version_installed = self.instance_editor.version_installed;
         let versions_loading = self.instance_editor.mc_versions_loading

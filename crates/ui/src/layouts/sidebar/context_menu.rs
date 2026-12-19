@@ -2,10 +2,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ElementId, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, SharedString, Styled, Window, div, px, svg,
+    Animation, AnimationExt, AnyElement, ElementId, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, Styled, div, px, svg,
 };
 
+use crate::callbacks::*;
 use crate::theme::Tokens;
 
 #[derive(Clone)]
@@ -17,12 +18,12 @@ pub struct ContextMenuTarget {
 }
 
 pub struct ContextMenuHandlers {
-    pub on_pin: Rc<dyn Fn(bool, &mut Window, &mut App)>,
-    pub on_edit: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_open_folder: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_export: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_delete: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_close: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_pin: Callback1<bool>,
+    pub on_edit: Callback,
+    pub on_open_folder: Callback,
+    pub on_export: Callback,
+    pub on_delete: Callback,
+    pub on_close: Callback,
 }
 
 const MENU_WIDTH: f32 = 220.0;
@@ -34,8 +35,8 @@ fn item(
     icon_path: &'static str,
     label: &'static str,
     danger: bool,
-    close: Rc<dyn Fn(&mut Window, &mut App)>,
-    action: Rc<dyn Fn(&mut Window, &mut App)>,
+    close: Callback,
+    action: Callback,
 ) -> AnyElement {
     let color = if danger {
         tokens.error

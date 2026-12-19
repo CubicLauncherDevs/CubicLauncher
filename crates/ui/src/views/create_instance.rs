@@ -1,12 +1,11 @@
-use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ElementId, Entity, Hsla, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, ObjectFit, ParentElement, SharedString,
-    SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled, StyledImage, Transformation,
-    Window, div, img, percentage, px, relative, svg,
+    Animation, AnimationExt, AnyElement, ElementId, Entity, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, ObjectFit, ParentElement, SharedString, SpringAnimation,
+    SpringConfig, StatefulInteractiveElement, Styled, StyledImage, Transformation, div, img,
+    percentage, px, relative, svg,
 };
 
 use crate::components::cubic_bezier;
@@ -17,6 +16,7 @@ use crate::theme::Tokens;
 use crate::views::edit_instance::INSTANCE_LOGOS;
 use crate::views::modrinth_panel::{ModrinthPanelHandlers, ModrinthPanelState};
 
+use crate::callbacks::*;
 use crate::services::curseforge::{CurseForgeFile, CurseForgeProject};
 
 #[derive(Clone, Debug, Default)]
@@ -159,45 +159,45 @@ pub struct CreateInstanceState<'a> {
 }
 
 pub struct CreateInstanceHandlers {
-    pub on_close: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_close: Callback,
     /// `manual` also selects the manual tab; `pack` also selects the modrinth tab; `choose` clears the step error.
-    pub on_select_mode: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_tab: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_select_loader: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_select_icon: Rc<dyn Fn(Option<String>, &mut Window, &mut App)>,
+    pub on_select_mode: Callback1<String>,
+    pub on_tab: Callback1<String>,
+    pub on_select_loader: Callback1<String>,
+    pub on_select_icon: Callback1<Option<String>>,
     /// Only toggles the inline icon picker; the view also calls it after selecting or uploading an icon.
-    pub on_toggle_icon_picker: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_upload_icon: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_create: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_toggle_icon_picker: Callback,
+    pub on_upload_icon: Callback,
+    pub on_create: Callback,
     /// Opens the file dialog for `.mrpack`/`.zip`, parses it, and fills `local_pack_*`.
-    pub on_import_mrpack: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_mrpack_confirm: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_import_mrpack: Callback,
+    pub on_mrpack_confirm: Callback,
     /// Opens the file dialog for `.zip`, detects the instance, and fills `instance_import`.
-    pub on_import_instance: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_instance_confirm: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_instance_cancel: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_modrinth_search: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_modrinth_select_project: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_modrinth_select_version: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_modrinth_install: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_modrinth_confirm_custom_name: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_modrinth_cancel_custom_name: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_modrinth_back: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_curseforge_search: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_curseforge_select_project: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_curseforge_select_version: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_curseforge_install: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_curseforge_confirm_custom_name: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_curseforge_cancel_custom_name: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_curseforge_back: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_migrate_provider: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_migrate_detect: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_migrate_browse: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_migrate_toggle: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_migrate_toggle_all: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_migrate_import: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_migrate_cancel: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_migrate_done: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_import_instance: Callback,
+    pub on_instance_confirm: Callback,
+    pub on_instance_cancel: Callback,
+    pub on_modrinth_search: Callback,
+    pub on_modrinth_select_project: Callback1<String>,
+    pub on_modrinth_select_version: Callback1<String>,
+    pub on_modrinth_install: Callback,
+    pub on_modrinth_confirm_custom_name: Callback,
+    pub on_modrinth_cancel_custom_name: Callback,
+    pub on_modrinth_back: Callback,
+    pub on_curseforge_search: Callback,
+    pub on_curseforge_select_project: Callback1<String>,
+    pub on_curseforge_select_version: Callback1<String>,
+    pub on_curseforge_install: Callback,
+    pub on_curseforge_confirm_custom_name: Callback,
+    pub on_curseforge_cancel_custom_name: Callback,
+    pub on_curseforge_back: Callback,
+    pub on_migrate_provider: Callback1<String>,
+    pub on_migrate_detect: Callback,
+    pub on_migrate_browse: Callback,
+    pub on_migrate_toggle: Callback1<String>,
+    pub on_migrate_toggle_all: Callback,
+    pub on_migrate_import: Callback,
+    pub on_migrate_cancel: Callback,
+    pub on_migrate_done: Callback,
 }
 
 const LOADERS: [(&str, &str, &str); 6] = [

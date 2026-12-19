@@ -9,6 +9,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px, size, svg,
 };
 
+use crate::callbacks::BoxCallback1;
 use crate::theme::Tokens;
 
 const MENU_CLOSE_MS: u64 = 300;
@@ -89,7 +90,7 @@ pub struct Select {
     trigger_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     menu_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     focus_handle: FocusHandle,
-    on_change: Option<Box<dyn Fn(SharedString, &mut Window, &mut App) + 'static>>,
+    on_change: Option<BoxCallback1<SharedString>>,
 }
 
 impl Select {
@@ -501,7 +502,7 @@ impl Focusable for Select {
 
 impl Render for Select {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.tokens.clone();
+        let tokens = self.tokens;
         let disabled = self.trigger_disabled();
         let open = self.open && !disabled;
         let selected = self

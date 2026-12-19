@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
-use gpui::{App, AppContext, Context, Window};
+use gpui::{AppContext, Context};
 
 use super::CubicApp;
+use crate::callbacks::*;
 use crate::services::accounts;
 use crate::services::instances::ActiveUser;
 use crate::views::profile::ProfileView;
@@ -13,7 +14,7 @@ impl CubicApp {
             return;
         }
         let weak_close = cx.weak_entity();
-        let on_close: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_window, cx| {
+        let on_close: Callback = Rc::new(move |_window, cx| {
             if let Some(app) = weak_close.upgrade() {
                 app.update(cx, |app, cx| {
                     app.profile_view = None;
@@ -22,7 +23,7 @@ impl CubicApp {
             }
         });
         let weak_changed = cx.weak_entity();
-        let on_accounts_changed: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_window, cx| {
+        let on_accounts_changed: Callback = Rc::new(move |_window, cx| {
             if let Some(app) = weak_changed.upgrade() {
                 app.update(cx, |app, cx| {
                     app.refresh_active_user(cx);
@@ -30,7 +31,7 @@ impl CubicApp {
                 });
             }
         });
-        let tokens = self.tokens.clone();
+        let tokens = self.tokens;
         self.profile_view =
             Some(cx.new(|cx| ProfileView::new(cx, tokens, on_close, on_accounts_changed)));
         cx.notify();

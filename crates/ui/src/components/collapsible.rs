@@ -7,6 +7,7 @@ use gpui::{
     px, svg,
 };
 
+use crate::callbacks::*;
 use crate::theme::Tokens;
 
 pub struct Collapsible {
@@ -18,8 +19,8 @@ pub struct Collapsible {
     content_fixed: bool,
     content_height: f32,
     divider: bool,
-    on_toggle: Option<Box<dyn Fn(bool, &gpui::MouseDownEvent, &mut Window, &mut App) + 'static>>,
-    on_measure: Option<Rc<dyn Fn(f32, &mut Window, &mut App)>>,
+    on_toggle: Option<BoxRefCallback2<bool, gpui::MouseDownEvent>>,
+    on_measure: Option<Callback1<f32>>,
 }
 
 impl Collapsible {

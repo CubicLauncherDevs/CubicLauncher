@@ -446,7 +446,7 @@ fn decode_icon(bytes: &[u8]) -> Option<Arc<RenderImage>> {
         );
     }
     // GPUI expects BGRA pixel bytes.
-    for pixel in decoded.chunks_exact_mut(4) {
+    for pixel in decoded.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(decoded)])))
@@ -856,7 +856,8 @@ pub async fn enrich_sources(instance_path: &str, content_type: ContentType) -> R
     if resolved.is_empty() {
         return Ok(());
     }
-    let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
+
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
         let dir = root.join("mods");
         let mut cache = read_market_cache(&dir);
         let mut changed = false;
@@ -883,14 +884,14 @@ pub async fn enrich_sources(instance_path: &str, content_type: ContentType) -> R
         Ok(())
     })
     .await
-    .map_err(|e| e.to_string())?;
-    result
+    .map_err(|e| e.to_string())?
 }
 
 pub async fn toggle_mod(instance_path: &str, filename: &str, enable: bool) -> Result<(), String> {
     let root = PathBuf::from(instance_path);
     let filename = filename.to_string();
-    let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
+
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
         validate_filename(&filename)?;
         let dir = root.join("mods");
         let target = disabled_filename(&filename, enable);
@@ -919,8 +920,7 @@ pub async fn toggle_mod(instance_path: &str, filename: &str, enable: bool) -> Re
         Ok(())
     })
     .await
-    .map_err(|e| e.to_string())?;
-    result
+    .map_err(|e| e.to_string())?
 }
 
 pub async fn delete_file(
@@ -930,7 +930,8 @@ pub async fn delete_file(
 ) -> Result<(), String> {
     let root = PathBuf::from(instance_path);
     let filename = filename.to_string();
-    let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
+
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
         validate_filename(&filename)?;
         let relative = format!("{}/{}", content_type.sub_dir(), filename);
         let path = super::modpack::checked_path(&root, &relative)?;
@@ -949,8 +950,7 @@ pub async fn delete_file(
         Ok(())
     })
     .await
-    .map_err(|e| e.to_string())?;
-    result
+    .map_err(|e| e.to_string())?
 }
 
 pub async fn add_file(
@@ -960,7 +960,8 @@ pub async fn add_file(
 ) -> Result<(), String> {
     let root = PathBuf::from(instance_path);
     let source_path = PathBuf::from(source_path);
-    let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
+
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
         let filename = source_path
             .file_name()
             .and_then(|name| name.to_str())
@@ -996,8 +997,7 @@ pub async fn add_file(
         Ok(())
     })
     .await
-    .map_err(|e| e.to_string())?;
-    result
+    .map_err(|e| e.to_string())?
 }
 
 fn http_client() -> Result<reqwest::Client, String> {
@@ -1182,7 +1182,8 @@ pub async fn replace_mod(
     let commit_name = final_name;
     let commit_original = original_filename;
     let commit_sha1 = actual_sha1;
-    let result = tokio::task::spawn_blocking(move || -> Result<String, String> {
+
+    tokio::task::spawn_blocking(move || -> Result<String, String> {
         let dir = commit_root.join("mods");
         if commit_name != commit_original {
             for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
@@ -1234,22 +1235,21 @@ pub async fn replace_mod(
         Ok(commit_name)
     })
     .await
-    .map_err(|e| e.to_string())?;
-    result
+    .map_err(|e| e.to_string())?
 }
 
 pub async fn modpack_summary(
     instance_path: &str,
 ) -> Result<Option<super::modpack::PackSummary>, String> {
     let root = PathBuf::from(instance_path);
-    let result = tokio::task::spawn_blocking(
+
+    tokio::task::spawn_blocking(
         move || -> Result<Option<super::modpack::PackSummary>, String> {
             Ok(super::modpack::load(&root)?.map(|state| state.summary()))
         },
     )
     .await
-    .map_err(|e| e.to_string())?;
-    result
+    .map_err(|e| e.to_string())?
 }
 
 pub fn mod_ids_for_jar(path: &std::path::Path) -> BTreeSet<String> {

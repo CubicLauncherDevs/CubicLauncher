@@ -2,10 +2,11 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Hsla, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
-    SharedString, Styled, StyledImage, Window, div, img, px, svg,
+    AnyElement, Hsla, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
+    SharedString, Styled, StyledImage, div, img, px, svg,
 };
 
+use crate::callbacks::*;
 use crate::services::i18n;
 use crate::services::tasks;
 use crate::services::theme::{self, ThemeInfo};
@@ -40,7 +41,7 @@ fn icon_button(
     icon: &'static str,
     hover_color: Hsla,
     hover_bg: Hsla,
-    on_click: Rc<dyn Fn(gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
+    on_click: Callback1<gpui::Point<gpui::Pixels>>,
 ) -> AnyElement {
     let icon_group = group.clone();
     div()
@@ -71,10 +72,10 @@ fn icon_button(
 pub fn render(
     tokens: &Tokens,
     active_id: &str,
-    on_select: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
-    on_delete: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
-    on_import: Rc<dyn Fn(&mut Window, &mut App)>,
-    on_export: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    on_select: Callback2<String, gpui::Point<gpui::Pixels>>,
+    on_delete: Callback2<String, gpui::Point<gpui::Pixels>>,
+    on_import: Callback,
+    on_export: Callback1<String>,
 ) -> AnyElement {
     let transparent = gpui::hsla(0.0, 0.0, 0.0, 0.0);
     let mut root = div()

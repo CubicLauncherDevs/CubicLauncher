@@ -122,7 +122,6 @@ impl WorldsView {
         let weak = cx.weak_entity();
         let search = {
             let weak = weak.clone();
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 TextInput::new(cx, tokens, "worlds-search", "Buscar mundos…", "")
                     .bare()
@@ -140,7 +139,6 @@ impl WorldsView {
         };
         let rename_input = {
             let weak = weak.clone();
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 TextInput::new(cx, tokens, "world-name", "Nombre del mundo", "").on_change(
                     move |value, _window, cx| {
@@ -156,7 +154,6 @@ impl WorldsView {
         };
         let sort_select = {
             let weak = weak.clone();
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 Select::new(
                     cx,
@@ -387,37 +384,28 @@ impl WorldsView {
                 Work::Action(action) => action,
                 Work::Dialog(dialog) => match dialog {
                     DialogKind::ImportZip => {
-                        let Some(picked) = rfd::FileDialog::new()
+                        let picked = rfd::FileDialog::new()
                             .set_title("Importar ZIP")
                             .add_filter("ZIP", &["zip"])
-                            .pick_file()
-                        else {
-                            return None;
-                        };
+                            .pick_file()?;
                         WorldAction::Import {
                             path: picked.to_string_lossy().into_owned(),
                         }
                     }
                     DialogKind::ImportFolder => {
-                        let Some(picked) = rfd::FileDialog::new()
+                        let picked = rfd::FileDialog::new()
                             .set_title("Importar carpeta")
-                            .pick_folder()
-                        else {
-                            return None;
-                        };
+                            .pick_folder()?;
                         WorldAction::Import {
                             path: picked.to_string_lossy().into_owned(),
                         }
                     }
                     DialogKind::Export(folder) => {
-                        let Some(picked) = rfd::FileDialog::new()
+                        let picked = rfd::FileDialog::new()
                             .set_title("Exportar ZIP")
                             .set_file_name(format!("{folder}.zip"))
                             .add_filter("ZIP", &["zip"])
-                            .save_file()
-                        else {
-                            return None;
-                        };
+                            .save_file()?;
                         WorldAction::Export {
                             folder,
                             path: picked.to_string_lossy().into_owned(),
@@ -607,7 +595,7 @@ impl WorldsView {
     }
 
     fn render_modal(&self, cx: &mut Context<Self>) -> AnyElement {
-        let tokens = self.tokens.clone();
+        let tokens = self.tokens;
         let action = self.modal_action;
         let working = self.operation.is_some();
         let running = self.running;
@@ -751,7 +739,7 @@ impl WorldsView {
 
 impl Render for WorldsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.tokens.clone();
+        let tokens = self.tokens;
         let narrow = f32::from(window.viewport_size().width) < 700.0;
         let disabled = self.disabled();
         let running = self.running;

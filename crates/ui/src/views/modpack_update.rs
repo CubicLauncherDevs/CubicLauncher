@@ -1,13 +1,13 @@
-use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Hsla, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
+    AnyElement, Hsla, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, StyledImage, TimedTransformation,
-    Transformation, Window, div, img, px, svg,
+    Transformation, div, img, px, svg,
 };
 
+use crate::callbacks::*;
 use crate::components::Modal;
 use crate::components::modal::PixelsOrPercent;
 use crate::services::modpack::PackSummary;
@@ -32,14 +32,14 @@ pub struct ModpackUpdateState<'a> {
 }
 
 pub struct ModpackUpdateHandlers {
-    pub on_close: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_source: Rc<dyn Fn(bool, &mut Window, &mut App)>,
-    pub on_select_version: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_choose_file: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_prepare: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_resolve: Rc<dyn Fn(String, String, &mut Window, &mut App)>,
-    pub on_apply: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_clear_preview: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_close: Callback,
+    pub on_source: Callback1<bool>,
+    pub on_select_version: Callback1<String>,
+    pub on_choose_file: Callback,
+    pub on_prepare: Callback,
+    pub on_resolve: Callback2<String, String>,
+    pub on_apply: Callback,
+    pub on_clear_preview: Callback,
 }
 
 fn spinner(color: Hsla) -> AnyElement {
@@ -108,17 +108,26 @@ fn remote_icon(pack: Option<&PackSummary>, size: f32) -> AnyElement {
         .into_any_element()
 }
 
-fn source_option(
-    tokens: &Tokens,
+struct SourceOption {
     id: &'static str,
     selected: bool,
     disabled: bool,
     icon: AnyElement,
     title: &'static str,
     subtitle: String,
-    handler: Rc<dyn Fn(bool, &mut Window, &mut App)>,
     value: bool,
-) -> AnyElement {
+}
+
+fn source_option(tokens: &Tokens, option: SourceOption, handler: Callback1<bool>) -> AnyElement {
+    let SourceOption {
+        id,
+        selected,
+        disabled,
+        icon,
+        title,
+        subtitle,
+        value,
+    } = option;
     let base = div()
         .id(id)
         .flex()
@@ -254,16 +263,24 @@ fn diff_row(
         .into_any_element()
 }
 
-fn diff_group(
-    tokens: &Tokens,
+struct DiffGroup<'a> {
     id: &'static str,
     marker: &'static str,
     label: &'static str,
-    files: &[String],
+    files: &'a [String],
     marker_bg: Hsla,
     marker_fg: Hsla,
-    last: bool,
-) -> AnyElement {
+}
+
+fn diff_group(tokens: &Tokens, group: DiffGroup<'_>, last: bool) -> AnyElement {
+    let DiffGroup {
+        id,
+        marker,
+        label,
+        files,
+        marker_bg,
+        marker_fg,
+    } = group;
     let mut group = div()
         .flex()
         .flex_col()
@@ -350,7 +367,7 @@ fn resolve_option(
     label: &'static str,
     selected: bool,
     disabled: bool,
-    handler: Rc<dyn Fn(String, String, &mut Window, &mut App)>,
+    handler: Callback2<String, String>,
 ) -> AnyElement {
     let file_owned = file.to_string();
     let value_owned = value.to_string();
@@ -415,33 +432,37 @@ fn render_source(
     if state.has_remote {
         options = options.child(source_option(
             tokens,
-            "modpack-source-remote",
-            remote_selected,
-            disabled,
-            remote_icon(state.pack, 18.0),
-            "Versión publicada",
-            state
-                .pack
-                .map(|pack| pack.source.clone())
-                .unwrap_or_default(),
+            SourceOption {
+                id: "modpack-source-remote",
+                selected: remote_selected,
+                disabled,
+                icon: remote_icon(state.pack, 18.0),
+                title: "Versión publicada",
+                subtitle: state
+                    .pack
+                    .map(|pack| pack.source.clone())
+                    .unwrap_or_default(),
+                value: true,
+            },
             handlers.on_source.clone(),
-            true,
         ));
     }
     options = options.child(source_option(
         tokens,
-        "modpack-source-local",
-        !remote_selected,
-        disabled,
-        svg()
-            .path("icons/instance/folder.svg")
-            .size(px(18.0))
-            .text_color(tokens.text_secondary)
-            .into_any_element(),
-        "Archivo local (.mrpack / .zip)",
-        ".mrpack / .zip".to_string(),
+        SourceOption {
+            id: "modpack-source-local",
+            selected: !remote_selected,
+            disabled,
+            icon: svg()
+                .path("icons/instance/folder.svg")
+                .size(px(18.0))
+                .text_color(tokens.text_secondary)
+                .into_any_element(),
+            title: "Archivo local (.mrpack / .zip)",
+            subtitle: ".mrpack / .zip".to_string(),
+            value: false,
+        },
         handlers.on_source.clone(),
-        false,
     ));
 
     let control: AnyElement = if remote_selected {
@@ -742,32 +763,38 @@ fn render_preview(
         .bg(tokens.bg_card)
         .child(diff_group(
             tokens,
-            "modpack-diff-added",
-            "+",
-            "Archivos añadidos",
-            &preview.added,
-            tokens.success_rgb.with_alpha(0.14),
-            tokens.success,
+            DiffGroup {
+                id: "modpack-diff-added",
+                marker: "+",
+                label: "Archivos añadidos",
+                files: &preview.added,
+                marker_bg: tokens.success_rgb.with_alpha(0.14),
+                marker_fg: tokens.success,
+            },
             false,
         ))
         .child(diff_group(
             tokens,
-            "modpack-diff-changed",
-            "~",
-            "Archivos cambiados",
-            &preview.changed,
-            tokens.accent_rgb.with_alpha(0.14),
-            tokens.accent,
+            DiffGroup {
+                id: "modpack-diff-changed",
+                marker: "~",
+                label: "Archivos cambiados",
+                files: &preview.changed,
+                marker_bg: tokens.accent_rgb.with_alpha(0.14),
+                marker_fg: tokens.accent,
+            },
             false,
         ))
         .child(diff_group(
             tokens,
-            "modpack-diff-removed",
-            "−",
-            "Archivos eliminados",
-            &preview.removed,
-            tokens.error_rgb.with_alpha(0.14),
-            tokens.error,
+            DiffGroup {
+                id: "modpack-diff-removed",
+                marker: "−",
+                label: "Archivos eliminados",
+                files: &preview.removed,
+                marker_bg: tokens.error_rgb.with_alpha(0.14),
+                marker_fg: tokens.error,
+            },
             true,
         ));
 

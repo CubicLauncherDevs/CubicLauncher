@@ -18,6 +18,7 @@ use super::{
     Notice, NoticeKind, PendingSkin, model_locked_notice, model_selector, preview_cta,
     render_notice, round_icon_button, spinner, svg_icon,
 };
+use crate::callbacks::*;
 use crate::services::mosaicary::{self, CatalogSkin};
 use crate::services::profile::{self, MinecraftProfile, ProfileSkin};
 use crate::services::tasks;
@@ -54,8 +55,8 @@ pub struct SkinCapeManager {
 
 impl SkinCapeManager {
     pub fn new(cx: &mut Context<Self>, tokens: Tokens, uuid: String) -> Self {
-        let viewer = cx.new(|cx| CubView::new(cx, tokens.clone()));
-        let catalog = cx.new(|cx| SkinCatalogModal::new(cx, tokens.clone()));
+        let viewer = cx.new(|cx| CubView::new(cx, tokens));
+        let catalog = cx.new(|cx| SkinCatalogModal::new(cx, tokens));
         {
             let weak = cx.weak_entity();
             catalog.update(cx, |modal, _cx| {
@@ -236,10 +237,7 @@ impl SkinCapeManager {
                 }
             });
             cx.spawn(async move |this, cx| {
-                let detected = match handle.await {
-                    Ok(detected) => detected,
-                    Err(_) => None,
-                };
+                let detected = handle.await.unwrap_or_default();
                 this.update(cx, |view, cx| {
                     if view.generation != account_token
                         || view.detection_generation != detection_token
@@ -502,10 +500,7 @@ impl SkinCapeManager {
             }
         });
         cx.spawn(async move |this, cx| {
-            let detected = match handle.await {
-                Ok(detected) => detected,
-                Err(_) => None,
-            };
+            let detected = handle.await.unwrap_or_default();
             this.update(cx, |view, cx| {
                 if view.pending_generation != token || view.generation != account_token {
                     return;
@@ -631,7 +626,7 @@ fn is_rate_limit_error(error: &str) -> bool {
 
 impl Render for SkinCapeManager {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.tokens.clone();
+        let tokens = self.tokens;
         let loading = self.loading;
         let processing = self.processing;
         let profile = self.profile.clone();
@@ -747,42 +742,34 @@ impl Render for SkinCapeManager {
             let entity_cape = cx.entity();
             let entity_discard = cx.entity();
             let entity_save = cx.entity();
-            let rotate_handler: Rc<dyn Fn(&mut Window, &mut gpui::App)> =
-                Rc::new(move |_window, cx| {
-                    entity_rotate.update(cx, |view, cx| view.toggle_motion_rotate(cx));
-                });
+            let rotate_handler: Callback = Rc::new(move |_window, cx| {
+                entity_rotate.update(cx, |view, cx| view.toggle_motion_rotate(cx));
+            });
             let entity_eyes = cx.entity();
-            let eyes_handler: Rc<dyn Fn(&mut Window, &mut gpui::App)> =
-                Rc::new(move |_window, cx| {
-                    entity_eyes.update(cx, |view, cx| view.toggle_motion_eyes(cx));
+            let eyes_handler: Callback = Rc::new(move |_window, cx| {
+                entity_eyes.update(cx, |view, cx| view.toggle_motion_eyes(cx));
+            });
+            let model_handler: Callback1<SkinModel> = Rc::new(move |model, _window, cx| {
+                entity_model.update(cx, |view, cx| view.handle_model_change(model, cx));
+            });
+            let pick_handler: Callback = Rc::new(move |_window, cx| {
+                entity_pick.update(cx, |view, cx| view.pick_file_dialog(cx));
+            });
+            let catalog_handler: Callback = Rc::new(move |_window, cx| {
+                entity_catalog.update(cx, |view, cx| {
+                    view.catalog
+                        .update(cx, |modal, cx| modal.set_open(true, cx));
                 });
-            let model_handler: Rc<dyn Fn(SkinModel, &mut Window, &mut gpui::App)> =
-                Rc::new(move |model, _window, cx| {
-                    entity_model.update(cx, |view, cx| view.handle_model_change(model, cx));
-                });
-            let pick_handler: Rc<dyn Fn(&mut Window, &mut gpui::App)> =
-                Rc::new(move |_window, cx| {
-                    entity_pick.update(cx, |view, cx| view.pick_file_dialog(cx));
-                });
-            let catalog_handler: Rc<dyn Fn(&mut Window, &mut gpui::App)> =
-                Rc::new(move |_window, cx| {
-                    entity_catalog.update(cx, |view, cx| {
-                        view.catalog
-                            .update(cx, |modal, cx| modal.set_open(true, cx));
-                    });
-                });
-            let cape_handler: Rc<dyn Fn(Option<String>, &mut Window, &mut gpui::App)> =
-                Rc::new(move |cape_id, _window, cx| {
-                    entity_cape.update(cx, |view, cx| view.select_cape(cape_id, cx));
-                });
-            let discard_handler: Rc<dyn Fn(&mut Window, &mut gpui::App)> =
-                Rc::new(move |_window, cx| {
-                    entity_discard.update(cx, |view, cx| view.discard_changes(cx));
-                });
-            let save_handler: Rc<dyn Fn(&mut Window, &mut gpui::App)> =
-                Rc::new(move |_window, cx| {
-                    entity_save.update(cx, |view, cx| view.save_changes(cx));
-                });
+            });
+            let cape_handler: Callback1<Option<String>> = Rc::new(move |cape_id, _window, cx| {
+                entity_cape.update(cx, |view, cx| view.select_cape(cape_id, cx));
+            });
+            let discard_handler: Callback = Rc::new(move |_window, cx| {
+                entity_discard.update(cx, |view, cx| view.discard_changes(cx));
+            });
+            let save_handler: Callback = Rc::new(move |_window, cx| {
+                entity_save.update(cx, |view, cx| view.save_changes(cx));
+            });
 
             let preview = render_skin_preview(SkinPreviewProps {
                 tokens: &tokens,

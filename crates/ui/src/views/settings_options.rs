@@ -4,9 +4,10 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext, Div, Entity, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, Stateful, Styled, Window, div, px, relative, svg,
+    ParentElement, SharedString, Stateful, Styled, div, px, relative, svg,
 };
 
+use crate::callbacks::*;
 use crate::components::input::{Slider, Switch, TextInput};
 use crate::components::select::{Select, SelectOption};
 use crate::components::textarea::TextArea;
@@ -19,10 +20,10 @@ use crate::services::options_profiles::OptionsProfile;
 use crate::theme::Tokens;
 
 pub struct OptionsCallbacks {
-    pub on_key_value: Rc<dyn Fn(&'static str, String, &mut Window, &mut App)>,
-    pub on_search: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_name: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_content: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub on_key_value: Callback2<&'static str, String>,
+    pub on_search: Callback1<String>,
+    pub on_name: Callback1<String>,
+    pub on_content: Callback1<String>,
 }
 
 pub struct OptionsEntities {
@@ -43,7 +44,7 @@ pub fn build_entities<C: AppContext>(
         cx.new(|cx| {
             TextInput::new(
                 cx,
-                tokens.clone(),
+                *tokens,
                 "options-search",
                 i18n::t("optionsProfiles.editor.search"),
                 "",
@@ -56,7 +57,7 @@ pub fn build_entities<C: AppContext>(
         cx.new(|cx| {
             TextInput::new(
                 cx,
-                tokens.clone(),
+                *tokens,
                 "options-name",
                 i18n::t("optionsProfiles.namePlaceholder"),
                 "",
@@ -69,7 +70,7 @@ pub fn build_entities<C: AppContext>(
         cx.new(|cx| {
             TextArea::new(
                 cx,
-                tokens.clone(),
+                *tokens,
                 "options-content",
                 i18n::t("optionsProfiles.contentPlaceholder"),
                 "",
@@ -90,7 +91,7 @@ pub fn build_entities<C: AppContext>(
                 let slider = cx.new(|cx| {
                     Slider::new(
                         cx,
-                        tokens.clone(),
+                        *tokens,
                         format!("options-range-{key}"),
                         value,
                         min,
@@ -116,7 +117,7 @@ pub fn build_entities<C: AppContext>(
                 let select = cx.new(|cx| {
                     Select::new(
                         cx,
-                        tokens.clone(),
+                        *tokens,
                         format!("options-select-{key}"),
                         option.default_raw,
                         options,
@@ -187,18 +188,18 @@ pub struct OptionsProfilesState {
 }
 
 pub struct OptionsHandlers {
-    pub on_new: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_preset: Rc<dyn Fn(&'static str, &mut Window, &mut App)>,
-    pub on_import: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_edit: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_duplicate: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_delete: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_save: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_cancel: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_mode: Rc<dyn Fn(&'static str, &mut Window, &mut App)>,
-    pub on_set: Rc<dyn Fn(&'static str, String, &mut Window, &mut App)>,
-    pub on_reset: Rc<dyn Fn(&'static str, &mut Window, &mut App)>,
-    pub on_clear_search: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_new: Callback,
+    pub on_preset: Callback1<&'static str>,
+    pub on_import: Callback,
+    pub on_edit: Callback1<String>,
+    pub on_duplicate: Callback1<String>,
+    pub on_delete: Callback1<String>,
+    pub on_save: Callback,
+    pub on_cancel: Callback,
+    pub on_mode: Callback1<&'static str>,
+    pub on_set: Callback2<&'static str, String>,
+    pub on_reset: Callback1<&'static str>,
+    pub on_clear_search: Callback,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -215,7 +216,7 @@ fn button(
     icon: Option<&'static str>,
     kind: OptionsButtonKind,
     disabled: bool,
-    handler: Rc<dyn Fn(&mut Window, &mut App)>,
+    handler: Callback,
 ) -> Stateful<Div> {
     let text_color = match kind {
         OptionsButtonKind::Primary => tokens.accent,
@@ -280,37 +281,36 @@ fn small_icon_button(
     tokens: &Tokens,
     id: SharedString,
     icon: &'static str,
-    size: f32,
-    color: gpui::Hsla,
-    hover_color: gpui::Hsla,
-    hover_border: Option<gpui::Hsla>,
-    handler: Rc<dyn Fn(&mut Window, &mut App)>,
+    handler: Callback,
 ) -> AnyElement {
-    let hover_bg = tokens.surface_hover;
     div()
         .id(id)
         .flex()
         .items_center()
         .justify_center()
-        .size(px(size))
+        .size(px(22.0))
         .rounded(tokens.radius_sm)
         .border_1()
         .border_color(gpui::hsla(0.0, 0.0, 0.0, 0.0))
-        .text_color(color)
+        .text_color(tokens.text_muted)
         .cursor_pointer()
-        .hover(move |style| {
-            let style = style.bg(hover_bg).text_color(hover_color);
-            match hover_border {
-                Some(border) => style.border_color(border),
-                None => style,
-            }
+        .hover(|style| {
+            style
+                .bg(tokens.surface_hover)
+                .text_color(tokens.text_primary)
+                .border_color(tokens.border)
         })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
             cx.stop_propagation();
             handler(window, cx);
         })
-        .child(svg().path(icon).size(px(13.0)).text_color(color))
+        .child(
+            svg()
+                .path(icon)
+                .size(px(13.0))
+                .text_color(tokens.text_muted),
+        )
         .into_any_element()
 }
 
@@ -368,10 +368,6 @@ fn render_field(
                 tokens,
                 SharedString::from(format!("options-reset-{}", key)),
                 "icons/ui/refresh.svg",
-                22.0,
-                tokens.text_muted,
-                tokens.text_primary,
-                Some(tokens.border),
                 Rc::new(move |window, cx| handler(key, window, cx)),
             )
         }
@@ -890,10 +886,6 @@ pub fn render(
                     tokens,
                     "options-search-clear".into(),
                     "icons/ui/close.svg",
-                    22.0,
-                    tokens.text_muted,
-                    tokens.text_primary,
-                    Some(tokens.border),
                     Rc::new(move |window, cx| clear(window, cx)),
                 ));
             }

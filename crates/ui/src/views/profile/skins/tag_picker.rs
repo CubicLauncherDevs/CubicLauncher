@@ -2,20 +2,21 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, App, AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton,
+    Anchor, AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
     Window, anchored, deferred, div, point, px,
 };
 
 use super::svg_icon;
 
+use crate::callbacks::*;
 use crate::components::input::{Checkbox, TextInput};
 use crate::services::mosaicary::CatalogTag;
 use crate::theme::Tokens;
 
-type ToggleHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
-type ClearHandler = Rc<dyn Fn(&mut Window, &mut App)>;
-type AllHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+type ToggleHandler = Callback1<String>;
+type ClearHandler = Callback;
+type AllHandler = Callback1<bool>;
 
 pub struct TagPicker {
     tokens: Tokens,
@@ -35,7 +36,6 @@ impl TagPicker {
     pub fn new(cx: &mut Context<Self>, tokens: Tokens) -> Self {
         let weak = cx.weak_entity();
         let search = {
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 TextInput::new(cx, tokens, "tag-picker-search", "Buscar etiqueta", "").on_change(
                     move |value, _window, cx| {
@@ -103,7 +103,7 @@ impl TagPicker {
 
 impl Render for TagPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.tokens.clone();
+        let tokens = self.tokens;
         let viewport = window.viewport_size();
         let summary = if self.chosen.is_empty() {
             "Cualquiera".to_string()
@@ -245,7 +245,7 @@ impl Render for TagPicker {
                 .child(head);
             if self.chosen.len() > 1 {
                 let on_all = self.on_all.clone();
-                let toggle_all: Rc<dyn Fn(bool, &mut Window, &mut App)> = match on_all {
+                let toggle_all: Callback1<bool> = match on_all {
                     Some(handler) => handler,
                     None => Rc::new(|_, _, _| {}),
                 };

@@ -269,7 +269,7 @@ impl CubicApp {
             self.tokens = crate::theme::install_theme(cached.snapshot);
             self.background_image = cached.background;
             self.background_revision = self.background_revision.wrapping_add(1);
-            crate::services::theme::ensure_theme_fonts(&**cx);
+            crate::services::theme::ensure_theme_fonts(cx);
             self.refresh_appearance(cx);
             return;
         }
@@ -277,7 +277,7 @@ impl CubicApp {
             self.tokens = crate::theme::install_theme(snapshot);
             self.background_image = None;
             self.background_revision = self.background_revision.wrapping_add(1);
-            crate::services::theme::ensure_theme_fonts(&**cx);
+            crate::services::theme::ensure_theme_fonts(cx);
             self.refresh_appearance(cx);
         }
         let id = id.to_string();
@@ -294,7 +294,7 @@ impl CubicApp {
                     app.tokens = crate::theme::install_theme(prepared.snapshot);
                     app.background_image = prepared.background;
                     app.background_revision = app.background_revision.wrapping_add(1);
-                    crate::services::theme::ensure_theme_fonts(&**cx);
+                    crate::services::theme::ensure_theme_fonts(cx);
                     app.refresh_appearance(cx);
                 }
             })

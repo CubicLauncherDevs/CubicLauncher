@@ -101,7 +101,7 @@ impl Texture {
             return None;
         }
         let mut rgba = bytes.to_vec();
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
         Some(Self {
@@ -166,7 +166,7 @@ pub fn load_file(path: &str) -> Result<Arc<Texture>, String> {
 }
 
 pub fn render_image_from_rgba(mut rgba: Vec<u8>, width: u32, height: u32) -> Arc<RenderImage> {
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     let buffer = image::RgbaImage::from_raw(width, height, rgba)

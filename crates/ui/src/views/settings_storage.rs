@@ -1,11 +1,10 @@
-use std::rc::Rc;
-
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnimationExt, AnyElement, App, Div, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, Stateful, Styled, Window, div, px, relative, svg,
+    AnimationExt, AnyElement, Div, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, Stateful, Styled, div, px, relative, svg,
 };
 
+use crate::callbacks::*;
 use crate::services::i18n;
 use crate::services::interface::density_spacing;
 use crate::services::storage::{
@@ -42,14 +41,14 @@ pub struct StorageState {
 }
 
 pub struct StorageHandlers {
-    pub on_copy: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_instances_pick: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_instances_reset: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_instances_cancel: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_shared_pick: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_shared_reset: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_shared_purge: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_cache_purge: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_copy: Callback1<String>,
+    pub on_instances_pick: Callback,
+    pub on_instances_reset: Callback,
+    pub on_instances_cancel: Callback,
+    pub on_shared_pick: Callback,
+    pub on_shared_reset: Callback,
+    pub on_shared_purge: Callback,
+    pub on_cache_purge: Callback,
 }
 
 pub fn format_bytes(bytes: u64) -> String {
@@ -242,7 +241,7 @@ fn copyable_path(
     id: &'static str,
     path: &str,
     copied: bool,
-    on_copy: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    on_copy: Callback1<String>,
 ) -> AnyElement {
     let path_owned = path.to_string();
     let text_color = if copied {
@@ -332,7 +331,7 @@ fn storage_button(
     icon: Option<&'static str>,
     kind: ButtonKind,
     disabled: bool,
-    handler: Rc<dyn Fn(&mut Window, &mut App)>,
+    handler: Callback,
 ) -> Stateful<Div> {
     let text_color = match kind {
         ButtonKind::Primary => tokens.accent,

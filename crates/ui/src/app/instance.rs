@@ -644,7 +644,7 @@ impl CubicApp {
         let server = prompt.server_address;
         let document = crate::services::instances::load_settings_document();
         let vendor = document
-            .get(&format!("jre{version}_vendor"))
+            .get(format!("jre{version}_vendor"))
             .and_then(serde_json::Value::as_str)
             .unwrap_or("auto")
             .to_string();

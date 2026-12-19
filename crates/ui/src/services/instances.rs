@@ -520,10 +520,7 @@ pub fn read_servers(instance_path: &str) -> Vec<(String, String)> {
                 pos += 1;
                 let mut display_name = String::new();
                 let mut ip = String::new();
-                loop {
-                    let Some(field_tag) = data.get(pos).copied() else {
-                        break;
-                    };
+                while let Some(field_tag) = data.get(pos).copied() {
                     pos += 1;
                     if field_tag == 0 {
                         break;

@@ -6,6 +6,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
 
+use crate::callbacks::*;
 use crate::theme::Tokens;
 
 pub struct Modal {
@@ -14,8 +15,8 @@ pub struct Modal {
     width: PixelsOrPercent,
     close_disabled: bool,
     scroll_body: bool,
-    on_body_scroll: Option<Box<dyn Fn(&ScrollEvent, &mut Window, &mut App) + 'static>>,
-    on_close: Option<Box<dyn Fn(&mut Window, &mut App) + 'static>>,
+    on_body_scroll: Option<BoxRefCallback<ScrollEvent>>,
+    on_close: Option<BoxCallback>,
 }
 
 #[derive(Clone, Copy)]
@@ -78,7 +79,7 @@ impl Modal {
         header_actions: Option<AnyElement>,
     ) -> AnyElement {
         let close_disabled = self.close_disabled;
-        let on_close: Option<Rc<dyn Fn(&mut Window, &mut App)>> = self.on_close.map(Rc::from);
+        let on_close: Option<Callback> = self.on_close.map(Rc::from);
         let on_key_close = on_close.clone();
         let on_click_close = on_close.clone();
         let on_close_button = on_close;

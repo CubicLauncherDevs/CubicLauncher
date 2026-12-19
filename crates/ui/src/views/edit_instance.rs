@@ -1,11 +1,10 @@
-use std::rc::Rc;
-
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement, IntoElement, ObjectFit, ParentElement, Styled,
-    StyledImage, Window, div, img, px,
+    AnyElement, Entity, InteractiveElement, IntoElement, ObjectFit, ParentElement, Styled,
+    StyledImage, div, img, px,
 };
 
+use crate::callbacks::*;
 use crate::components::Modal;
 use crate::components::input::TextInput;
 use crate::components::modal::PixelsOrPercent;
@@ -30,12 +29,12 @@ pub struct EditInstanceState<'a> {
 }
 
 pub struct EditInstanceHandlers {
-    pub on_cancel: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_save: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_duplicate: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_export: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_upload_icon: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_select_icon: Rc<dyn Fn(Option<String>, &mut Window, &mut App)>,
+    pub on_cancel: Callback,
+    pub on_save: Callback,
+    pub on_duplicate: Callback,
+    pub on_export: Callback,
+    pub on_upload_icon: Callback,
+    pub on_select_icon: Callback1<Option<String>>,
 }
 
 fn logo_asset(icon: &str) -> String {

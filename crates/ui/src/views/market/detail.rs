@@ -1,16 +1,16 @@
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnimationExt, AnyElement, App, ClipboardItem, Entity, FontWeight, Hsla, InteractiveElement,
+    AnimationExt, AnyElement, ClipboardItem, Entity, FontWeight, Hsla, InteractiveElement,
     IntoElement, MouseButton, ObjectFit, ParentElement, RenderImage, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, TimedTransformation, Transformation, Window,
-    div, img, px, svg,
+    StatefulInteractiveElement, Styled, StyledImage, TimedTransformation, Transformation, div, img,
+    px, svg,
 };
 
+use crate::callbacks::*;
 use crate::components::markdown::render_markdown_with_media;
 use crate::components::select::Select;
 use crate::services::market_types::{
@@ -47,15 +47,15 @@ pub struct MarketDetailProps<'a> {
 }
 
 pub struct MarketDetailHandlers {
-    pub on_close: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_refresh_versions: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_install: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_update_latest: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_uninstall: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_toggle_enabled: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_open_url: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub on_close: Callback,
+    pub on_refresh_versions: Callback,
+    pub on_install: Callback,
+    pub on_update_latest: Callback,
+    pub on_uninstall: Callback,
+    pub on_toggle_enabled: Callback,
+    pub on_open_url: Callback1<String>,
     /// Receives the value to copy. When absent, the value is copied straight to the clipboard.
-    pub on_copy_value: Option<Rc<dyn Fn(String, &mut Window, &mut App)>>,
+    pub on_copy_value: Option<Callback1<String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -82,7 +82,7 @@ fn detail_button(
     id: impl Into<SharedString>,
     kind: DetailButtonKind,
     disabled: bool,
-    handler: Rc<dyn Fn(&mut Window, &mut App)>,
+    handler: Callback,
 ) -> gpui::Stateful<gpui::Div> {
     let id: SharedString = id.into();
     let base = div()
@@ -543,7 +543,7 @@ fn copy_button(
     id: impl Into<SharedString>,
     value: String,
     copied: bool,
-    handler: Option<Rc<dyn Fn(String, &mut Window, &mut App)>>,
+    handler: Option<Callback1<String>>,
 ) -> AnyElement {
     let id: SharedString = id.into();
     let click_value = value.clone();

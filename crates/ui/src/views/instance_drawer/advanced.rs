@@ -1,15 +1,14 @@
-use std::rc::Rc;
-
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, Styled, Window, div, px,
+    AnyElement, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
+    Styled, div, px,
 };
 
 use crate::components::input::TextInput;
 use crate::theme::Tokens;
 
 use super::{InstanceDrawerHandlers, InstanceDrawerState, checkbox_row, field_label};
+use crate::callbacks::*;
 
 fn stepper_button(
     tokens: &Tokens,
@@ -17,7 +16,7 @@ fn stepper_button(
     label: &'static str,
     enabled: bool,
     delta: f32,
-    on_step: Rc<dyn Fn(f32, &mut Window, &mut App)>,
+    on_step: Callback1<f32>,
 ) -> AnyElement {
     let base = div()
         .id(id)
@@ -47,7 +46,7 @@ fn memory_stepper(
     label: &'static str,
     input: Entity<TextInput>,
     enabled: bool,
-    on_step: Rc<dyn Fn(f32, &mut Window, &mut App)>,
+    on_step: Callback1<f32>,
 ) -> AnyElement {
     let minus = stepper_button(
         tokens,

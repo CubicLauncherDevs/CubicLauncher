@@ -43,7 +43,7 @@ pub fn clear_memory_cache() {
 }
 
 fn swap_red_blue(frame: &mut image::Frame) {
-    for pixel in frame.buffer_mut().chunks_exact_mut(4) {
+    for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
 }
@@ -84,7 +84,7 @@ fn decode_image(bytes: &[u8]) -> Option<Vec<image::Frame>> {
             let mut decoded = image::load_from_memory_with_format(bytes, format)
                 .ok()?
                 .into_rgba8();
-            for pixel in decoded.chunks_exact_mut(4) {
+            for pixel in decoded.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
             Some(vec![image::Frame::new(decoded)])
@@ -93,7 +93,7 @@ fn decode_image(bytes: &[u8]) -> Option<Vec<image::Frame>> {
             let mut decoded = image::load_from_memory_with_format(bytes, format)
                 .ok()?
                 .into_rgba8();
-            for pixel in decoded.chunks_exact_mut(4) {
+            for pixel in decoded.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
             Some(vec![image::Frame::new(decoded)])

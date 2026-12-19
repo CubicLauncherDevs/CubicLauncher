@@ -1,11 +1,11 @@
-use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ParentElement, Styled, TimedTransformation,
-    Transformation, Window, div, px, svg,
+    AnyElement, InteractiveElement, IntoElement, ParentElement, Styled, TimedTransformation,
+    Transformation, div, px, svg,
 };
 
+use crate::callbacks::*;
 use crate::services::modpack::PackSummary;
 use crate::theme::Tokens;
 
@@ -18,10 +18,10 @@ pub struct ModpackBarState<'a> {
 }
 
 pub struct ModpackBarHandlers {
-    pub on_toggle_lock: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_open_update: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_retry: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_restore_inventory: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_toggle_lock: Callback,
+    pub on_open_update: Callback,
+    pub on_retry: Callback,
+    pub on_restore_inventory: Callback,
 }
 
 fn spinner(tokens: &Tokens) -> AnyElement {
@@ -42,7 +42,7 @@ fn chip_button(
     icon: &'static str,
     warn: bool,
     disabled: bool,
-    handler: Rc<dyn Fn(&mut Window, &mut App)>,
+    handler: Callback,
 ) -> AnyElement {
     let color = if warn {
         tokens.error

@@ -1,12 +1,11 @@
-use std::rc::Rc;
-
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    StatefulInteractiveElement, Styled, div, px,
 };
 
 use super::cubview::CubView;
 use super::svg_icon;
+use crate::callbacks::*;
 use crate::theme::Tokens;
 
 pub struct SkinPreviewProps<'a> {
@@ -19,8 +18,8 @@ pub struct SkinPreviewProps<'a> {
     pub eyes: bool,
     pub has_eyes: bool,
     pub motion_allowed: bool,
-    pub on_toggle_rotate: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_toggle_eyes: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_toggle_rotate: Callback,
+    pub on_toggle_eyes: Callback,
 }
 
 pub fn render_skin_preview(props: SkinPreviewProps) -> AnyElement {
@@ -48,7 +47,7 @@ pub fn render_skin_preview(props: SkinPreviewProps) -> AnyElement {
                              active: bool,
                              icon: &'static str,
                              label: &'static str,
-                             toggle: Rc<dyn Fn(&mut Window, &mut App)>|
+                             toggle: Callback|
          -> AnyElement {
             div()
                 .id(id)

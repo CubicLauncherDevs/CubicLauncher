@@ -1,14 +1,13 @@
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
-    RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img,
-    px,
+    AnyElement, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
+    RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage, div, img, px,
 };
 
+use crate::callbacks::*;
 use crate::services::profile::ProfileCape;
 use crate::theme::Tokens;
 
@@ -55,7 +54,7 @@ pub fn render_cape_list(
     active_cape_id: Option<&str>,
     processing: bool,
     images: &HashMap<String, Option<Arc<RenderImage>>>,
-    on_select: Rc<dyn Fn(Option<String>, &mut Window, &mut App)>,
+    on_select: Callback1<Option<String>>,
 ) -> AnyElement {
     if capes.is_empty() {
         return div().into_any_element();

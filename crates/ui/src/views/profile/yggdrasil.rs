@@ -50,7 +50,7 @@ impl YggdrasilAuth {
         let preset = server_preset(provider).to_string();
         let server_initial = preset.clone();
         let weak = cx.weak_entity();
-        let server_tokens = tokens.clone();
+        let server_tokens = *tokens;
         let weak_server = weak.clone();
         let server_input = cx.new(move |cx| {
             TextInput::new(
@@ -77,7 +77,7 @@ impl YggdrasilAuth {
         } else {
             "correo@ejemplo.com"
         };
-        let username_tokens = tokens.clone();
+        let username_tokens = *tokens;
         let weak_username = weak.clone();
         let username_input = cx.new(move |cx| {
             TextInput::new(
@@ -99,7 +99,7 @@ impl YggdrasilAuth {
                     .ok();
             })
         });
-        let password_tokens = tokens.clone();
+        let password_tokens = *tokens;
         let password_input = cx.new(move |cx| {
             TextInput::new(cx, password_tokens, "ygg-password", "••••••••", "")
                 .masked()

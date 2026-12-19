@@ -2,10 +2,11 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, InteractiveElement, IntoElement, MouseDownEvent,
-    ParentElement, Pixels, Styled, Window, div, px,
+    Animation, AnimationExt, AnyElement, InteractiveElement, IntoElement, MouseDownEvent,
+    ParentElement, Pixels, Styled, div, px,
 };
 
+use crate::callbacks::*;
 use crate::components::cubic_bezier;
 use crate::theme::Tokens;
 
@@ -285,10 +286,10 @@ impl DrawerState {
 }
 
 pub struct DrawerHandlers {
-    pub on_close: std::rc::Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_drag_start: std::rc::Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>,
-    pub on_resize_start: std::rc::Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>,
-    pub on_resize_step: std::rc::Rc<dyn Fn(f32, &mut Window, &mut App)>,
+    pub on_close: Callback,
+    pub on_drag_start: RefCallback<MouseDownEvent>,
+    pub on_resize_start: RefCallback<MouseDownEvent>,
+    pub on_resize_step: Callback1<f32>,
 }
 
 pub fn render(

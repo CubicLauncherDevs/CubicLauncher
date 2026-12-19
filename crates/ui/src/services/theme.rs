@@ -362,7 +362,7 @@ fn load_icon_file(path: &Path) -> Option<SvgOverride> {
             let decoded = image::load_from_memory(&bytes).ok()?.into_rgba8();
             let (width, height) = decoded.dimensions();
             let mut pixels = decoded.into_raw();
-            for pixel in pixels.chunks_exact_mut(4) {
+            for pixel in pixels.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
             let image = RenderImage::from_bgra(width, height, pixels)?;
@@ -379,7 +379,7 @@ fn load_icon_file(path: &Path) -> Option<SvgOverride> {
 
 /// Resolves a UI icon path against the active theme's custom icon map.
 pub fn resolve_icon(path: &str) -> Option<SvgOverride> {
-    let tokens = Tokens::default();
+    let tokens = Tokens;
     if let Some(file) = icon_keys_for_path(path)
         .into_iter()
         .find_map(|key| tokens.icons.get(&key).cloned())
@@ -394,7 +394,7 @@ pub fn resolve_icon(path: &str) -> Option<SvgOverride> {
 }
 
 pub fn ensure_theme_fonts(cx: &gpui::App) {
-    let tokens = Tokens::default();
+    let tokens = Tokens;
     if tokens.fonts.is_empty() {
         return;
     }

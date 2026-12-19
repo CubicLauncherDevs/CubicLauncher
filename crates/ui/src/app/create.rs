@@ -1502,12 +1502,11 @@ impl CubicApp {
             let result = handle.await;
             let instance = match result {
                 Ok(Ok(mut instance)) => {
-                    if instance.name != name {
-                        if let Ok(renamed) =
+                    if instance.name != name
+                        && let Ok(renamed) =
                             crate::services::instances::rename_instance(&instance.path, &name)
-                        {
-                            instance = renamed;
-                        }
+                    {
+                        instance = renamed;
                     }
                     instance
                 }
@@ -1613,7 +1612,7 @@ impl CubicApp {
             .map(|candidate| candidate.suggested_name.clone())
             .collect();
         let suggestions = suggest_migration_names(&names, &existing, "Importada");
-        let tokens = self.tokens.clone();
+        let tokens = self.tokens;
         let weak = cx.entity().downgrade();
         self.migration_rows.clear();
         self.migration_name_inputs.clear();
@@ -1646,7 +1645,7 @@ impl CubicApp {
             let input = cx.new(|cx| {
                 TextInput::new(
                     cx,
-                    tokens.clone(),
+                    tokens,
                     format!("migration-name-{input_id}"),
                     "",
                     suggested,

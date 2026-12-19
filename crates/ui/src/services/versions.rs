@@ -613,7 +613,7 @@ pub async fn import_mrpack_named(
         .await;
         progress_task.abort();
         if result.is_err() {
-            super::downloads::fail(&key, format!("No se pudo instalar el modpack"));
+            super::downloads::fail(&key, "No se pudo instalar el modpack".to_string());
             return;
         }
         let mut icon_set = false;

@@ -1,18 +1,18 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AppContext, ClipboardItem, Context, ElementId,
-    Entity, Hsla, Image, ImageFormat, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    Animation, AnimationExt, AnyElement, AppContext, ClipboardItem, Context, ElementId, Entity,
+    Hsla, Image, ImageFormat, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, ObjectFit, ParentElement, Render, SharedString, SpringAnimation, SpringConfig,
     StatefulInteractiveElement, Styled, StyledImage, Task, Window, div, img, px, relative, svg,
 };
 use tokio::sync::mpsc;
 
+use crate::callbacks::*;
 use crate::components::Modal;
 use crate::components::input::TextInput;
 use crate::components::modal::PixelsOrPercent;
@@ -28,7 +28,7 @@ const PAGE_SIZE: usize = 50;
 const STATUS_TTL: Duration = Duration::from_secs(30);
 const ICON_TTL: Duration = Duration::from_secs(300);
 
-type ConnectHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
+type ConnectHandler = Callback1<String>;
 
 #[derive(Clone)]
 struct ServerRow {
@@ -126,7 +126,6 @@ impl ServersView {
         let weak = cx.weak_entity();
         let search = {
             let weak = weak.clone();
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 TextInput::new(cx, tokens, "servers-search", "Buscar servidores…", "").on_change(
                     move |value, _window, cx| {
@@ -144,7 +143,6 @@ impl ServersView {
         };
         let draft_name = {
             let weak = weak.clone();
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 TextInput::new(cx, tokens, "server-name", "", "").on_change(
                     move |value, _window, cx| {
@@ -160,7 +158,6 @@ impl ServersView {
         };
         let draft_address = {
             let weak = weak.clone();
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 TextInput::new(cx, tokens, "server-address", "play.example.com:25565", "")
                     .on_change(move |value, _window, cx| {
@@ -175,7 +172,6 @@ impl ServersView {
         };
         let draft_policy_select = {
             let weak = weak.clone();
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 Select::new(
                     cx,
@@ -917,7 +913,7 @@ impl ServersView {
     }
 
     fn render_modal(&self, cx: &mut Context<Self>) -> AnyElement {
-        let tokens = self.tokens.clone();
+        let tokens = self.tokens;
         let action = self.modal_action;
         let working = self.working;
         let running = self.running;
@@ -1082,7 +1078,7 @@ impl ServersView {
 
 impl Render for ServersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.tokens.clone();
+        let tokens = self.tokens;
         let narrow = f32::from(window.viewport_size().width) < 700.0;
         let disabled = self.disabled();
 

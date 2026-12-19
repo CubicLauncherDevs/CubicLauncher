@@ -13,6 +13,7 @@ use gpui::{
 
 use super::tag_picker::TagPicker;
 use super::{spinner, svg_icon};
+use crate::callbacks::*;
 use crate::components::input::TextInput;
 use crate::components::select::{Select, SelectOption};
 use crate::components::{Modal, PixelsOrPercent, Tooltip, TooltipPlacement};
@@ -24,7 +25,7 @@ use crate::theme::Tokens;
 
 const PER_ROW_CHOICES: [usize; 4] = [3, 4, 5, 6];
 
-type PickHandler = Rc<dyn Fn(CatalogSkin, &mut Window, &mut App)>;
+type PickHandler = Callback1<CatalogSkin>;
 
 pub struct SkinCatalogModal {
     tokens: Tokens,
@@ -64,7 +65,6 @@ impl SkinCatalogModal {
         let weak = cx.weak_entity();
         let search = {
             let weak = weak.clone();
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 TextInput::new(
                     cx,
@@ -85,7 +85,6 @@ impl SkinCatalogModal {
         };
         let arms_select = {
             let weak = weak.clone();
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 Select::new(
                     cx,
@@ -108,7 +107,6 @@ impl SkinCatalogModal {
         };
         let sort_select = {
             let weak = weak.clone();
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 Select::new(
                     cx,
@@ -131,7 +129,6 @@ impl SkinCatalogModal {
         };
         let eyes_select = {
             let weak = weak.clone();
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 Select::new(
                     cx,
@@ -153,7 +150,6 @@ impl SkinCatalogModal {
         };
         let category_select = {
             let weak = weak.clone();
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 Select::new(
                     cx,
@@ -179,7 +175,6 @@ impl SkinCatalogModal {
         };
         let per_row_select = {
             let weak = weak.clone();
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 Select::new(
                     cx,
@@ -201,10 +196,7 @@ impl SkinCatalogModal {
                 })
             })
         };
-        let tag_picker = {
-            let tokens = tokens.clone();
-            cx.new(|cx| TagPicker::new(cx, tokens))
-        };
+        let tag_picker = { cx.new(|cx| TagPicker::new(cx, tokens)) };
         {
             let weak_toggle = weak.clone();
             let weak_clear = weak.clone();
@@ -616,7 +608,7 @@ impl Render for SkinCatalogModal {
         if !self.open {
             return div().into_any_element();
         }
-        let tokens = self.tokens.clone();
+        let tokens = self.tokens;
         let viewport = window.viewport_size();
         let weak_close = cx.weak_entity();
         let modal = Modal::new("skin-catalog-modal")

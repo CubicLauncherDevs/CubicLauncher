@@ -1,13 +1,13 @@
-use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ElementId, Entity, InteractiveElement, IntoElement,
+    Animation, AnimationExt, AnyElement, ElementId, Entity, InteractiveElement, IntoElement,
     ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage,
-    Transformation, Window, div, img, percentage, px, svg,
+    Transformation, div, img, percentage, px, svg,
 };
 
+use crate::callbacks::*;
 use crate::components::input::TextInput;
 use crate::components::select::Select;
 use crate::services::modrinth::{ModrinthProject, ModrinthVersion};
@@ -34,14 +34,14 @@ pub struct ModrinthPanelState<'a> {
 }
 
 pub struct ModrinthPanelHandlers {
-    pub on_search: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_select_project: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_select_version: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_install: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_confirm_custom_name: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_cancel_custom_name: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_search: Callback,
+    pub on_select_project: Callback1<String>,
+    pub on_select_version: Callback1<String>,
+    pub on_install: Callback,
+    pub on_confirm_custom_name: Callback,
+    pub on_cancel_custom_name: Callback,
     /// Clears the selected project so the results list is shown again.
-    pub on_back: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_back: Callback,
 }
 
 fn format_downloads(count: u64) -> String {

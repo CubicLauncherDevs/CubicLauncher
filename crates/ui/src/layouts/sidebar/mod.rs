@@ -3,18 +3,18 @@ pub mod context_menu;
 mod item;
 pub mod tooltip;
 
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, InteractiveElement, IntoElement,
-    MouseDownEvent, ParentElement, Pixels, RenderImage, SpringAnimation, SpringConfig,
-    SpringPlayback, StatefulInteractiveElement, Styled, Window, div, percentage, px, svg,
+    Animation, AnimationExt, AnyElement, Bounds, InteractiveElement, IntoElement, MouseDownEvent,
+    ParentElement, Pixels, RenderImage, SpringAnimation, SpringConfig, SpringPlayback,
+    StatefulInteractiveElement, Styled, div, percentage, px, svg,
 };
 
 use super::View;
+use crate::callbacks::*;
 use crate::services::downloads::DownloadItem;
 use crate::services::instances::{ActiveUser, Instance, SidebarPrefs};
 use crate::theme::Tokens;
@@ -26,28 +26,41 @@ pub const SIDEBAR_COMPACT_WIDTH: f32 =
     SIDEBAR_MIN_WIDTH + (SIDEBAR_MAX_WIDTH - SIDEBAR_MIN_WIDTH) * SIDEBAR_COMPACT_RATIO;
 pub const SIDEBAR_DEFAULT_WIDTH: f32 = 260.0;
 
-pub type ClickHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
-pub type ToggleHandler = Rc<dyn Fn(&mut Window, &mut App)>;
-pub type HoverHandler =
-    Rc<dyn Fn(Option<String>, bool, Option<Bounds<Pixels>>, &mut Window, &mut App)>;
-pub type ResizeStartHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
-pub type ContextHandler = Rc<dyn Fn(String, f32, f32, &mut Window, &mut App)>;
+pub type ClickHandler = RefCallback<MouseDownEvent>;
+pub type ToggleHandler = Callback;
+pub type HoverHandler = Callback3<Option<String>, bool, Option<Bounds<Pixels>>>;
+pub type ResizeStartHandler = RefCallback<MouseDownEvent>;
+pub type ContextHandler = Callback3<String, f32, f32>;
 
 #[derive(Clone)]
 pub struct SidebarHandlers {
-    pub on_select: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub on_select: Callback1<String>,
     pub on_hover: HoverHandler,
     pub on_create: ClickHandler,
     pub on_settings: ClickHandler,
-    pub on_delete: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_edit: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub on_delete: Callback1<String>,
+    pub on_edit: Callback1<String>,
     pub on_profile: ToggleHandler,
     pub on_toggle_tools: ToggleHandler,
     pub on_toggle_downloads: ToggleHandler,
     pub on_toggle_compact: ToggleHandler,
     pub on_resize_start: ResizeStartHandler,
     pub on_context: ContextHandler,
-    pub on_measure_tools: Rc<dyn Fn(f32, &mut Window, &mut App)>,
+    pub on_measure_tools: Callback1<f32>,
+}
+
+#[derive(Clone, Copy)]
+pub struct SidebarRender<'a> {
+    pub tokens: &'a Tokens,
+    pub state: &'a SidebarState,
+    pub view: View,
+    pub instances: &'a [Instance],
+    pub selected: Option<&'a str>,
+    pub hovered: Option<&'a str>,
+    pub user: &'a ActiveUser,
+    pub avatar: Option<&'a Arc<RenderImage>>,
+    pub downloads: &'a [DownloadItem],
+    pub handlers: &'a SidebarHandlers,
 }
 
 pub struct SidebarState {
@@ -281,18 +294,18 @@ fn download_item(tokens: &Tokens, item: &DownloadItem) -> AnyElement {
     container.into_any_element()
 }
 
-pub fn render(
-    tokens: &Tokens,
-    state: &SidebarState,
-    view: View,
-    instances: &[Instance],
-    selected: Option<&str>,
-    hovered: Option<&str>,
-    user: &ActiveUser,
-    avatar: Option<&Arc<RenderImage>>,
-    downloads: &[DownloadItem],
-    handlers: &SidebarHandlers,
-) -> AnyElement {
+pub fn render(props: SidebarRender<'_>) -> AnyElement {
+    let SidebarRender {
+        tokens,
+        state,
+        instances,
+        selected,
+        hovered,
+        user,
+        avatar,
+        handlers,
+        ..
+    } = props;
     let compact = state.is_compact();
 
     let container = div()
@@ -338,9 +351,7 @@ pub fn render(
             },
         )
     } else {
-        render_normal(
-            tokens, state, view, instances, selected, hovered, user, avatar, downloads, handlers,
-        )
+        render_normal(props)
     };
 
     let container = container.child(content);
@@ -456,22 +467,21 @@ pub fn render_toggle(
     animated_edge(state, -12.0, "sidebar-toggle", toggle)
 }
 
-fn render_normal(
-    tokens: &Tokens,
-    state: &SidebarState,
-    view: View,
-    instances: &[Instance],
-    selected: Option<&str>,
-    hovered: Option<&str>,
-    user: &ActiveUser,
-    avatar: Option<&Arc<RenderImage>>,
-    downloads: &[DownloadItem],
-    handlers: &SidebarHandlers,
-) -> AnyElement {
+fn render_normal(props: SidebarRender<'_>) -> AnyElement {
+    let SidebarRender {
+        tokens,
+        state,
+        view,
+        instances,
+        selected,
+        hovered,
+        user,
+        avatar,
+        downloads,
+        handlers,
+    } = props;
     let on_create = handlers.on_create.clone();
     let on_settings = handlers.on_settings.clone();
-    let on_delete = handlers.on_delete.clone();
-    let on_edit = handlers.on_edit.clone();
     let toggle_tools = handlers.on_toggle_tools.clone();
     let toggle_downloads = handlers.on_toggle_downloads.clone();
 
@@ -554,11 +564,7 @@ fn render_normal(
                 instance,
                 selected == Some(instance.uuid.as_str()),
                 hovered == Some(instance.uuid.as_str()),
-                handlers.on_select.clone(),
-                handlers.on_hover.clone(),
-                on_delete.clone(),
-                on_edit.clone(),
-                handlers.on_context.clone(),
+                handlers,
             )
         }));
 

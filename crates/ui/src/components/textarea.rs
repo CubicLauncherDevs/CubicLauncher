@@ -8,6 +8,7 @@ use gpui::{
     div, fill, point, px, relative, size,
 };
 
+use crate::callbacks::*;
 use crate::theme::Tokens;
 
 actions!(
@@ -69,7 +70,7 @@ pub struct TextArea {
     resize_start_y: Pixels,
     resize_start_height: f32,
     tokens: Tokens,
-    on_change: Option<Box<dyn Fn(&str, &mut Window, &mut App) + 'static>>,
+    on_change: Option<BoxRefCallback<str>>,
 }
 
 impl TextArea {

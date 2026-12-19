@@ -5,11 +5,9 @@ use gpui::{
     ease_in_out, img, px, svg,
 };
 
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::HoverHandler;
 use crate::services::instances::{ActiveUser, Instance, InstanceIcon};
 use crate::theme::Tokens;
 
@@ -18,12 +16,13 @@ pub fn render(
     instance: &Instance,
     selected: bool,
     hovered: bool,
-    on_select: Rc<dyn Fn(String, &mut gpui::Window, &mut gpui::App)>,
-    on_hover: HoverHandler,
-    on_delete: Rc<dyn Fn(String, &mut gpui::Window, &mut gpui::App)>,
-    on_edit: Rc<dyn Fn(String, &mut gpui::Window, &mut gpui::App)>,
-    on_context: super::ContextHandler,
+    handlers: &super::SidebarHandlers,
 ) -> AnyElement {
+    let on_select = handlers.on_select.clone();
+    let on_hover = handlers.on_hover.clone();
+    let on_delete = handlers.on_delete.clone();
+    let on_edit = handlers.on_edit.clone();
+    let on_context = handlers.on_context.clone();
     let uuid_for_select = instance.uuid.clone();
     let uuid_for_context = instance.uuid.clone();
     let uuid_for_hover = instance.uuid.clone();

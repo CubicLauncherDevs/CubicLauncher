@@ -1,12 +1,11 @@
-use std::rc::Rc;
-
+use crate::callbacks::*;
 use crate::components::select::Select;
 use crate::theme::Tokens;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnimationExt, AnyElement, App, Entity, InteractiveElement, IntoElement, MouseButton, ObjectFit,
+    AnimationExt, AnyElement, Entity, InteractiveElement, IntoElement, MouseButton, ObjectFit,
     ParentElement, SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled, StyledImage,
-    Window, div, img, px,
+    div, img, px,
 };
 
 pub struct VersionSelectorState<'a> {
@@ -23,8 +22,8 @@ pub struct VersionSelectorState<'a> {
 }
 
 pub struct VersionSelectorHandlers {
-    pub on_select_loader: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_hover_loader: Rc<dyn Fn(String, bool, &mut Window, &mut App)>,
+    pub on_select_loader: Callback1<String>,
+    pub on_hover_loader: Callback2<String, bool>,
 }
 
 const LOADERS: [(&str, &str, &str); 6] = [

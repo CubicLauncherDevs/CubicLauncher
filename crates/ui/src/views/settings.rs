@@ -35,6 +35,7 @@ use gpui::{
     relative, svg,
 };
 
+use crate::callbacks::*;
 use crate::components::input::{Checkbox, TextInput};
 use crate::components::select::{Select, SelectOption};
 use crate::components::textarea::TextArea;
@@ -182,28 +183,28 @@ impl SettingsState {
 }
 
 pub struct SettingsHandlers {
-    pub on_close: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_tab: Rc<dyn Fn(usize, &gpui::MouseDownEvent, &mut Window, &mut App)>,
-    pub on_section: Rc<dyn Fn(usize, &mut Window, &mut App)>,
-    pub on_bool: Rc<dyn Fn(&'static str, bool, &mut Window, &mut App)>,
-    pub on_ram_step: Rc<dyn Fn(bool, f32, &mut Window, &mut App)>,
-    pub on_env_add: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_env_remove: Rc<dyn Fn(u64, &mut Window, &mut App)>,
-    pub on_save: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_jre_managed: Rc<dyn Fn(u8, bool, &mut Window, &mut App)>,
-    pub on_jre_install: Rc<dyn Fn(u8, &mut Window, &mut App)>,
-    pub on_jre_uninstall: Rc<dyn Fn(u8, &mut Window, &mut App)>,
-    pub on_jre_detect: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_measure_section: Rc<dyn Fn(usize, f32, &mut Window, &mut App)>,
-    pub on_interface_scale: Rc<dyn Fn(u32, &mut Window, &mut App)>,
-    pub on_interface_density: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_interface_reset: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_ram_recommended: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_jvm_preset: Rc<dyn Fn(&'static str, &mut Window, &mut App)>,
-    pub on_theme_select: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
-    pub on_theme_delete: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
-    pub on_theme_import: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_theme_export: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub on_close: Callback,
+    pub on_tab: RefCallback2<usize, gpui::MouseDownEvent>,
+    pub on_section: Callback1<usize>,
+    pub on_bool: Callback2<&'static str, bool>,
+    pub on_ram_step: Callback2<bool, f32>,
+    pub on_env_add: Callback,
+    pub on_env_remove: Callback1<u64>,
+    pub on_save: Callback,
+    pub on_jre_managed: Callback2<u8, bool>,
+    pub on_jre_install: Callback1<u8>,
+    pub on_jre_uninstall: Callback1<u8>,
+    pub on_jre_detect: Callback,
+    pub on_measure_section: Callback2<usize, f32>,
+    pub on_interface_scale: Callback1<u32>,
+    pub on_interface_density: Callback1<String>,
+    pub on_interface_reset: Callback,
+    pub on_ram_recommended: Callback,
+    pub on_jvm_preset: Callback1<&'static str>,
+    pub on_theme_select: Callback2<String, gpui::Point<gpui::Pixels>>,
+    pub on_theme_delete: Callback2<String, gpui::Point<gpui::Pixels>>,
+    pub on_theme_import: Callback,
+    pub on_theme_export: Callback1<String>,
     pub storage: StorageHandlers,
     pub options: OptionsHandlers,
 }
@@ -246,7 +247,7 @@ pub fn make_env_row(
         cx.new(|cx| {
             TextInput::new(
                 cx,
-                tokens.clone(),
+                *tokens,
                 SharedString::from(format!("env-key-{id}")),
                 i18n::t("settings.java.envVarKeyPlaceholder"),
                 key,
@@ -265,7 +266,7 @@ pub fn make_env_row(
         cx.new(|cx| {
             TextInput::new(
                 cx,
-                tokens.clone(),
+                *tokens,
                 SharedString::from(format!("env-value-{id}")),
                 i18n::t("settings.java.envVarValuePlaceholder"),
                 value,
@@ -462,16 +463,26 @@ impl SpringConfigWeight {
     const SEMIBOLD: gpui::FontWeight = gpui::FontWeight::SEMIBOLD;
 }
 
+#[derive(Clone, Copy)]
+struct AccordionContext<'a> {
+    tokens: &'a Tokens,
+    state: &'a SettingsState,
+    handlers: &'a SettingsHandlers,
+}
+
 fn accordion(
-    tokens: &Tokens,
-    state: &SettingsState,
+    context: &AccordionContext<'_>,
     index: usize,
     icon: &'static str,
     title: impl Into<SharedString>,
     open: bool,
-    handlers: &SettingsHandlers,
     content: impl FnOnce() -> AnyElement,
 ) -> AnyElement {
+    let AccordionContext {
+        tokens,
+        state,
+        handlers,
+    } = *context;
     let on_section = handlers.on_section.clone();
     let on_measure_section = handlers.on_measure_section.clone();
     Collapsible::new(
@@ -927,17 +938,20 @@ fn hint(tokens: &Tokens, text: &str) -> AnyElement {
 }
 
 fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers) -> AnyElement {
+    let accordion_context = AccordionContext {
+        tokens,
+        state,
+        handlers,
+    };
     section_group(
         tokens,
         vec![
             accordion(
-                tokens,
-                state,
+                &accordion_context,
                 0,
                 "icons/nav/sliders.svg",
                 i18n::t("settings.launcher.generalTitle"),
                 state.sections[0],
-                handlers,
                 || {
                     div()
                         .flex()
@@ -971,23 +985,19 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 },
             ),
             accordion(
-                tokens,
-                state,
+                &accordion_context,
                 1,
                 "icons/instance/database.svg",
                 i18n::t("settings.storage.title"),
                 state.sections[1],
-                handlers,
                 || settings_storage::render(tokens, &state.storage, &handlers.storage),
             ),
             accordion(
-                tokens,
-                state,
+                &accordion_context,
                 2,
                 "icons/nav/pencil.svg",
                 i18n::t("settings.launcher.themes"),
                 state.sections[2],
-                handlers,
                 || {
                     settings_theme::render(
                         tokens,
@@ -1000,13 +1010,11 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 },
             ),
             accordion(
-                tokens,
-                state,
+                &accordion_context,
                 4,
                 "icons/ui/download.svg",
                 i18n::t("settings.launcher.updatesTitle"),
                 state.sections[4],
-                handlers,
                 || {
                     div()
                         .flex()
@@ -1027,13 +1035,11 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 },
             ),
             accordion(
-                tokens,
-                state,
+                &accordion_context,
                 5,
                 "icons/brand/cubic.svg",
                 i18n::t("settings.about.title"),
                 state.sections[5],
-                handlers,
                 || about_content(tokens),
             ),
         ],
@@ -1173,27 +1179,28 @@ fn minecraft_tab(
     state: &SettingsState,
     handlers: &SettingsHandlers,
 ) -> AnyElement {
+    let accordion_context = AccordionContext {
+        tokens,
+        state,
+        handlers,
+    };
     section_group(
         tokens,
         vec![
             accordion(
-                tokens,
-                state,
+                &accordion_context,
                 6,
                 "icons/instance/database.svg",
                 i18n::t("settings.minecraft.perfTitle"),
                 state.sections[6],
-                handlers,
                 || ram_selector(tokens, state, handlers),
             ),
             accordion(
-                tokens,
-                state,
+                &accordion_context,
                 7,
                 "icons/instance/check-square.svg",
                 i18n::t("settings.minecraft.optionsTitle"),
                 state.sections[7],
-                handlers,
                 || {
                     div()
                         .flex()
@@ -1226,13 +1233,11 @@ fn minecraft_tab(
                 },
             ),
             accordion(
-                tokens,
-                state,
+                &accordion_context,
                 8,
                 "icons/ui/download.svg",
                 i18n::t("settings.minecraft.downloadProviderTitle"),
                 state.sections[8],
-                handlers,
                 || {
                     div()
                         .flex()
@@ -1242,13 +1247,11 @@ fn minecraft_tab(
                 },
             ),
             accordion(
-                tokens,
-                state,
+                &accordion_context,
                 9,
                 "icons/instance/terminal.svg",
                 i18n::t("settings.minecraft.consoleTitle"),
                 state.sections[9],
-                handlers,
                 || {
                     div()
                     .flex()
@@ -1311,13 +1314,11 @@ fn minecraft_tab(
                 },
             ),
             accordion(
-                tokens,
-                state,
+                &accordion_context,
                 10,
                 "icons/instance/check-square.svg",
                 i18n::t("optionsProfiles.title"),
                 state.sections[10],
-                handlers,
                 || settings_options::render(tokens, &state.options, &handlers.options),
             ),
         ],
@@ -1330,7 +1331,7 @@ fn interface_settings_content(
     handlers: &SettingsHandlers,
 ) -> AnyElement {
     let prefs = state.interface_prefs.borrow().clone();
-    let scale_handler: Rc<dyn Fn(SharedString, &gpui::ClickEvent, &mut Window, &mut App)> = {
+    let scale_handler: RefCallback2<SharedString, gpui::ClickEvent> = {
         let handler = handlers.on_interface_scale.clone();
         Rc::new(move |value, _event, window, cx| {
             if let Ok(scale) = value.parse::<u32>() {
@@ -1338,7 +1339,7 @@ fn interface_settings_content(
             }
         })
     };
-    let density_handler: Rc<dyn Fn(SharedString, &gpui::ClickEvent, &mut Window, &mut App)> = {
+    let density_handler: RefCallback2<SharedString, gpui::ClickEvent> = {
         let handler = handlers.on_interface_density.clone();
         Rc::new(move |value, _event, window, cx| {
             handler(value.to_string(), window, cx);
@@ -1471,16 +1472,19 @@ fn personalize_tab(
     state: &SettingsState,
     handlers: &SettingsHandlers,
 ) -> AnyElement {
+    let accordion_context = AccordionContext {
+        tokens,
+        state,
+        handlers,
+    };
     section_group(
         tokens,
         vec![accordion(
-            tokens,
-            state,
+            &accordion_context,
             11,
             "icons/ui/interface.svg",
             i18n::t("settings.interface.title"),
             state.sections[11],
-            handlers,
             || interface_settings_content(tokens, state, handlers),
         )],
     )
@@ -1625,7 +1629,7 @@ fn jre_card(
     let toggle_button = move |id: (&'static str, usize),
                               label: SharedString,
                               active: bool,
-                              handler: Rc<dyn Fn(u8, bool, &mut Window, &mut App)>,
+                              handler: Callback2<u8, bool>,
                               value: bool| {
         div()
             .id(id)
@@ -1909,6 +1913,11 @@ fn jre_card(
 }
 
 fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers) -> AnyElement {
+    let accordion_context = AccordionContext {
+        tokens,
+        state,
+        handlers,
+    };
     let cards = JRE_VERSIONS.into_iter().filter_map(|version| {
         let card = state.jre_cards.get(&version)?;
         let managed = state.jre_managed.get(&version).copied().unwrap_or(true);
@@ -1928,13 +1937,11 @@ fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers)
         tokens,
         vec![
             accordion(
-                tokens,
-                state,
+                &accordion_context,
                 13,
                 "icons/instance/terminal.svg",
                 i18n::t("settings.java.runtimesTitle"),
                 state.sections[13],
-                handlers,
                 || {
                     div()
                     .flex()
@@ -2003,13 +2010,11 @@ fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers)
                 },
             ),
             accordion(
-                tokens,
-                state,
+                &accordion_context,
                 14,
                 "icons/nav/settings.svg",
                 i18n::t("settings.advanced"),
                 state.sections[14],
-                handlers,
                 || advanced_content(tokens, state, handlers),
             ),
         ],
@@ -2027,17 +2032,16 @@ enum SharedOp {
     Purge,
 }
 
-type CloseCallback = Rc<RefCell<Option<Rc<dyn Fn(&mut Window, &mut App)>>>>;
-type LanguageCallback = Rc<RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>>;
-type ThemeCallback =
-    Rc<RefCell<Option<Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>>>>;
+type CloseCallback = CallbackSlot;
+type LanguageCallback = CallbackSlot1<String>;
+type ThemeCallback = CallbackSlot2<String, gpui::Point<gpui::Pixels>>;
 
 pub struct SettingsView {
     tokens: Tokens,
     state: SettingsState,
     version: String,
     on_close: CloseCallback,
-    on_instances_dir_changed: Option<Rc<dyn Fn(&mut App)>>,
+    on_instances_dir_changed: Option<AppCallback>,
     on_theme_change: ThemeCallback,
     on_language_change: LanguageCallback,
     handlers: SettingsHandlers,
@@ -2082,7 +2086,7 @@ impl SettingsView {
             cx.new(|cx| {
                 Select::new(
                     cx,
-                    tokens.clone(),
+                    tokens,
                     "settings-language",
                     language_value,
                     i18n::language_options()
@@ -2108,7 +2112,7 @@ impl SettingsView {
         let theme = cx.new(|cx| {
             Select::new(
                 cx,
-                tokens.clone(),
+                tokens,
                 "settings-theme",
                 theme_value,
                 vec![
@@ -2127,7 +2131,7 @@ impl SettingsView {
         let provider = cx.new(|cx| {
             Select::new(
                 cx,
-                tokens.clone(),
+                tokens,
                 "settings-download-provider",
                 provider_value,
                 vec![
@@ -2158,7 +2162,7 @@ impl SettingsView {
             cx.new(|cx| {
                 TextInput::new(
                     cx,
-                    tokens.clone(),
+                    tokens,
                     "settings-memory-min",
                     "1",
                     format_memory_gb(min_gb),
@@ -2176,7 +2180,7 @@ impl SettingsView {
             cx.new(|cx| {
                 TextInput::new(
                     cx,
-                    tokens.clone(),
+                    tokens,
                     "settings-memory-max",
                     "2",
                     format_memory_gb(max_gb),
@@ -2192,7 +2196,7 @@ impl SettingsView {
         let console_limit_input = cx.new(|cx| {
             TextInput::new(
                 cx,
-                tokens.clone(),
+                tokens,
                 "settings-console-limit",
                 "3000",
                 format!("{console_limit}"),
@@ -2215,7 +2219,7 @@ impl SettingsView {
             cx.new(|cx| {
                 TextArea::new(
                     cx,
-                    tokens.clone(),
+                    tokens,
                     "settings-jvm-args",
                     "-Xmx2G -Xms1G ...",
                     jvm_args_value,
@@ -2272,7 +2276,7 @@ impl SettingsView {
         let mut jre_cards = HashMap::new();
         for version in JRE_VERSIONS {
             let managed = doc
-                .get(&format!("jre{version}_managed"))
+                .get(format!("jre{version}_managed"))
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(true);
             jre_managed.insert(version, managed);
@@ -2285,7 +2289,7 @@ impl SettingsView {
             let path = cx.new(|cx| {
                 TextInput::new(
                     cx,
-                    tokens.clone(),
+                    tokens,
                     SharedString::from(format!("settings-jre-path-{version}")),
                     i18n::t("settings.java.javaPathPlaceholder"),
                     path_value,
@@ -2299,7 +2303,7 @@ impl SettingsView {
             let vendor = cx.new(|cx| {
                 Select::new(
                     cx,
-                    tokens.clone(),
+                    tokens,
                     SharedString::from(format!("settings-jre-vendor-{version}")),
                     vendor_value,
                     jre_vendor_options(&default_vendors),
@@ -2339,23 +2343,17 @@ impl SettingsView {
         let font_prefs = interface_prefs.clone();
         let font_weak_view = weak_view.clone();
         let font_select = cx.new(|cx| {
-            Select::new(
-                cx,
-                tokens.clone(),
-                "interface-font",
-                initial_font,
-                font_options,
-            )
-            .label(i18n::t("settings.interface.font"))
-            .trigger_font_size(px(11.9))
-            .on_change(move |value, _window, cx| {
-                font_prefs.borrow_mut().font = value.to_string();
-                let prefs = font_prefs.borrow().clone();
-                prefs.apply_appearance();
-                prefs.save();
-                cx.refresh_windows();
-                font_weak_view.update(cx, |_view, cx| cx.notify()).ok();
-            })
+            Select::new(cx, tokens, "interface-font", initial_font, font_options)
+                .label(i18n::t("settings.interface.font"))
+                .trigger_font_size(px(11.9))
+                .on_change(move |value, _window, cx| {
+                    font_prefs.borrow_mut().font = value.to_string();
+                    let prefs = font_prefs.borrow().clone();
+                    prefs.apply_appearance();
+                    prefs.save();
+                    cx.refresh_windows();
+                    font_weak_view.update(cx, |_view, cx| cx.notify()).ok();
+                })
         });
 
         let options_callbacks = Rc::new(OptionsCallbacks {
@@ -2465,11 +2463,11 @@ impl SettingsView {
         }
     }
 
-    pub fn set_on_close(&mut self, handler: Rc<dyn Fn(&mut Window, &mut App)>) {
+    pub fn set_on_close(&mut self, handler: Callback) {
         *self.on_close.borrow_mut() = Some(handler);
     }
 
-    pub fn set_on_instances_dir_changed(&mut self, handler: Rc<dyn Fn(&mut App)>) {
+    pub fn set_on_instances_dir_changed(&mut self, handler: AppCallback) {
         self.on_instances_dir_changed = Some(handler);
     }
 
@@ -2478,14 +2476,11 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub fn set_on_theme_change(
-        &mut self,
-        handler: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
-    ) {
+    pub fn set_on_theme_change(&mut self, handler: Callback2<String, gpui::Point<gpui::Pixels>>) {
         *self.on_theme_change.borrow_mut() = Some(handler);
     }
 
-    pub fn set_on_language_change(&mut self, handler: Rc<dyn Fn(String, &mut Window, &mut App)>) {
+    pub fn set_on_language_change(&mut self, handler: Callback1<String>) {
         *self.on_language_change.borrow_mut() = Some(handler);
     }
 
@@ -2617,7 +2612,7 @@ impl SettingsView {
             return;
         }
         if is_max {
-            let min = self.state.memory_min_value.min(64.0).max(0.5);
+            let min = self.state.memory_min_value.clamp(0.5, 64.0);
             let next = clamp_memory_gb(parsed, min, 64.0);
             self.state.memory_max_value = next;
             save_setting_value(
@@ -2638,7 +2633,7 @@ impl SettingsView {
 
     fn set_memory_value(&mut self, is_max: bool, value: f32, cx: &mut gpui::Context<Self>) {
         if is_max {
-            let min = self.state.memory_min_value.min(64.0).max(0.5);
+            let min = self.state.memory_min_value.clamp(0.5, 64.0);
             let next = clamp_memory_gb(value, min, 64.0);
             self.state.memory_max_value = next;
             self.state.memory_max.update(cx, |input, cx| {
@@ -3833,7 +3828,7 @@ impl SettingsView {
                             .borrow_mut()
                             .insert(id, EnvVarData::default());
                         let shared = view.state.env_vars.clone();
-                        let tokens = view.tokens.clone();
+                        let tokens = view.tokens;
                         let (key, value) = make_env_row(cx, &tokens, &shared, id, "", "");
                         view.state.env_rows.push((id, key, value));
                         cx.notify();

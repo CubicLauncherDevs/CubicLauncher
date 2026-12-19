@@ -1,17 +1,14 @@
-use std::rc::Rc;
-
 use gpui::prelude::FluentBuilder;
-use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, px,
-};
+use gpui::{AnyElement, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 
+use crate::callbacks::*;
 use crate::components::Modal;
 use crate::components::modal::PixelsOrPercent;
 use crate::theme::Tokens;
 
 pub struct DeleteInstanceHandlers {
-    pub on_cancel: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_confirm: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_cancel: Callback,
+    pub on_confirm: Callback,
 }
 
 pub fn render(

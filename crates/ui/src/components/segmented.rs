@@ -4,6 +4,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
+use crate::callbacks::*;
 use crate::theme::Tokens;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +27,7 @@ pub struct SegmentedControl {
     value: SharedString,
     options: Vec<SegmentedOption>,
     disabled: bool,
-    on_change: Option<Box<dyn Fn(SharedString, &ClickEvent, &mut Window, &mut App) + 'static>>,
+    on_change: Option<BoxRefCallback2<SharedString, ClickEvent>>,
 }
 
 impl SegmentedControl {
@@ -58,9 +59,8 @@ impl SegmentedControl {
     }
 
     pub fn render(self, tokens: &Tokens) -> AnyElement {
-        let on_change: Option<
-            std::rc::Rc<dyn Fn(SharedString, &ClickEvent, &mut Window, &mut App)>,
-        > = self.on_change.map(std::rc::Rc::from);
+        let on_change: Option<RefCallback2<SharedString, ClickEvent>> =
+            self.on_change.map(std::rc::Rc::from);
         let disabled = self.disabled;
         let value = self.value;
         let id = self.id;

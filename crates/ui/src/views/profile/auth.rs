@@ -35,7 +35,7 @@ pub(super) struct OfflineAuth {
 impl OfflineAuth {
     pub(super) fn new(cx: &mut Context<ProfileView>, tokens: &Tokens) -> Self {
         let weak = cx.weak_entity();
-        let input_tokens = tokens.clone();
+        let input_tokens = *tokens;
         let input = cx.new(move |cx| {
             TextInput::new(cx, input_tokens, "account-offline-name", "Usuario", "").on_change(
                 move |value, _window, cx| {

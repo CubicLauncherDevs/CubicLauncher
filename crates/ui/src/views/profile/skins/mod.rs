@@ -18,12 +18,13 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Div, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    AnyElement, Div, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
     SharedString, Stateful, StatefulInteractiveElement, Styled, TimedTransformation,
-    Transformation, Window, div, px, svg,
+    Transformation, div, px, svg,
 };
 
 use self::texture::{SkinModel, TextureSource};
+use crate::callbacks::*;
 use crate::theme::Tokens;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -155,7 +156,7 @@ fn model_button(
     active: bool,
     disabled: bool,
     locked_hint: bool,
-    handler: Rc<dyn Fn(&mut Window, &mut App)>,
+    handler: Callback,
 ) -> Stateful<Div> {
     let mut button = div()
         .id(SharedString::from(id))
@@ -210,7 +211,7 @@ pub(super) fn model_selector(
     model: SkinModel,
     processing: bool,
     classic_locked: bool,
-    handler: Rc<dyn Fn(SkinModel, &mut Window, &mut App)>,
+    handler: Callback1<SkinModel>,
 ) -> AnyElement {
     let classic_handler = handler.clone();
     let slim_handler = handler;
@@ -251,7 +252,7 @@ pub(super) fn preview_cta(
     label: impl Into<SharedString>,
     active: bool,
     disabled: bool,
-    handler: Rc<dyn Fn(&mut Window, &mut App)>,
+    handler: Callback,
 ) -> AnyElement {
     let label: SharedString = label.into();
     let (border, bg, color) = if active {
@@ -311,7 +312,7 @@ pub(super) fn round_icon_button(
     disabled: bool,
     icon_path: &'static str,
     label: &'static str,
-    handler: Rc<dyn Fn(&mut Window, &mut App)>,
+    handler: Callback,
 ) -> AnyElement {
     let busy = primary && disabled;
     let color = if primary {

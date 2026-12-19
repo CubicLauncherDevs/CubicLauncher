@@ -3,8 +3,8 @@ pub mod auth;
 pub mod skins;
 pub mod yggdrasil;
 
+use crate::callbacks::*;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -14,7 +14,7 @@ static NEXT_PROFILE_MOUNT: AtomicU64 = AtomicU64::new(1);
 use gpui::Stateful;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AppContext, Context, ElementId, Entity, FocusHandle,
+    Animation, AnimationExt, AnyElement, AppContext, Context, ElementId, Entity, FocusHandle,
     Focusable, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     ObjectFit, ParentElement, Render, RenderImage, SharedString, StatefulInteractiveElement,
     Styled, StyledImage, Window, div, img, px, svg,
@@ -54,8 +54,8 @@ pub(super) struct AccountRow {
 
 pub struct ProfileView {
     tokens: Tokens,
-    on_close: Rc<dyn Fn(&mut Window, &mut App)>,
-    on_accounts_changed: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_close: Callback,
+    on_accounts_changed: Callback,
     focus_handle: FocusHandle,
     snapshot: AccountsSnapshot,
     loaded: bool,
@@ -83,13 +83,12 @@ impl ProfileView {
     pub fn new(
         cx: &mut Context<Self>,
         tokens: Tokens,
-        on_close: Rc<dyn Fn(&mut Window, &mut App)>,
-        on_accounts_changed: Rc<dyn Fn(&mut Window, &mut App)>,
+        on_close: Callback,
+        on_accounts_changed: Callback,
     ) -> Self {
         let focus_handle = cx.focus_handle();
         let editing_input = {
             let weak = cx.weak_entity();
-            let tokens = tokens.clone();
             cx.new(|cx| {
                 TextInput::new(cx, tokens, "profile-edit-name", "", "").on_change(
                     move |value, _window, cx| {
@@ -103,9 +102,9 @@ impl ProfileView {
                 )
             })
         };
-        let skin_cape = cx.new(|cx| SkinCapeManager::new(cx, tokens.clone(), String::new()));
-        let ely_skin = cx.new(|cx| ElySkinManager::new(cx, tokens.clone(), String::new()));
-        let cubic_skin = cx.new(|cx| CubicAuthSkinManager::new(cx, tokens.clone(), String::new()));
+        let skin_cape = cx.new(|cx| SkinCapeManager::new(cx, tokens, String::new()));
+        let ely_skin = cx.new(|cx| ElySkinManager::new(cx, tokens, String::new()));
+        let cubic_skin = cx.new(|cx| CubicAuthSkinManager::new(cx, tokens, String::new()));
 
         let mut view = Self {
             tokens,
@@ -863,7 +862,7 @@ impl ProfileView {
 
 impl Render for ProfileView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.tokens.clone();
+        let tokens = self.tokens;
         let narrow = f32::from(window.viewport_size().width) <= 900.0;
         let panel_height = f32::from(window.viewport_size().height);
         let rows = self.account_rows();

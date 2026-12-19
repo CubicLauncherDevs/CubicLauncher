@@ -1,11 +1,10 @@
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ObjectFit, ParentElement, Render, RenderImage, ScrollDelta, ScrollEvent,
     SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px,
 };
@@ -16,6 +15,7 @@ use super::fresh_eyes::{
 };
 use super::spinner;
 use super::texture::{self, SkinModel, Texture, TextureSource};
+use crate::callbacks::*;
 use crate::services::tasks;
 use crate::theme::Tokens;
 
@@ -64,7 +64,7 @@ pub struct CubViewProps {
     pub quality: ViewerQuality,
     pub rotate: bool,
     pub eyes: bool,
-    pub on_eyes_found: Option<Rc<dyn Fn(bool, &mut App)>>,
+    pub on_eyes_found: Option<AppCallback1<bool>>,
 }
 
 pub struct CubView {
@@ -526,7 +526,7 @@ async fn load_source(source: &TextureSource) -> Result<Arc<Texture>, String> {
 
 impl Render for CubView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.tokens.clone();
+        let tokens = self.tokens;
         let interactive = self.props.interactive;
         let loading = self.loading;
         let error = self.error.clone();

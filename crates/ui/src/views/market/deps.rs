@@ -1,25 +1,25 @@
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Hsla, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
-    RenderImage, SharedString, Styled, StyledImage, TimedTransformation, Transformation, Window,
-    div, img, px, svg,
+    AnyElement, Hsla, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
+    RenderImage, SharedString, Styled, StyledImage, TimedTransformation, Transformation, div, img,
+    px, svg,
 };
 
+use crate::callbacks::*;
 use crate::components::Modal;
 use crate::components::modal::PixelsOrPercent;
 use crate::services::market_types::{DependencyKind, DependencyPrompt, ResolvedDependency};
 use crate::theme::Tokens;
 
 pub struct DependencyModalHandlers {
-    pub on_confirm: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_cancel: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub on_toggle_optional: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_enable_dependency: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub on_confirm: Callback,
+    pub on_cancel: Callback,
+    pub on_toggle_optional: Callback1<String>,
+    pub on_enable_dependency: Callback1<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -45,7 +45,7 @@ fn modal_button(
     id: impl Into<SharedString>,
     kind: ModalButtonKind,
     disabled: bool,
-    handler: Rc<dyn Fn(&mut Window, &mut App)>,
+    handler: Callback,
 ) -> gpui::Stateful<gpui::Div> {
     let id: SharedString = id.into();
     let base = div()
@@ -130,16 +130,28 @@ fn status_element(
     status.child(text).into_any_element()
 }
 
+#[derive(Clone, Copy)]
+struct DependencyRowContext<'a> {
+    tokens: &'a Tokens,
+    prompt: &'a DependencyPrompt,
+    selected_optional_keys: &'a HashSet<String>,
+    icons: &'a HashMap<String, Arc<RenderImage>>,
+    handlers: &'a DependencyModalHandlers,
+}
+
 fn dependency_row(
-    tokens: &Tokens,
-    prompt: &DependencyPrompt,
+    context: &DependencyRowContext,
     dependency: &ResolvedDependency,
-    selected_optional_keys: &HashSet<String>,
     selectable: bool,
     nested: bool,
-    icons: &HashMap<String, Arc<RenderImage>>,
-    handlers: &DependencyModalHandlers,
 ) -> AnyElement {
+    let DependencyRowContext {
+        tokens,
+        prompt,
+        selected_optional_keys,
+        icons,
+        handlers,
+    } = *context;
     let selected = dependency.selected(selected_optional_keys);
     let disabled_file = dependency
         .disabled_file
@@ -408,6 +420,13 @@ pub fn render_dependencies_modal(
     handlers: &DependencyModalHandlers,
 ) -> Option<AnyElement> {
     let prompt = prompt?;
+    let row_context = DependencyRowContext {
+        tokens,
+        prompt,
+        selected_optional_keys,
+        icons,
+        handlers,
+    };
 
     let required: Vec<&ResolvedDependency> = prompt
         .dependencies
@@ -486,16 +505,7 @@ pub fn render_dependencies_modal(
         );
         let mut list = div().flex().flex_col().gap(px(6.0)).w_full().min_w(px(0.0));
         for dependency in required {
-            list = list.child(dependency_row(
-                tokens,
-                prompt,
-                dependency,
-                selected_optional_keys,
-                false,
-                false,
-                icons,
-                handlers,
-            ));
+            list = list.child(dependency_row(&row_context, dependency, false, false));
         }
         body = body.child(list);
     }
@@ -511,30 +521,12 @@ pub fn render_dependencies_modal(
         );
         let mut list = div().flex().flex_col().gap(px(6.0)).w_full().min_w(px(0.0));
         for dependency in optional {
-            list = list.child(dependency_row(
-                tokens,
-                prompt,
-                dependency,
-                selected_optional_keys,
-                true,
-                false,
-                icons,
-                handlers,
-            ));
+            list = list.child(dependency_row(&row_context, dependency, true, false));
             for child in gated.iter().copied() {
                 if child.optional_ancestor.as_deref() == Some(dependency.key.as_str())
                     && child.selected(selected_optional_keys)
                 {
-                    list = list.child(dependency_row(
-                        tokens,
-                        prompt,
-                        child,
-                        selected_optional_keys,
-                        false,
-                        true,
-                        icons,
-                        handlers,
-                    ));
+                    list = list.child(dependency_row(&row_context, child, false, true));
                 }
             }
         }

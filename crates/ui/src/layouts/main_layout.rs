@@ -11,16 +11,29 @@ use super::View;
 use crate::components::cubic_bezier;
 use crate::theme::Tokens;
 
+pub struct MainLayoutProps<'a> {
+    pub tokens: &'a Tokens,
+    pub background_image: Option<&'a Arc<RenderImage>>,
+    pub background_revision: u64,
+    pub view: View,
+    pub sidebar: AnyElement,
+    pub instance_view: Option<AnyElement>,
+    pub profile_view: Option<AnyElement>,
+}
+
 pub fn render(
-    tokens: &Tokens,
-    background_image: Option<&Arc<RenderImage>>,
-    background_revision: u64,
-    view: View,
-    sidebar: AnyElement,
-    instance_view: Option<AnyElement>,
-    profile_view: Option<AnyElement>,
+    props: MainLayoutProps<'_>,
     on_home: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let MainLayoutProps {
+        tokens,
+        background_image,
+        background_revision,
+        view,
+        sidebar,
+        instance_view,
+        profile_view,
+    } = props;
     let content = if let Some(profile_view) = profile_view {
         profile_view
     } else {

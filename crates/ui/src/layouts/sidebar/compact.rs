@@ -5,16 +5,17 @@ use gpui::prelude::FluentBuilder;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels,
-    RenderImage, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px, svg,
+    AnyElement, Bounds, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels,
+    RenderImage, StatefulInteractiveElement, Styled, StyledImage, div, img, px, svg,
 };
 
 use super::{ClickHandler, HoverHandler, ToggleHandler};
+use crate::callbacks::*;
 use crate::services::instances::{ActiveUser, Instance, InstanceIcon};
 use crate::theme::Tokens;
 
 pub struct CompactHandlers {
-    pub on_select: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub on_select: Callback1<String>,
     pub on_hover: HoverHandler,
     pub on_create: ClickHandler,
     pub on_settings: ClickHandler,

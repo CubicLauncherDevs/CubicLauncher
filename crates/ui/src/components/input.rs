@@ -13,6 +13,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::callbacks::*;
 use crate::theme::Tokens;
 
 actions!(
@@ -78,7 +79,7 @@ pub struct TextInput {
     dense: bool,
     mono: bool,
     masked: bool,
-    on_change: Option<Box<dyn Fn(&str, &mut Window, &mut App) + 'static>>,
+    on_change: Option<BoxRefCallback<str>>,
 }
 
 impl TextInput {
@@ -953,7 +954,7 @@ pub struct Checkbox {
     label: Option<SharedString>,
     checked: bool,
     disabled: bool,
-    on_toggle: Option<Box<dyn Fn(bool, &mut Window, &mut App) + 'static>>,
+    on_toggle: Option<BoxCallback1<bool>>,
 }
 
 impl Checkbox {
@@ -1052,7 +1053,7 @@ pub struct Switch {
     id: SharedString,
     checked: bool,
     disabled: bool,
-    on_toggle: Option<Box<dyn Fn(bool, &mut Window, &mut App) + 'static>>,
+    on_toggle: Option<BoxCallback1<bool>>,
 }
 
 impl Switch {
@@ -1141,7 +1142,7 @@ pub struct Slider {
     tokens: Tokens,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     dragging: bool,
-    on_change: Option<Box<dyn Fn(f32, &mut Window, &mut App) + 'static>>,
+    on_change: Option<BoxCallback1<f32>>,
 }
 
 impl Slider {
@@ -1214,7 +1215,8 @@ impl Render for Slider {
         let fraction = self.fraction();
         let bounds_cell = self.bounds.clone();
         let thumb_left = (fraction * 100.0).clamp(0.0, 100.0);
-        let slider = div()
+
+        div()
             .id(self.id.clone())
             .relative()
             .w_full()
@@ -1282,7 +1284,6 @@ impl Render for Slider {
                 )
                 .absolute()
                 .size_full(),
-            );
-        slider
+            )
     }
 }

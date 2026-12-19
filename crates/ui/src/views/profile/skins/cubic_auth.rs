@@ -13,6 +13,7 @@ use super::{
     Notice, NoticeKind, PendingSkin, model_locked_notice, model_selector, preview_cta,
     render_notice, round_icon_button, svg_icon,
 };
+use crate::callbacks::*;
 use crate::services::mosaicary::{self, CatalogSkin};
 use crate::services::profile::{self, YggdrasilSkinProfile};
 use crate::services::tasks;
@@ -41,8 +42,8 @@ pub struct CubicAuthSkinManager {
 
 impl CubicAuthSkinManager {
     pub fn new(cx: &mut Context<Self>, tokens: Tokens, uuid: String) -> Self {
-        let viewer = cx.new(|cx| CubView::new(cx, tokens.clone()));
-        let catalog = cx.new(|cx| SkinCatalogModal::new(cx, tokens.clone()));
+        let viewer = cx.new(|cx| CubView::new(cx, tokens));
+        let catalog = cx.new(|cx| SkinCatalogModal::new(cx, tokens));
         {
             let weak = cx.weak_entity();
             catalog.update(cx, |modal, _cx| {
@@ -291,10 +292,7 @@ impl CubicAuthSkinManager {
             }
         });
         cx.spawn(async move |this, cx| {
-            let detected = match handle.await {
-                Ok(detected) => detected,
-                Err(_) => None,
-            };
+            let detected = handle.await.unwrap_or_default();
             this.update(cx, |view, cx| {
                 if view.pending_generation != token || view.generation != account_token {
                     return;
@@ -404,7 +402,7 @@ fn detect_profile_model(profile: &YggdrasilSkinProfile) -> Option<SkinModel> {
 
 impl Render for CubicAuthSkinManager {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.tokens.clone();
+        let tokens = self.tokens;
         let loading = self.loading;
         let error = self.error;
         let processing = self.processing;
@@ -485,25 +483,22 @@ impl Render for CubicAuthSkinManager {
         let entity_catalog = cx.entity();
         let entity_discard = cx.entity();
         let entity_save = cx.entity();
-        let model_handler: Rc<dyn Fn(SkinModel, &mut Window, &mut gpui::App)> =
-            Rc::new(move |model, _window, cx| {
-                entity_model.update(cx, |view, cx| view.handle_model_change(model, cx));
-            });
-        let pick_handler: Rc<dyn Fn(&mut Window, &mut gpui::App)> = Rc::new(move |_window, cx| {
+        let model_handler: Callback1<SkinModel> = Rc::new(move |model, _window, cx| {
+            entity_model.update(cx, |view, cx| view.handle_model_change(model, cx));
+        });
+        let pick_handler: Callback = Rc::new(move |_window, cx| {
             entity_pick.update(cx, |view, cx| view.pick_file_dialog(cx));
         });
-        let catalog_handler: Rc<dyn Fn(&mut Window, &mut gpui::App)> =
-            Rc::new(move |_window, cx| {
-                entity_catalog.update(cx, |view, cx| {
-                    view.catalog
-                        .update(cx, |modal, cx| modal.set_open(true, cx));
-                });
+        let catalog_handler: Callback = Rc::new(move |_window, cx| {
+            entity_catalog.update(cx, |view, cx| {
+                view.catalog
+                    .update(cx, |modal, cx| modal.set_open(true, cx));
             });
-        let discard_handler: Rc<dyn Fn(&mut Window, &mut gpui::App)> =
-            Rc::new(move |_window, cx| {
-                entity_discard.update(cx, |view, cx| view.discard_changes(cx));
-            });
-        let save_handler: Rc<dyn Fn(&mut Window, &mut gpui::App)> = Rc::new(move |_window, cx| {
+        });
+        let discard_handler: Callback = Rc::new(move |_window, cx| {
+            entity_discard.update(cx, |view, cx| view.discard_changes(cx));
+        });
+        let save_handler: Callback = Rc::new(move |_window, cx| {
             entity_save.update(cx, |view, cx| view.save_skin(cx));
         });
         let mut preview = div()

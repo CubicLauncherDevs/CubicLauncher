@@ -26,7 +26,7 @@ pub struct ElySkinManager {
 
 impl ElySkinManager {
     pub fn new(cx: &mut Context<Self>, tokens: Tokens, uuid: String) -> Self {
-        let viewer = cx.new(|cx| CubView::new(cx, tokens.clone()));
+        let viewer = cx.new(|cx| CubView::new(cx, tokens));
         let mut view = Self {
             tokens,
             uuid: String::new(),
@@ -150,7 +150,7 @@ impl ElySkinManager {
 
 impl Render for ElySkinManager {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.tokens.clone();
+        let tokens = self.tokens;
         let loading = self.loading;
         let error = self.error;
         let has_skin = self.has_skin();

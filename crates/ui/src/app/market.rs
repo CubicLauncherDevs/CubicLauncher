@@ -431,7 +431,7 @@ impl CubicApp {
         let index = filters.sort.effective(&query).to_string();
         let category = filters.category.clone();
         let handle = crate::services::tasks::spawn(async move {
-            let result = match source {
+            match source {
                 MarketSource::CurseForge => {
                     let category_id = if content_type.is_mods() {
                         category
@@ -466,8 +466,7 @@ impl CubicApp {
                     )
                     .await
                 }
-            };
-            result
+            }
         });
         cx.spawn(async move |this, cx| {
             let result = handle.await.unwrap_or_else(|error| Err(error.to_string()));
@@ -812,12 +811,11 @@ impl CubicApp {
             self.market.icon_requests.insert(url.clone());
         }
         let handle = crate::services::tasks::spawn(async move {
-            let fetched = futures::future::join_all(pending.into_iter().map(|url| async move {
+            futures::future::join_all(pending.into_iter().map(|url| async move {
                 let image = crate::services::modpack_icons::fetch_image(&url).await;
                 (url, image)
             }))
-            .await;
-            fetched
+            .await
         });
         cx.spawn(async move |this, cx| {
             let fetched = handle.await.unwrap_or_default();
@@ -1918,8 +1916,8 @@ impl CubicApp {
                 .unwrap_or_else(|error| Err(error.to_string()));
             enum Next {
                 Confirm {
-                    project: MarketProject,
-                    version: MarketVersion,
+                    project: Box<MarketProject>,
+                    version: Box<MarketVersion>,
                     queue: Vec<DownloadInfo>,
                     path: String,
                 },
@@ -1952,8 +1950,8 @@ impl CubicApp {
                             }
                             cx.notify();
                             Next::Confirm {
-                                project: project.clone(),
-                                version,
+                                project: Box::new(project.clone()),
+                                version: Box::new(version),
                                 queue,
                                 path: app
                                     .selected_instance_info()
@@ -1989,15 +1987,17 @@ impl CubicApp {
             else {
                 return;
             };
-            let project_for_update = project.clone();
+            let project_for_update = project.as_ref().clone();
             let confirm_handle = crate::services::tasks::spawn(async move {
                 crate::services::market_flow::confirm_install(
-                    &path,
-                    content_type,
-                    &loader,
-                    &game_version,
-                    &project,
-                    &version,
+                    crate::services::market_flow::InstallTarget {
+                        instance_path: &path,
+                        content_type,
+                        loader: &loader,
+                        game_version: &game_version,
+                        project: project.as_ref(),
+                        version: version.as_ref(),
+                    },
                     &queue,
                     &[],
                 )
@@ -2163,12 +2163,14 @@ impl CubicApp {
             let confirm_version = version.clone();
             let confirm_handle = crate::services::tasks::spawn(async move {
                 crate::services::market_flow::confirm_install(
-                    &path,
-                    content_type,
-                    &loader,
-                    &game_version,
-                    &confirm_project,
-                    &confirm_version,
+                    crate::services::market_flow::InstallTarget {
+                        instance_path: &path,
+                        content_type,
+                        loader: &loader,
+                        game_version: &game_version,
+                        project: &confirm_project,
+                        version: &confirm_version,
+                    },
                     &queue,
                     &[],
                 )
@@ -2243,12 +2245,14 @@ impl CubicApp {
                 )
                 .await?;
                 crate::services::market_flow::confirm_install(
-                    &path,
-                    content_type,
-                    &loader,
-                    &game_version,
-                    &prompt_for_task.project,
-                    &prompt_for_task.version,
+                    crate::services::market_flow::InstallTarget {
+                        instance_path: &path,
+                        content_type,
+                        loader: &loader,
+                        game_version: &game_version,
+                        project: &prompt_for_task.project,
+                        version: &prompt_for_task.version,
+                    },
                     &prepared.queue,
                     &dependencies,
                 )

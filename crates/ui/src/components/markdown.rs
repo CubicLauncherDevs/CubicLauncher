@@ -15,6 +15,8 @@ use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, T
 
 use crate::theme::Tokens;
 
+type MarkdownRuns = (String, Vec<TextRun>, Vec<(Range<usize>, String)>);
+
 struct MarkdownMedia<'a> {
     images: &'a HashMap<String, Arc<RenderImage>>,
     image_errors: Option<&'a HashSet<String>>,
@@ -199,7 +201,7 @@ fn current_style(state: &InlineState) -> InlineStyle {
     }
 }
 
-fn push_block(frames: &mut Vec<Frame>, block: Block) {
+fn push_block(frames: &mut [Frame], block: Block) {
     if let Some(Frame::Container { blocks, .. }) = frames.last_mut() {
         blocks.push(block);
     }
@@ -336,7 +338,7 @@ fn close_table(frames: &mut Vec<Frame>) {
     }
 }
 
-fn close_table_cell(frames: &mut Vec<Frame>) {
+fn close_table_cell(frames: &mut [Frame]) {
     if let Some(Frame::Table {
         current_row,
         current_cell,
@@ -348,7 +350,7 @@ fn close_table_cell(frames: &mut Vec<Frame>) {
     }
 }
 
-fn close_table_row(frames: &mut Vec<Frame>) {
+fn close_table_row(frames: &mut [Frame]) {
     if let Some(Frame::Table {
         header,
         rows,
@@ -368,7 +370,7 @@ fn close_table_row(frames: &mut Vec<Frame>) {
     }
 }
 
-fn close_table_head(frames: &mut Vec<Frame>) {
+fn close_table_head(frames: &mut [Frame]) {
     if let Some(Frame::Table {
         header,
         current_row,
@@ -754,12 +756,7 @@ pub fn extract_image_urls_with_base(source: &str, base_url: Option<&str>) -> Vec
     urls
 }
 
-fn build_runs(
-    tokens: &Tokens,
-    inlines: &[Inline],
-    color: Hsla,
-    force_bold: bool,
-) -> (String, Vec<TextRun>, Vec<(Range<usize>, String)>) {
+fn build_runs(tokens: &Tokens, inlines: &[Inline], color: Hsla, force_bold: bool) -> MarkdownRuns {
     let mut text = String::new();
     let mut runs = Vec::new();
     let mut links: Vec<(Range<usize>, String)> = Vec::new();
@@ -974,7 +971,7 @@ fn render_image(tokens: &Tokens, url: &str, alt: &str, media: &MarkdownMedia) ->
         let mut hasher = DefaultHasher::new();
         url.hash(&mut hasher);
         let id = hasher.finish();
-        let skeleton_width = media.max_image_width.max(80.0).min(600.0);
+        let skeleton_width = media.max_image_width.clamp(80.0, 600.0);
         return div()
             .w_full()
             .max_w(px(skeleton_width))
@@ -1286,10 +1283,10 @@ pub fn html_to_markdown(source: &str) -> String {
                     let alt = html_attr(&tag, "alt").unwrap_or_default();
                     out.push_str(&format!("\n![{alt}]({src})\n"));
                 }
-            } else if name == "iframe" {
-                if let Some(src) = html_attr(&tag, "src") {
-                    out.push_str(&format!("\n[Video]({src})\n"));
-                }
+            } else if name == "iframe"
+                && let Some(src) = html_attr(&tag, "src")
+            {
+                out.push_str(&format!("\n[Video]({src})\n"));
             }
             index = end + 1;
         } else {

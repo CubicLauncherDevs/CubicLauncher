@@ -1,14 +1,13 @@
-use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ElementId, InteractiveElement, IntoElement,
-    ObjectFit, ParentElement, SharedString, SpringAnimation, SpringConfig,
-    StatefulInteractiveElement, Styled, StyledImage, TextRun, Transformation, Window, canvas, div,
-    img, percentage, point, px, svg,
+    Animation, AnimationExt, AnyElement, ElementId, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, SharedString, SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled,
+    StyledImage, TextRun, Transformation, Window, canvas, div, img, percentage, point, px, svg,
 };
 
+use crate::callbacks::*;
 use crate::services::instances::{Instance, InstanceIcon};
 use crate::services::launch::LaunchStatus;
 use crate::theme::Tokens;
@@ -21,9 +20,9 @@ pub enum DownloadKind {
     Modpack,
 }
 
-pub type BoolHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
-pub type ActionHoverHandler = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
-pub type ClickHandler = Rc<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>;
+pub type BoolHandler = Callback1<bool>;
+pub type ActionHoverHandler = Callback2<usize, bool>;
+pub type ClickHandler = RefCallback<gpui::ClickEvent>;
 
 pub struct InstanceViewState {
     pub nav_hovered: bool,
@@ -50,20 +49,31 @@ pub struct InstanceViewHandlers {
     pub on_play_hover: BoolHandler,
     pub on_play_pressed: BoolHandler,
     pub on_play: ClickHandler,
-    pub on_open_dir: Rc<dyn Fn(Option<&'static str>, &mut Window, &mut App)>,
-    pub on_section: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub on_open_dir: Callback1<Option<&'static str>>,
+    pub on_section: Callback1<String>,
+}
+
+pub struct InstanceViewProps<'a> {
+    pub tokens: &'a Tokens,
+    pub instance: &'a Instance,
+    pub state: &'a InstanceViewState,
+    pub handlers: &'a InstanceViewHandlers,
+    pub available_width: f32,
 }
 
 pub fn render(
-    tokens: &Tokens,
-    instance: &Instance,
-    state: &InstanceViewState,
-    handlers: &InstanceViewHandlers,
-    available_width: f32,
+    props: InstanceViewProps<'_>,
     window: &mut Window,
     modpack_bar: Option<AnyElement>,
     custom_panel: Option<AnyElement>,
 ) -> AnyElement {
+    let InstanceViewProps {
+        tokens,
+        instance,
+        state,
+        handlers,
+        available_width,
+    } = props;
     let padding = if available_width < 400.0 {
         12.0
     } else if available_width < 700.0 {

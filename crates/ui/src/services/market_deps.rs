@@ -138,7 +138,7 @@ fn matches_installed_dependency(
     !installed_name.is_empty() && installed_name == dependency_name
 }
 
-fn preferred_match<'a>(matches: Vec<&'a ModDto>) -> Option<&'a ModDto> {
+fn preferred_match(matches: Vec<&ModDto>) -> Option<&ModDto> {
     matches
         .iter()
         .copied()
@@ -163,9 +163,7 @@ fn find_installed_dependency<'a>(
     if matched.is_some() {
         return matched;
     }
-    let Some(version) = version else {
-        return None;
-    };
+    let version = version?;
     if let Some(sha1) = version
         .primary_file_sha1
         .as_deref()

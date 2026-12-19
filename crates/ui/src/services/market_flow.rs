@@ -232,16 +232,28 @@ pub async fn plan_prompt(
     Ok((prepared, dependencies))
 }
 
+pub struct InstallTarget<'a> {
+    pub instance_path: &'a str,
+    pub content_type: ContentType,
+    pub loader: &'a str,
+    pub game_version: &'a str,
+    pub project: &'a MarketProject,
+    pub version: &'a MarketVersion,
+}
+
 pub async fn confirm_install(
-    instance_path: &str,
-    content_type: ContentType,
-    loader: &str,
-    game_version: &str,
-    project: &MarketProject,
-    version: &MarketVersion,
+    target: InstallTarget<'_>,
     queue: &[DownloadInfo],
     dependencies: &[DownloadInfo],
 ) -> Result<Option<String>, String> {
+    let InstallTarget {
+        instance_path,
+        content_type,
+        loader,
+        game_version,
+        project,
+        version,
+    } = target;
     if queue.is_empty() && dependencies.is_empty() {
         return Ok(None);
     }
