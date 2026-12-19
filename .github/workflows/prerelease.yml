@@ -103,7 +103,7 @@ jobs:
                       --title "CubicLauncher DEV Build #${{ github.run_number }}" \
                       --notes "Build automático desde develop."
                   if [ "${{ runner.os }}" = "Linux" ]; then
-                    gh release upload "$tag" dist/linux/* --clobber
+                    gh release upload "$tag" dist/linux/*.deb dist/linux/*.rpm --clobber
                   else
                     gh release upload "$tag" dist/macos/*.dmg --clobber
                   fi
