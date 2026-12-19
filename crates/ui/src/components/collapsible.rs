@@ -219,10 +219,8 @@ impl Collapsible {
                 });
         }
         let denominator = full_height.max(1.0);
-        let body = if open && full_height <= 0.0 {
-            body.opacity(0.0).into_any_element()
-        } else {
-            body.with_spring(
+        let body = body
+            .with_spring(
                 ElementId::Name(SharedString::from(format!("{id}-height"))),
                 SpringAnimation::new(SpringConfig::new(1200.0, 69.0, 1.0))
                     .with_epsilon(0.5)
@@ -234,8 +232,7 @@ impl Collapsible {
                         .opacity((height / denominator).clamp(0.0, 1.0))
                 },
             )
-            .into_any_element()
-        };
+            .into_any_element();
 
         root.child(body).into_any_element()
     }
