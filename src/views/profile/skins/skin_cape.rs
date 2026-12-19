@@ -835,6 +835,18 @@ impl Render for SkinCapeManager {
                         this.handle_dropped_paths(list, cx);
                     },
                 ))
+                // Mismo cierre que el overlay principal: el Ended no llega a
+                // on_file_drop_exit y sin esto el estado quedaba pegado.
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, _window, cx| {
+                        if this.dragging_png || this.drop_target_active {
+                            this.dragging_png = false;
+                            this.drop_target_active = false;
+                            cx.notify();
+                        }
+                    }),
+                )
                 .child(preview);
             if has_pending {
                 preview_card = preview_card.child(

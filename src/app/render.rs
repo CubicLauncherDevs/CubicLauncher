@@ -1165,6 +1165,13 @@ impl Render for CubicApp {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    // Un drag externo termina en MouseUp (Submit) o en Exited; el
+                    // Ended posterior no llega a on_file_drop_exit y el overlay
+                    // quedaba pegado si el on_drop no consumía el drop.
+                    if this.drag_overlay {
+                        this.drag_overlay = false;
+                        cx.notify();
+                    }
                     if this.instance_play_pressed {
                         this.instance_play_pressed = false;
                         cx.notify();
