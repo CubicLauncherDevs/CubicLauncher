@@ -12,7 +12,10 @@ fn assets_dir() -> PathBuf {
         for candidate in [
             dir.join("resources").join("assets"),
             dir.join("..").join("Resources").join("assets"),
-            dir.join("..").join("share").join("cubiclauncher").join("assets"),
+            dir.join("..")
+                .join("share")
+                .join("cubiclauncher")
+                .join("assets"),
             dir.join("assets"),
         ] {
             if candidate.is_dir() {

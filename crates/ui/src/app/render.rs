@@ -1244,10 +1244,7 @@ impl Render for CubicApp {
                 this.child(drag_drop_overlay(&drag_tokens))
             })
             .on_drag_move::<gpui::ExternalPaths>(cx.listener(
-                |this,
-                 event: &gpui::DragMoveEvent<gpui::ExternalPaths>,
-                 _window,
-                 cx| {
+                |this, event: &gpui::DragMoveEvent<gpui::ExternalPaths>, _window, cx| {
                     let candidate = event
                         .dragged_item()
                         .downcast_ref::<gpui::ExternalPaths>()
@@ -1255,9 +1252,7 @@ impl Render for CubicApp {
                             paths
                                 .paths()
                                 .iter()
-                                .any(|path| {
-                                    crate::services::theme_import::is_theme_candidate(path)
-                                })
+                                .any(|path| crate::services::theme_import::is_theme_candidate(path))
                         });
                     let active = candidate && event.bounds.contains(&event.event.position);
                     if this.drag_overlay != active {
@@ -1266,14 +1261,14 @@ impl Render for CubicApp {
                     }
                 },
             ))
-            .on_file_drop_exit(cx.listener(
-                |this, _event: &gpui::FileDropEvent, _window, cx| {
+            .on_file_drop_exit(
+                cx.listener(|this, _event: &gpui::FileDropEvent, _window, cx| {
                     if this.drag_overlay {
                         this.drag_overlay = false;
                         cx.notify();
                     }
-                },
-            ))
+                }),
+            )
             .on_drop::<gpui::ExternalPaths>(cx.listener(
                 |this, paths: &gpui::ExternalPaths, _window, cx| {
                     if this.drag_overlay {

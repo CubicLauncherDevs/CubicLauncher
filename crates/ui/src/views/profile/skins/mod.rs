@@ -76,11 +76,7 @@ pub(super) fn spinner(color: Hsla, size: f32) -> AnyElement {
         .into_any_element()
 }
 
-pub(super) fn svg_icon(
-    path: impl Into<gpui::SharedString>,
-    size: f32,
-    color: Hsla,
-) -> AnyElement {
+pub(super) fn svg_icon(path: impl Into<gpui::SharedString>, size: f32, color: Hsla) -> AnyElement {
     svg()
         .path(path)
         .size(px(size))

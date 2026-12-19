@@ -47,9 +47,12 @@ pub fn render(
                 .child(format!("{loader_label}: {}", instance.loader)),
         );
 
-    Tooltip::element(format!("sidebar-instance-tooltip-{}", instance.uuid), content)
-        .open(true)
-        .at(bounds.right(), bounds.top())
-        .placement(TooltipPlacement::Right)
-        .render(tokens, window, cx)
+    Tooltip::element(
+        format!("sidebar-instance-tooltip-{}", instance.uuid),
+        content,
+    )
+    .open(true)
+    .at(bounds.right(), bounds.top())
+    .placement(TooltipPlacement::Right)
+    .render(tokens, window, cx)
 }

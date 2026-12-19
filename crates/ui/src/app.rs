@@ -312,11 +312,7 @@ impl CubicApp {
             let handle = crate::services::tasks::spawn_blocking(move || {
                 crate::services::theme_import::import_paths(&paths)
             });
-            let imported = handle
-                .await
-                .ok()
-                .and_then(|result| result.ok())
-                .flatten();
+            let imported = handle.await.ok().and_then(|result| result.ok()).flatten();
             if let Some(id) = imported {
                 this.update(cx, |app, cx| {
                     let theme_id = format!("user:{id}");

@@ -32,12 +32,12 @@
 
 rustPlatform.buildRustPackage rec {
   pname = "cubiclauncher";
-  version = "39.0.0-beta.3";
+  version = "40.0.0-beta.1";
 
   src = lib.cleanSource ./../..;
 
   # Actualizar con el hash que informe `nix build` al cambiar Cargo.lock.
-  cargoHash = "sha256-UX0NlHXwUawiTkqQZnQiWSySCvAAYD9DJd1ffjWC1Ro=";
+  cargoHash = "sha256-hnYWg5f3W0k8fqpOHQuSZIOZmW6/g+W+gvh4GbPd3Zc=";
 
   cargoBuildFlags = [ "--package" "cubic-ui" "--bin" "cubic-ui" ];
   doCheck = false;

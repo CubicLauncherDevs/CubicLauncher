@@ -202,6 +202,8 @@ pub struct SettingsHandlers {
     pub on_jvm_preset: Rc<dyn Fn(&'static str, &mut Window, &mut App)>,
     pub on_theme_select: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
     pub on_theme_delete: Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>,
+    pub on_theme_import: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_theme_export: Rc<dyn Fn(String, &mut Window, &mut App)>,
     pub storage: StorageHandlers,
     pub options: OptionsHandlers,
 }
@@ -946,7 +948,7 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                             state,
                             handlers,
                             "discord_presence",
-                            i18n::t("settings.launcher.discordPresence"),
+                            "Presencia de Discord",
                             true,
                         ))
                         .child(checkbox_row(
@@ -954,7 +956,7 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                             state,
                             handlers,
                             "hide_on_launch",
-                            i18n::t("settings.launcher.hideOnLaunch"),
+                            "Ocultar el launcher al jugar",
                             false,
                         ))
                         .child(checkbox_row(
@@ -962,7 +964,7 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                             state,
                             handlers,
                             "open_console_on_launch",
-                            i18n::t("settings.launcher.openConsoleOnLaunch"),
+                            "Abrir la consola al iniciar instancias",
                             false,
                         ))
                         .into_any_element()
@@ -992,6 +994,8 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                         &state.theme_id,
                         handlers.on_theme_select.clone(),
                         handlers.on_theme_delete.clone(),
+                        handlers.on_theme_import.clone(),
+                        handlers.on_theme_export.clone(),
                     )
                 },
             ),
@@ -1012,10 +1016,13 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                             state,
                             handlers,
                             "auto_updates",
-                            i18n::t("settings.launcher.autoUpdates"),
+                            "Buscar actualizaciones al iniciar",
                             true,
                         ))
-                        .child(hint(tokens, &i18n::t("settings.launcher.autoUpdatesHint")))
+                        .child(hint(
+                            tokens,
+                            "Mantén el launcher actualizado para recibir las últimas mejoras.",
+                        ))
                         .into_any_element()
                 },
             ),
@@ -1196,7 +1203,7 @@ fn minecraft_tab(
                             state,
                             handlers,
                             "show_snapshots",
-                            i18n::t("settings.minecraft.showSnapshots"),
+                            "Mostrar versiones Snapshots",
                             false,
                         ))
                         .child(checkbox_row(
@@ -1204,7 +1211,7 @@ fn minecraft_tab(
                             state,
                             handlers,
                             "show_alpha",
-                            i18n::t("settings.minecraft.showAlpha"),
+                            "Mostrar versiones Alpha",
                             false,
                         ))
                         .child(checkbox_row(
@@ -1212,7 +1219,7 @@ fn minecraft_tab(
                             state,
                             handlers,
                             "show_unstable_loaders",
-                            i18n::t("settings.minecraft.showUnstableLoaders"),
+                            "Mostrar versiones inestables de los loaders",
                             false,
                         ))
                         .into_any_element()
@@ -1244,73 +1251,63 @@ fn minecraft_tab(
                 handlers,
                 || {
                     div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.0))
-                                .mb(px(12.0))
-                                .flex_shrink_0()
-                                .child(
-                                    div()
-                                        .text_size(px(12.8))
-                                        .text_color(tokens.text_secondary)
-                                        .child(i18n::t("settings.minecraft.consoleHistoryLimit")),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .max_w(px(180.0))
-                                        .w_full()
-                                        .px(px(10.0))
-                                        .py(px(6.0))
-                                        .rounded(tokens.radius_sm)
-                                        .border_1()
-                                        .border_color(tokens.border)
-                                        .bg(tokens.bg_input)
-                                        .shadow(vec![tokens.shadow_inset.to_box_shadow()])
-                                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation()
-                                        })
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w(px(0.0))
-                                                .child(state.console_limit.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(13.6))
-                                                .font(tokens.font(gpui::FontWeight(600.0)))
-                                                .text_color(tokens.text_muted)
-                                                .child("/"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(13.6))
-                                                .font(tokens.font(gpui::FontWeight(600.0)))
-                                                .text_color(tokens.text_muted)
-                                                .child("5000"),
-                                        ),
-                                ),
-                        )
-                        .child(checkbox_row(
-                            tokens,
-                            state,
-                            handlers,
-                            "console_show_level_tags",
-                            i18n::t("settings.minecraft.consoleShowLevelTags"),
-                            true,
-                        ))
-                        .child(hint(
-                            tokens,
-                            &i18n::t("settings.minecraft.consoleHistoryHint"),
-                        ))
-                        .into_any_element()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .mb(px(12.0))
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .text_size(px(12.8))
+                                    .text_color(tokens.text_secondary)
+                                    .child("Límite del historial"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .max_w(px(180.0))
+                                    .w_full()
+                                    .px(px(10.0))
+                                    .py(px(6.0))
+                                    .rounded(tokens.radius_sm)
+                                    .border_1()
+                                    .border_color(tokens.border)
+                                    .bg(tokens.bg_input)
+                                    .shadow(vec![tokens.shadow_inset.to_box_shadow()])
+                                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .child(state.console_limit.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.6))
+                                            .font(tokens.font(gpui::FontWeight(600.0)))
+                                            .text_color(tokens.text_muted)
+                                            .child("/"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.6))
+                                            .font(tokens.font(gpui::FontWeight(600.0)))
+                                            .text_color(tokens.text_muted)
+                                            .child("5000"),
+                                    ),
+                            ),
+                    )
+                    .child(checkbox_row(tokens, state, handlers, "console_show_level_tags", "Mostrar etiquetas de nivel", true))
+                    .child(hint(tokens, "Máximo de líneas que se conservarán en la consola de cada instancia (100-5000)."))
+                    .into_any_element()
                 },
             ),
             accordion(
@@ -1940,11 +1937,14 @@ fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers)
                 handlers,
                 || {
                     div()
-                        .flex()
-                        .flex_col()
-                        .children(cards)
-                        .child(
-                            div().mt(px(12.0)).flex_shrink_0().child(
+                    .flex()
+                    .flex_col()
+                    .children(cards)
+                    .child(
+                        div()
+                            .mt(px(12.0))
+                            .flex_shrink_0()
+                            .child(
                                 div()
                                     .id("jre-detect")
                                     .flex()
@@ -1975,31 +1975,31 @@ fn java_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandlers)
                                     })
                                     .child(i18n::t("settings.java.detectPathsBtn")),
                             ),
-                        )
-                        .child(
-                            div()
-                                .mt(px(12.0))
-                                .w_full()
-                                .text_center()
-                                .text_size(px(11.2))
-                                .text_color(tokens.text_muted)
-                                .opacity(0.7)
-                                .child(i18n::t("settings.java.providersCredit")),
-                        )
-                        .child(
-                            div()
-                                .mt(px(8.0))
-                                .text_size(px(12.0))
-                                .text_color(tokens.text_secondary)
-                                .cursor_pointer()
-                                .hover(|style| style.text_color(tokens.text_primary))
-                                .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
-                                    cx.stop_propagation();
-                                    open_url("https://www.cubiclauncher.org/docs/java");
-                                })
-                                .child(i18n::t("settings.launcher.javaSpan")),
-                        )
-                        .into_any_element()
+                    )
+                    .child(
+                        div()
+                            .mt(px(12.0))
+                            .w_full()
+                            .text_center()
+                            .text_size(px(11.2))
+                            .text_color(tokens.text_muted)
+                            .opacity(0.7)
+                            .child("Runtimes de Java proporcionados por Azul, Eclipse Temurin, BellSoft y GraalVM mediante foojay."),
+                    )
+                    .child(
+                        div()
+                            .mt(px(8.0))
+                            .text_size(px(12.0))
+                            .text_color(tokens.text_secondary)
+                            .cursor_pointer()
+                            .hover(|style| style.text_color(tokens.text_primary))
+                            .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
+                                cx.stop_propagation();
+                                open_url("https://www.cubiclauncher.org/docs/java");
+                            })
+                            .child("No sabes que es Java? Revisa nuestra documentacion en https://cubiclauncher.org/docs/java"),
+                    )
+                    .into_any_element()
                 },
             ),
             accordion(
@@ -2027,6 +2027,7 @@ enum SharedOp {
     Purge,
 }
 
+type CloseCallback = Rc<RefCell<Option<Rc<dyn Fn(&mut Window, &mut App)>>>>;
 type LanguageCallback = Rc<RefCell<Option<Rc<dyn Fn(String, &mut Window, &mut App)>>>>;
 type ThemeCallback =
     Rc<RefCell<Option<Rc<dyn Fn(String, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>>>>;
@@ -2035,10 +2036,11 @@ pub struct SettingsView {
     tokens: Tokens,
     state: SettingsState,
     version: String,
-    on_close: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on_close: CloseCallback,
     on_instances_dir_changed: Option<Rc<dyn Fn(&mut App)>>,
     on_theme_change: ThemeCallback,
     on_language_change: LanguageCallback,
+    handlers: SettingsHandlers,
 }
 
 impl SettingsView {
@@ -2071,6 +2073,7 @@ impl SettingsView {
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(3000);
 
+        let close_callback: CloseCallback = Rc::new(RefCell::new(None));
         let language_callback: LanguageCallback = Rc::new(RefCell::new(None));
         let theme_callback: ThemeCallback = Rc::new(RefCell::new(None));
         let language_value = get_str("language", "es");
@@ -2444,19 +2447,26 @@ impl SettingsView {
                 }
             }
         }
+        let handlers = Self::build_handlers(
+            weak_view,
+            close_callback.clone(),
+            theme_callback.clone(),
+            state.interface_prefs.clone(),
+        );
         Self {
             tokens,
             state,
             version,
-            on_close: None,
+            on_close: close_callback,
             on_instances_dir_changed: None,
             on_theme_change: theme_callback,
             on_language_change: language_callback,
+            handlers,
         }
     }
 
     pub fn set_on_close(&mut self, handler: Rc<dyn Fn(&mut Window, &mut App)>) {
-        self.on_close = Some(handler);
+        *self.on_close.borrow_mut() = Some(handler);
     }
 
     pub fn set_on_instances_dir_changed(&mut self, handler: Rc<dyn Fn(&mut App)>) {
@@ -2560,16 +2570,41 @@ impl SettingsView {
     }
 
     pub fn on_open(&mut self, cx: &mut gpui::Context<Self>) {
-        if self.state.sections.get(1).copied().unwrap_or(true) {
-            self.refresh_storage(cx);
+        self.load_open_sections(self.state.tab, cx);
+    }
+
+    fn load_open_sections(&mut self, tab: usize, cx: &mut gpui::Context<Self>) {
+        let sections: &[usize] = match tab {
+            0 => &[1],
+            1 => &[6, 10],
+            3 => &[13],
+            _ => &[],
+        };
+        for &section in sections {
+            if self.state.sections.get(section).copied().unwrap_or(true) {
+                self.load_section_data(section, cx);
+            }
         }
-        if self.state.tab == 1 {
-            if self.state.sections.get(6).copied().unwrap_or(true) {
-                self.load_recommended_ram(cx);
-            }
-            if self.state.sections.get(10).copied().unwrap_or(true) {
-                self.refresh_options_profiles(cx);
-            }
+    }
+
+    fn load_section_data(&mut self, section: usize, cx: &mut gpui::Context<Self>) {
+        match section {
+            1 if !self.state.storage.loaded => self.refresh_storage(cx),
+            6 => self.load_recommended_ram(cx),
+            10 if !self.state.options.loaded => self.refresh_options_profiles(cx),
+            13 => self.ensure_jre_loaded(cx),
+            _ => {}
+        }
+    }
+
+    fn ensure_jre_loaded(&mut self, cx: &mut gpui::Context<Self>) {
+        if !self.state.jre_status_loaded {
+            self.state.jre_status_loaded = true;
+            self.refresh_jre_statuses(cx);
+        }
+        if !self.state.jre_vendors_loaded {
+            self.state.jre_vendors_loaded = true;
+            self.load_jre_vendors(cx);
         }
     }
 
@@ -3556,7 +3591,6 @@ impl SettingsView {
                         });
                     }
                 }
-                view.state.jre_vendors_loaded = true;
                 cx.notify();
             })
             .ok();
@@ -3591,46 +3625,37 @@ impl SettingsView {
         })
         .detach();
     }
-}
 
-impl gpui::Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let entity = cx.entity();
-        let on_close = self
-            .on_close
-            .clone()
-            .unwrap_or_else(|| Rc::new(|_window: &mut Window, _cx: &mut App| {}));
-        let handlers = SettingsHandlers {
-            on_close,
+    fn build_handlers(
+        weak: gpui::WeakEntity<Self>,
+        on_close: CloseCallback,
+        on_theme_change: ThemeCallback,
+        interface_prefs: Rc<RefCell<InterfacePreferences>>,
+    ) -> SettingsHandlers {
+        SettingsHandlers {
+            on_close: {
+                let callback = on_close;
+                Rc::new(move |window, cx| {
+                    if let Some(callback) = callback.borrow().as_ref() {
+                        callback(window, cx);
+                    }
+                })
+            },
             on_tab: {
-                let entity = entity.clone();
+                let weak = weak.clone();
                 Rc::new(move |index, _event, _window, cx| {
-                    entity.update(cx, |view, cx| {
+                    weak.update(cx, |view, cx| {
                         view.state.tab = index;
-                        if index == 0 {
-                            view.refresh_storage(cx);
-                        }
-                        if index == 1 {
-                            view.load_recommended_ram(cx);
-                            view.refresh_options_profiles(cx);
-                        }
-                        if index == 3 {
-                            if !view.state.jre_status_loaded {
-                                view.state.jre_status_loaded = true;
-                                view.refresh_jre_statuses(cx);
-                            }
-                            if !view.state.jre_vendors_loaded {
-                                view.load_jre_vendors(cx);
-                            }
-                        }
+                        view.load_open_sections(index, cx);
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 })
             },
             on_section: {
-                let entity = entity.clone();
+                let weak = weak.clone();
                 Rc::new(move |index, _window, cx| {
-                    entity.update(cx, |view, cx| {
+                    weak.update(cx, |view, cx| {
                         let Some(open) = view.state.sections.get_mut(index) else {
                             return;
                         };
@@ -3644,8 +3669,8 @@ impl gpui::Render for SettingsView {
                         view.state.section_animation_ids[index] =
                             view.state.section_animation_ids[index].wrapping_add(1);
                         let animation_id = view.state.section_animation_ids[index];
-                        if now_open && index == 1 {
-                            view.refresh_storage(cx);
+                        if now_open {
+                            view.load_section_data(index, cx);
                         }
                         cx.spawn(async move |this, cx| {
                             cx.background_executor()
@@ -3663,11 +3688,12 @@ impl gpui::Render for SettingsView {
                         })
                         .detach();
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 })
             },
             on_bool: {
-                let entity = entity.clone();
+                let weak = weak.clone();
                 Rc::new(move |key, value, _window, cx| {
                     save_setting_bool(key, value);
                     if key == "discord_presence" {
@@ -3681,52 +3707,103 @@ impl gpui::Render for SettingsView {
                             });
                         }
                     }
-                    entity.update(cx, |view, cx| {
+                    weak.update(cx, |view, cx| {
                         view.state.bools.insert(key.to_string(), value);
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 })
             },
             on_ram_step: {
-                let entity = entity.clone();
+                let weak = weak.clone();
                 Rc::new(move |is_max, delta, _window, cx| {
-                    entity.update(cx, |view, cx| view.apply_ram_step(is_max, delta, cx));
+                    weak.update(cx, |view, cx| view.apply_ram_step(is_max, delta, cx))
+                        .ok();
                 })
             },
             on_ram_recommended: {
-                let entity = entity.clone();
+                let weak = weak.clone();
                 Rc::new(move |_window, cx| {
-                    entity.update(cx, |view, cx| view.apply_recommended_ram(cx));
+                    weak.update(cx, |view, cx| view.apply_recommended_ram(cx))
+                        .ok();
                 })
             },
             on_jvm_preset: {
-                let entity = entity.clone();
+                let weak = weak.clone();
                 Rc::new(move |preset, _window, cx| {
-                    entity.update(cx, |view, cx| view.apply_jvm_preset(preset, cx));
+                    weak.update(cx, |view, cx| view.apply_jvm_preset(preset, cx))
+                        .ok();
                 })
             },
             on_theme_select: {
-                let entity = entity.clone();
-                let callback = self.on_theme_change.clone();
+                let weak = weak.clone();
+                let callback = on_theme_change.clone();
                 Rc::new(move |id, origin, window, cx| {
                     save_setting_value("theme", serde_json::Value::String(id.clone()));
                     if let Some(callback) = callback.borrow().as_ref() {
                         callback(id.clone(), origin, window, cx);
                     }
-                    entity.update(cx, |view, cx| {
+                    weak.update(cx, |view, cx| {
                         view.state.theme_id = id;
                         cx.notify();
+                    })
+                    .ok();
+                })
+            },
+            on_theme_import: {
+                let weak = weak.clone();
+                let callback = on_theme_change.clone();
+                Rc::new(move |window, cx| {
+                    let handle =
+                        tasks::spawn_blocking(crate::services::theme_import::import_dialog);
+                    let window_handle = window.window_handle();
+                    let weak = weak.clone();
+                    let callback = callback.clone();
+                    cx.spawn(async move |cx| {
+                        let Ok(Ok(Some(id))) = handle.await else {
+                            return;
+                        };
+                        let theme_id = format!("user:{id}");
+                        save_setting_value("theme", serde_json::Value::String(theme_id.clone()));
+                        let _ = cx.update_window(window_handle, |_view, window, cx| {
+                            let origin = window.mouse_position();
+                            if let Some(callback) = callback.borrow().as_ref() {
+                                callback(theme_id.clone(), origin, window, cx);
+                            }
+                        });
+                        weak.update(cx, |view, cx| {
+                            view.state.theme_id = theme_id;
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                    .detach();
+                })
+            },
+            on_theme_export: {
+                let weak = weak.clone();
+                Rc::new(move |id, _window, cx| {
+                    let handle = tasks::spawn_blocking(move || {
+                        crate::services::theme_import::export_dialog(&id)
                     });
+                    let weak = weak.clone();
+                    cx.spawn(async move |cx| {
+                        let _ = handle.await;
+                        weak.update(cx, |_view, cx| cx.notify()).ok();
+                    })
+                    .detach();
                 })
             },
             on_theme_delete: {
-                let entity = entity.clone();
-                let callback = self.on_theme_change.clone();
+                let weak = weak.clone();
+                let callback = on_theme_change;
                 Rc::new(move |id, origin, window, cx| {
                     if crate::services::theme::delete_theme(&id).is_err() {
                         return;
                     }
-                    let active_id = entity.read(cx).state.theme_id.clone();
+                    let active_id = weak
+                        .read_with(cx, |view, _| view.state.theme_id.clone())
+                        .unwrap_or_default();
                     let was_active = active_id == id
                         || id.strip_prefix("user:") == Some(active_id.as_str())
                         || active_id.strip_prefix("user:") == Some(id.as_str());
@@ -3735,19 +3812,20 @@ impl gpui::Render for SettingsView {
                         if let Some(callback) = callback.borrow().as_ref() {
                             callback("dark".to_string(), origin, window, cx);
                         }
-                        entity.update(cx, |view, cx| {
+                        weak.update(cx, |view, cx| {
                             view.state.theme_id = "dark".to_string();
                             cx.notify();
-                        });
+                        })
+                        .ok();
                     } else {
-                        entity.update(cx, |_view, cx| cx.notify());
+                        weak.update(cx, |_view, cx| cx.notify()).ok();
                     }
                 })
             },
             on_env_add: {
-                let entity = entity.clone();
+                let weak = weak.clone();
                 Rc::new(move |_window, cx| {
-                    entity.update(cx, |view, cx| {
+                    weak.update(cx, |view, cx| {
                         let id = view.state.env_next_id;
                         view.state.env_next_id += 1;
                         view.state
@@ -3759,56 +3837,61 @@ impl gpui::Render for SettingsView {
                         let (key, value) = make_env_row(cx, &tokens, &shared, id, "", "");
                         view.state.env_rows.push((id, key, value));
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 })
             },
             on_env_remove: {
-                let entity = entity.clone();
+                let weak = weak.clone();
                 Rc::new(move |id, _window, cx| {
-                    entity.update(cx, |view, cx| {
+                    weak.update(cx, |view, cx| {
                         view.state.env_vars.borrow_mut().remove(&id);
                         view.state.env_rows.retain(|(row_id, _, _)| *row_id != id);
                         view.state.persist_env_vars();
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 })
             },
             on_save: {
-                let entity = entity.clone();
+                let weak = weak.clone();
                 Rc::new(move |_window, cx| {
-                    entity.update(cx, |view, cx| {
+                    weak.update(cx, |view, cx| {
                         view.state.saving = true;
                         cx.notify();
-                    });
-                    let entity = entity.clone();
+                    })
+                    .ok();
+                    let weak = weak.clone();
                     cx.spawn(async move |cx| {
                         cx.background_executor()
                             .timer(Duration::from_millis(1000))
                             .await;
-                        entity.update(cx, |view, cx| {
+                        weak.update(cx, |view, cx| {
                             if view.state.saving {
                                 view.state.saving = false;
                                 cx.notify();
                             }
-                        });
+                        })
+                        .ok();
                     })
                     .detach();
                 })
             },
             on_jre_managed: {
-                let entity = entity.clone();
+                let weak = weak.clone();
                 Rc::new(move |version, managed, _window, cx| {
-                    entity.update(cx, |view, cx| {
+                    weak.update(cx, |view, cx| {
                         view.state.jre_managed.insert(version, managed);
                         save_setting_bool(&format!("jre{version}_managed"), managed);
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 })
             },
             on_jre_install: {
-                let entity = entity.clone();
+                let weak = weak.clone();
                 Rc::new(move |version, _window, cx| {
-                    entity.update(cx, |view, cx| {
+                    weak.update(cx, |view, cx| {
                         let Some(card) = view.state.jre_cards.get_mut(&version) else {
                             return;
                         };
@@ -3843,13 +3926,14 @@ impl gpui::Render for SettingsView {
                             .ok();
                         })
                         .detach();
-                    });
+                    })
+                    .ok();
                 })
             },
             on_jre_uninstall: {
-                let entity = entity.clone();
+                let weak = weak.clone();
                 Rc::new(move |version, _window, cx| {
-                    entity.update(cx, |view, cx| {
+                    weak.update(cx, |view, cx| {
                         let Some(card) = view.state.jre_cards.get_mut(&version) else {
                             return;
                         };
@@ -3874,23 +3958,22 @@ impl gpui::Render for SettingsView {
                             .ok();
                         })
                         .detach();
-                    });
+                    })
+                    .ok();
                 })
             },
             on_jre_detect: {
-                let entity = entity.clone();
+                let weak = weak.clone();
                 Rc::new(move |_window, cx| {
-                    entity.update(cx, |view, cx| {
-                        view.detect_jre_paths(cx);
-                    });
+                    weak.update(cx, |view, cx| view.detect_jre_paths(cx)).ok();
                 })
             },
             on_measure_section: {
-                let entity = entity.clone();
+                let weak = weak.clone();
                 Rc::new(move |index, height, window, cx| {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     window.defer(cx, move |_window, cx| {
-                        entity.update(cx, |view, cx| {
+                        weak.update(cx, |view, cx| {
                             let Some(slot) = view.state.section_heights.get_mut(index) else {
                                 return;
                             };
@@ -3898,13 +3981,14 @@ impl gpui::Render for SettingsView {
                                 *slot = height;
                                 cx.notify();
                             }
-                        });
+                        })
+                        .ok();
                     });
                 })
             },
             on_interface_scale: {
-                let entity = entity.clone();
-                let prefs = self.state.interface_prefs.clone();
+                let weak = weak.clone();
+                let prefs = interface_prefs.clone();
                 Rc::new(move |scale, window, cx| {
                     prefs.borrow_mut().scale = scale;
                     let snapshot = prefs.borrow().clone();
@@ -3912,34 +3996,36 @@ impl gpui::Render for SettingsView {
                     snapshot.save();
                     window.set_zoom_factor(scale as f32 / 100.0);
                     cx.refresh_windows();
-                    entity.update(cx, |view, cx| {
+                    weak.update(cx, |view, cx| {
                         view.state.font_select.update(cx, |select, cx| {
                             select.set_value(snapshot.font.clone(), cx);
                         });
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 })
             },
             on_interface_density: {
-                let entity = entity.clone();
-                let prefs = self.state.interface_prefs.clone();
+                let weak = weak.clone();
+                let prefs = interface_prefs.clone();
                 Rc::new(move |density, _window, cx| {
                     prefs.borrow_mut().density = density;
                     let snapshot = prefs.borrow().clone();
                     snapshot.apply_appearance();
                     snapshot.save();
                     cx.refresh_windows();
-                    entity.update(cx, |view, cx| {
+                    weak.update(cx, |view, cx| {
                         view.state.font_select.update(cx, |select, cx| {
                             select.set_value(snapshot.font.clone(), cx);
                         });
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 })
             },
             on_interface_reset: {
-                let entity = entity.clone();
-                let prefs = self.state.interface_prefs.clone();
+                let weak = weak.clone();
+                let prefs = interface_prefs;
                 Rc::new(move |window, cx| {
                     let snapshot = InterfacePreferences::default();
                     *prefs.borrow_mut() = snapshot.clone();
@@ -3947,20 +4033,21 @@ impl gpui::Render for SettingsView {
                     snapshot.save();
                     window.set_zoom_factor(1.0);
                     cx.refresh_windows();
-                    entity.update(cx, |view, cx| {
+                    weak.update(cx, |view, cx| {
                         view.state.font_select.update(cx, |select, cx| {
                             select.set_value(FONT_THEME, cx);
                         });
                         cx.notify();
-                    });
+                    })
+                    .ok();
                 })
             },
             storage: StorageHandlers {
                 on_copy: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |path, _window, cx| {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.clone()));
-                        entity.update(cx, |view, cx| {
+                        weak.update(cx, |view, cx| {
                             let storage = &mut view.state.storage;
                             storage.copy_token = storage.copy_token.wrapping_add(1);
                             let token = storage.copy_token;
@@ -3982,137 +4069,157 @@ impl gpui::Render for SettingsView {
                                 .ok();
                             })
                             .detach();
-                        });
+                        })
+                        .ok();
                     })
                 },
                 on_instances_pick: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |_window, cx| {
-                        entity.update(cx, |view, cx| view.pick_instances_dir(cx));
+                        weak.update(cx, |view, cx| view.pick_instances_dir(cx)).ok();
                     })
                 },
                 on_instances_reset: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |_window, cx| {
-                        entity.update(cx, |view, cx| {
+                        weak.update(cx, |view, cx| {
                             view.start_instances_move(InstancesMoveKind::Reset, cx);
-                        });
+                        })
+                        .ok();
                     })
                 },
                 on_instances_cancel: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |_window, cx| {
-                        entity.update(cx, |view, cx| {
+                        weak.update(cx, |view, cx| {
                             view.state.storage.instances_cancelling = true;
                             storage::cancel_instances_dir_change();
                             cx.notify();
-                        });
+                        })
+                        .ok();
                     })
                 },
                 on_shared_pick: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |_window, cx| {
-                        entity.update(cx, |view, cx| view.pick_shared_dir(cx));
+                        weak.update(cx, |view, cx| view.pick_shared_dir(cx)).ok();
                     })
                 },
                 on_shared_reset: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |_window, cx| {
-                        entity.update(cx, |view, cx| {
+                        weak.update(cx, |view, cx| {
                             view.run_shared_operation(SharedOp::Reset, cx);
-                        });
+                        })
+                        .ok();
                     })
                 },
                 on_shared_purge: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |_window, cx| {
-                        entity.update(cx, |view, cx| view.confirm_shared_purge(cx));
+                        weak.update(cx, |view, cx| view.confirm_shared_purge(cx))
+                            .ok();
                     })
                 },
                 on_cache_purge: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |_window, cx| {
-                        entity.update(cx, |view, cx| view.confirm_cache_purge(cx));
+                        weak.update(cx, |view, cx| view.confirm_cache_purge(cx))
+                            .ok();
                     })
                 },
             },
             options: OptionsHandlers {
                 on_new: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |_window, cx| {
-                        entity.update(cx, |view, cx| view.options_start_create(None, cx));
+                        weak.update(cx, |view, cx| view.options_start_create(None, cx))
+                            .ok();
                     })
                 },
                 on_preset: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |preset, _window, cx| {
-                        entity.update(cx, |view, cx| {
+                        weak.update(cx, |view, cx| {
                             view.options_start_create(Some(preset), cx);
-                        });
+                        })
+                        .ok();
                     })
                 },
                 on_import: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |_window, cx| {
-                        entity.update(cx, |view, cx| view.options_import(cx));
+                        weak.update(cx, |view, cx| view.options_import(cx)).ok();
                     })
                 },
                 on_edit: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |id, _window, cx| {
-                        entity.update(cx, |view, cx| view.options_start_edit(id, cx));
+                        weak.update(cx, |view, cx| view.options_start_edit(id, cx))
+                            .ok();
                     })
                 },
                 on_duplicate: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |id, _window, cx| {
-                        entity.update(cx, |view, cx| view.options_duplicate(id, cx));
+                        weak.update(cx, |view, cx| view.options_duplicate(id, cx))
+                            .ok();
                     })
                 },
                 on_delete: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |id, _window, cx| {
-                        entity.update(cx, |view, cx| view.options_delete_confirm(id, cx));
+                        weak.update(cx, |view, cx| view.options_delete_confirm(id, cx))
+                            .ok();
                     })
                 },
                 on_save: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |_window, cx| {
-                        entity.update(cx, |view, cx| view.options_save(cx));
+                        weak.update(cx, |view, cx| view.options_save(cx)).ok();
                     })
                 },
                 on_cancel: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |_window, cx| {
-                        entity.update(cx, |view, cx| view.options_cancel(cx));
+                        weak.update(cx, |view, cx| view.options_cancel(cx)).ok();
                     })
                 },
                 on_mode: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |mode, _window, cx| {
-                        entity.update(cx, |view, cx| view.options_set_mode(mode, cx));
+                        weak.update(cx, |view, cx| view.options_set_mode(mode, cx))
+                            .ok();
                     })
                 },
                 on_set: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |key, value, _window, cx| {
-                        entity.update(cx, |view, cx| view.options_set_option(key, value, cx));
+                        weak.update(cx, |view, cx| view.options_set_option(key, value, cx))
+                            .ok();
                     })
                 },
                 on_reset: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |key, _window, cx| {
-                        entity.update(cx, |view, cx| view.options_reset_option(key, cx));
+                        weak.update(cx, |view, cx| view.options_reset_option(key, cx))
+                            .ok();
                     })
                 },
                 on_clear_search: {
-                    let entity = entity.clone();
+                    let weak = weak.clone();
                     Rc::new(move |_window, cx| {
-                        entity.update(cx, |view, cx| view.options_clear_search(cx));
+                        weak.update(cx, |view, cx| view.options_clear_search(cx))
+                            .ok();
                     })
                 },
             },
-        };
-        render(&self.tokens, &self.state, &handlers, &self.version)
+        }
+    }
+}
+
+impl gpui::Render for SettingsView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        render(&self.tokens, &self.state, &self.handlers, &self.version)
     }
 }
