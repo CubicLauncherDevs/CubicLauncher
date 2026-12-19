@@ -811,11 +811,7 @@ impl CubicApp {
             self.market.icon_requests.insert(url.clone());
         }
         let handle = crate::services::tasks::spawn(async move {
-            futures::future::join_all(pending.into_iter().map(|url| async move {
-                let image = crate::services::modpack_icons::fetch_image(&url).await;
-                (url, image)
-            }))
-            .await
+            crate::services::modpack_icons::fetch_images(pending).await
         });
         cx.spawn(async move |this, cx| {
             let fetched = handle.await.unwrap_or_default();
@@ -827,6 +823,13 @@ impl CubicApp {
                 for (url, image) in fetched {
                     app.market.icon_requests.remove(&url);
                     if let Some(image) = image {
+                        // Cap: la grilla crece por páginas y sin límite retenía todos los iconos vistos.
+                        if !app.market.icons.contains_key(&url)
+                            && app.market.icons.len() >= 64
+                            && let Some(oldest) = app.market.icons.keys().next().cloned()
+                        {
+                            app.market.icons.remove(&oldest);
+                        }
                         app.market.icons.insert(url, image);
                         changed = true;
                     }
@@ -861,11 +864,7 @@ impl CubicApp {
         }
         let key = self.market.key.clone();
         let handle = crate::services::tasks::spawn(async move {
-            futures::future::join_all(urls.into_iter().map(|url| async move {
-                let image = crate::services::modpack_icons::fetch_image(&url).await;
-                (url, image)
-            }))
-            .await
+            crate::services::modpack_icons::fetch_images(urls).await
         });
         cx.spawn(async move |this, cx| {
             let fetched = handle.await.unwrap_or_default();

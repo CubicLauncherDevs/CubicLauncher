@@ -8,11 +8,14 @@ use image::AnimationDecoder;
 use sha1::{Digest, Sha1};
 
 const USER_AGENT: &str = "CubicLauncher/27.0.1";
-const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PACK_ICON_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PACK_ICON_DIMENSION: u32 = 8192;
 const PACK_ICON_DIMENSION: u32 = 256;
-const MAX_CACHED_IMAGES: usize = 128;
+const MAX_CACHED_IMAGES: usize = 32;
+// Los iconos se muestran a <=112px y las imágenes de README a <=600px; decodificar
+// a resolución completa (p. ej. 2000x2000 = 16MB por imagen) era el pico al abrir modales.
+const MAX_DECODE_DIMENSION: u32 = 512;
 
 static IMAGE_CACHE: LazyLock<Mutex<HashMap<String, Arc<RenderImage>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -48,6 +51,24 @@ fn swap_red_blue(frame: &mut image::Frame) {
     }
 }
 
+fn fit_frame(frame: image::Frame) -> image::Frame {
+    let (width, height) = frame.buffer().dimensions();
+    let longest = width.max(height);
+    if longest <= MAX_DECODE_DIMENSION || frame.left() != 0 || frame.top() != 0 {
+        return frame;
+    }
+    let scale = MAX_DECODE_DIMENSION as f32 / longest as f32;
+    let target_width = ((width as f32 * scale).round() as u32).max(1);
+    let target_height = ((height as f32 * scale).round() as u32).max(1);
+    let resized = image::imageops::resize(
+        frame.buffer(),
+        target_width,
+        target_height,
+        image::imageops::FilterType::Triangle,
+    );
+    image::Frame::from_parts(resized, 0, 0, frame.delay())
+}
+
 fn decode_image(bytes: &[u8]) -> Option<Vec<image::Frame>> {
     let format = image::guess_format(bytes).ok()?;
     match format {
@@ -58,7 +79,7 @@ fn decode_image(bytes: &[u8]) -> Option<Vec<image::Frame>> {
                 .filter_map(Result::ok)
                 .map(|mut frame| {
                     swap_red_blue(&mut frame);
-                    frame
+                    fit_frame(frame)
                 })
                 .collect();
             if frames.is_empty() {
@@ -87,7 +108,7 @@ fn decode_image(bytes: &[u8]) -> Option<Vec<image::Frame>> {
             for pixel in decoded.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
-            Some(vec![image::Frame::new(decoded)])
+            Some(vec![fit_frame(image::Frame::new(decoded))])
         }
         _ => {
             let mut decoded = image::load_from_memory_with_format(bytes, format)
@@ -96,7 +117,7 @@ fn decode_image(bytes: &[u8]) -> Option<Vec<image::Frame>> {
             for pixel in decoded.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
-            Some(vec![image::Frame::new(decoded)])
+            Some(vec![fit_frame(image::Frame::new(decoded))])
         }
     }
 }
@@ -130,6 +151,21 @@ pub async fn fetch_image(url: &str) -> Option<Arc<RenderImage>> {
     let image = Arc::new(RenderImage::new(frames));
     cache_image(url.to_string(), image.clone());
     Some(image)
+}
+
+/// Descarga en grupos chicos: lanzar todas las URLs a la vez (página completa de
+/// iconos o README) dispara el pico de red y de memoria al abrir el modal.
+pub async fn fetch_images(urls: Vec<String>) -> Vec<(String, Option<Arc<RenderImage>>)> {
+    let mut out = Vec::with_capacity(urls.len());
+    for chunk in urls.chunks(4) {
+        let fetched = futures::future::join_all(chunk.iter().cloned().map(|url| async move {
+            let image = fetch_image(&url).await;
+            (url, image)
+        }))
+        .await;
+        out.extend(fetched);
+    }
+    out
 }
 
 pub async fn download_instance_icon(url: &str, instance_dir: &Path) -> Option<String> {

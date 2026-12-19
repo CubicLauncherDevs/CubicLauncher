@@ -30,6 +30,39 @@ use crate::views::worlds::WorldsView;
 
 const THEME_RIPPLE_MS: u64 = 500;
 
+// El reveal dura 500ms: una captura a resolución completa (1920x1080 ≈ 8MB)
+// sobra para tapar el fondo mientras expande el círculo.
+const MAX_SCREENSHOT_DIMENSION: u32 = 1024;
+
+fn downscale_screenshot(image: gpui::RenderImage) -> gpui::RenderImage {
+    if image.frame_count() != 1 {
+        return image;
+    }
+    let size = image.size(0);
+    let width = size.width.0.max(0) as u32;
+    let height = size.height.0.max(0) as u32;
+    let longest = width.max(height);
+    if longest <= MAX_SCREENSHOT_DIMENSION || width == 0 || height == 0 {
+        return image;
+    }
+    let Some(bytes) = image.as_bytes(0) else {
+        return image;
+    };
+    let Some(source) = image::RgbaImage::from_raw(width, height, bytes.to_vec()) else {
+        return image;
+    };
+    let scale = MAX_SCREENSHOT_DIMENSION as f32 / longest as f32;
+    let target_width = ((width as f32 * scale).round() as u32).max(1);
+    let target_height = ((height as f32 * scale).round() as u32).max(1);
+    let resized = image::imageops::resize(
+        &source,
+        target_width,
+        target_height,
+        image::imageops::FilterType::Triangle,
+    );
+    gpui::RenderImage::from_bgra(target_width, target_height, resized.into_raw()).unwrap_or(image)
+}
+
 pub(super) struct ThemeRipple {
     pub origin: gpui::Point<gpui::Pixels>,
     pub screenshot: Option<Arc<gpui::RenderImage>>,
@@ -237,7 +270,9 @@ impl CubicApp {
         self.theme_generation = self.theme_generation.wrapping_add(1);
         let token = self.theme_generation;
         if let Some(origin) = origin {
-            let screenshot = window.and_then(|window| window.capture_scene().ok().map(Arc::new));
+            let screenshot = window
+                .and_then(|window| window.capture_scene().ok())
+                .map(|image| Arc::new(downscale_screenshot(image)));
             self.theme_ripple_id = self.theme_ripple_id.wrapping_add(1);
             let ripple_id = self.theme_ripple_id;
             self.theme_ripple = Some(ThemeRipple {
@@ -270,6 +305,10 @@ impl CubicApp {
             self.background_image = cached.background;
             self.background_revision = self.background_revision.wrapping_add(1);
             crate::services::theme::ensure_theme_fonts(cx);
+            tracing::info!(
+                "memoria tras aplicar theme {id}: {}MB",
+                crate::services::system::process_memory_mb()
+            );
             self.refresh_appearance(cx);
             return;
         }
@@ -295,6 +334,10 @@ impl CubicApp {
                     app.background_image = prepared.background;
                     app.background_revision = app.background_revision.wrapping_add(1);
                     crate::services::theme::ensure_theme_fonts(cx);
+                    tracing::info!(
+                        "memoria tras aplicar theme: {}MB",
+                        crate::services::system::process_memory_mb()
+                    );
                     app.refresh_appearance(cx);
                 }
             })

@@ -330,8 +330,8 @@ impl CubicApp {
             editor.loader = loader;
             editor.mc_version = mc_version;
             editor.loader_version = loader_version;
-            editor.mc_versions.clear();
-            editor.loader_versions.clear();
+            editor.mc_versions = Vec::new();
+            editor.loader_versions = Vec::new();
             editor.mc_versions_loading = true;
             editor.loader_versions_loading = false;
             editor.versions_error = None;
@@ -350,7 +350,7 @@ impl CubicApp {
             editor.options_show_save_form = false;
             editor.options_new_name_value.clear();
             editor.options_gen = options_gen;
-            editor.profiles.clear();
+            editor.profiles = Vec::new();
             editor.jar_config = None;
             editor.jar_loading = true;
             editor.jar_working = false;
@@ -439,6 +439,24 @@ impl CubicApp {
             return;
         }
         self.instance_drawer.close_drawer();
+        // Soltar listas y config cargada: clear() conserva la capacidad y el
+        // drawer cerrado retenía decenas de MB entre aperturas.
+        let editor = &mut self.instance_editor;
+        editor.versions_gen = editor.versions_gen.wrapping_add(1);
+        editor.loader_versions_gen = editor.loader_versions_gen.wrapping_add(1);
+        editor.jar_gen = editor.jar_gen.wrapping_add(1);
+        editor.options_gen = editor.options_gen.wrapping_add(1);
+        editor.mc_versions_loading = false;
+        editor.loader_versions_loading = false;
+        editor.jar_loading = false;
+        let _ = std::mem::take(&mut editor.mc_versions);
+        let _ = std::mem::take(&mut editor.loader_versions);
+        let _ = std::mem::take(&mut editor.profiles);
+        editor.jar_config = None;
+        tracing::info!(
+            "memoria tras cerrar editor instancia: {}MB",
+            crate::services::system::process_memory_mb()
+        );
         self.animate_instance_drawer(cx);
         cx.notify();
     }
@@ -456,8 +474,8 @@ impl CubicApp {
             editor.mc_versions_loading = true;
             editor.loader_versions_loading = false;
             editor.versions_error = None;
-            editor.mc_versions.clear();
-            editor.loader_versions.clear();
+            editor.mc_versions = Vec::new();
+            editor.loader_versions = Vec::new();
         }
         let loader = self.instance_editor.loader.clone();
         let show_snapshots = self.instance_editor.show_snapshots;

@@ -161,13 +161,25 @@ impl CubicApp {
         self.modrinth_request_id = self.modrinth_request_id.wrapping_add(1);
         self.curseforge_request_id = self.curseforge_request_id.wrapping_add(1);
         self.modrinth_results.clear();
+        self.modrinth_results.shrink_to_fit();
         self.curseforge_results.clear();
+        self.curseforge_results.shrink_to_fit();
         self.modrinth_versions.clear();
         self.curseforge_versions.clear();
+        self.curseforge_description = None;
+        self.curseforge_selected_project = None;
         self.modrinth_readme = None;
         self.modrinth_readme_loading = false;
-        self.modrinth_readme_images.clear();
+        // take, no clear: soltar también los buckets del HashMap.
+        let _ = std::mem::take(&mut self.modrinth_readme_images);
+        let _ = std::mem::take(&mut self.curseforge_description_images);
+        // Sin esto la caché global retiene los Arc y cerrar el modal no desalojá nada.
+        crate::services::modpack_icons::clear_memory_cache();
         self.reset_pack_custom_name(cx);
+        tracing::info!(
+            "memoria tras cerrar modal crear: {}MB",
+            crate::services::system::process_memory_mb()
+        );
         cx.notify();
     }
 
@@ -228,6 +240,7 @@ impl CubicApp {
         self.modrinth_selected_version = None;
         self.modrinth_readme = None;
         self.modrinth_readme_loading = false;
+        let _ = std::mem::take(&mut self.modrinth_readme_images);
         self.modrinth_versions_loading = false;
         self.modrinth_error = None;
         self.modrinth_version_select.update(cx, |select, cx| {
@@ -321,11 +334,7 @@ impl CubicApp {
             return;
         }
         let handle = crate::services::tasks::spawn(async move {
-            let results = futures::future::join_all(urls.into_iter().map(|url| async move {
-                let image = crate::services::modpack_icons::fetch_image(&url).await;
-                (url, image)
-            }))
-            .await;
+            let results = crate::services::modpack_icons::fetch_images(urls).await;
             let mut map = HashMap::new();
             for (url, image) in results {
                 if let Some(image) = image {
@@ -455,11 +464,7 @@ impl CubicApp {
                 return;
             }
             let images = crate::services::tasks::spawn(async move {
-                let fetched = futures::future::join_all(urls.into_iter().map(|url| async move {
-                    let image = crate::services::modpack_icons::fetch_image(&url).await;
-                    (url, image)
-                }))
-                .await;
+                let fetched = crate::services::modpack_icons::fetch_images(urls).await;
                 let mut map = HashMap::new();
                 for (url, image) in fetched {
                     if let Some(image) = image {
@@ -852,11 +857,7 @@ impl CubicApp {
             return;
         }
         let handle = crate::services::tasks::spawn(async move {
-            let results = futures::future::join_all(urls.into_iter().map(|url| async move {
-                let image = crate::services::modpack_icons::fetch_image(&url).await;
-                (url, image)
-            }))
-            .await;
+            let results = crate::services::modpack_icons::fetch_images(urls).await;
             let mut map = HashMap::new();
             for (url, image) in results {
                 if let Some(image) = image {
@@ -899,6 +900,7 @@ impl CubicApp {
         self.curseforge_selected_version = None;
         self.curseforge_description = None;
         self.curseforge_description_loading = false;
+        let _ = std::mem::take(&mut self.curseforge_description_images);
         self.curseforge_version_select.update(cx, |select, cx| {
             select.set_options(Vec::new(), cx);
             select.set_value("", cx);
@@ -1001,11 +1003,7 @@ impl CubicApp {
                 return;
             }
             let images = crate::services::tasks::spawn(async move {
-                let fetched = futures::future::join_all(urls.into_iter().map(|url| async move {
-                    let image = crate::services::modpack_icons::fetch_image(&url).await;
-                    (url, image)
-                }))
-                .await;
+                let fetched = crate::services::modpack_icons::fetch_images(urls).await;
                 let mut map = HashMap::new();
                 for (url, image) in fetched {
                     if let Some(image) = image {
@@ -1612,8 +1610,6 @@ impl CubicApp {
             .map(|candidate| candidate.suggested_name.clone())
             .collect();
         let suggestions = suggest_migration_names(&names, &existing, "Importada");
-        let tokens = self.tokens;
-        let weak = cx.entity().downgrade();
         self.migration_rows.clear();
         self.migration_name_inputs.clear();
         for (candidate, suggested) in candidates.into_iter().zip(suggestions) {
@@ -1625,6 +1621,7 @@ impl CubicApp {
                 ),
                 None => (None, None, None),
             };
+            let selected = candidate.error.is_none() && candidate.version.is_some();
             let row = MigrationRow {
                 id: candidate.id.clone(),
                 name: candidate.name,
@@ -1632,58 +1629,71 @@ impl CubicApp {
                 loader,
                 loader_version,
                 source: candidate.source.to_string_lossy().into_owned(),
-                selected: candidate.error.is_none() && candidate.version.is_some(),
+                selected,
                 target_name: suggested.clone(),
                 error: candidate.error,
                 reinstalls_components: candidate.reinstalls_components,
                 shared_directory: candidate.shared_directory,
             };
             let row_id = row.id.clone();
-            let input_id = row_id.clone();
-            let change_id = row_id.clone();
-            let weak = weak.clone();
-            let input = cx.new(|cx| {
-                TextInput::new(
-                    cx,
-                    tokens,
-                    format!("migration-name-{input_id}"),
-                    "",
-                    suggested,
-                )
-                .dense()
-                .on_change(move |value, _window, app| {
-                    let truncated: String = value
-                        .chars()
-                        .take(crate::services::instances::MAX_INSTANCE_NAME_LEN)
-                        .collect();
-                    if let Some(entity) = weak.upgrade() {
-                        entity.update(app, |app, cx| {
-                            let input_handle = app.migration_name_inputs.get(&change_id).cloned();
-                            let needs_update = input_handle
-                                .as_ref()
-                                .is_some_and(|input| input.read(cx).value() != truncated.as_str());
-                            if let Some(row) = app
-                                .migration_rows
-                                .iter_mut()
-                                .find(|row| row.id == change_id)
-                            {
-                                row.target_name = truncated.clone();
-                            }
-                            if needs_update && let Some(input_handle) = input_handle {
-                                cx.defer(move |cx| {
-                                    input_handle
-                                        .update(cx, |input, cx| input.set_value(truncated, cx));
-                                });
-                            }
-                            cx.notify();
-                        });
-                    }
-                })
-            });
-            self.migration_name_inputs.insert(row_id, input);
+            // Input solo para filas seleccionadas: una Entity por candidato escaneado,
+            // sin importar cuántas se importen, era memoria retenida sin uso visible.
+            if selected {
+                let input = self.migration_name_input(cx, &row_id, &suggested);
+                self.migration_name_inputs.insert(row_id, input);
+            }
             self.migration_rows.push(row);
         }
         cx.notify();
+    }
+
+    fn migration_name_input(
+        &self,
+        cx: &mut Context<Self>,
+        row_id: &str,
+        suggested: &str,
+    ) -> gpui::Entity<TextInput> {
+        let tokens = self.tokens;
+        let weak = cx.entity().downgrade();
+        let input_id = row_id.to_string();
+        let change_id = row_id.to_string();
+        cx.new(|cx| {
+            TextInput::new(
+                cx,
+                tokens,
+                format!("migration-name-{input_id}"),
+                "",
+                suggested.to_string(),
+            )
+            .dense()
+            .on_change(move |value, _window, app| {
+                let truncated: String = value
+                    .chars()
+                    .take(crate::services::instances::MAX_INSTANCE_NAME_LEN)
+                    .collect();
+                if let Some(entity) = weak.upgrade() {
+                    entity.update(app, |app, cx| {
+                        let input_handle = app.migration_name_inputs.get(&change_id).cloned();
+                        let needs_update = input_handle
+                            .as_ref()
+                            .is_some_and(|input| input.read(cx).value() != truncated.as_str());
+                        if let Some(row) = app
+                            .migration_rows
+                            .iter_mut()
+                            .find(|row| row.id == change_id)
+                        {
+                            row.target_name = truncated.clone();
+                        }
+                        if needs_update && let Some(input_handle) = input_handle {
+                            cx.defer(move |cx| {
+                                input_handle.update(cx, |input, cx| input.set_value(truncated, cx));
+                            });
+                        }
+                        cx.notify();
+                    });
+                }
+            })
+        })
     }
 
     pub(super) fn select_migration_provider(&mut self, provider: String, cx: &mut Context<Self>) {
@@ -1771,13 +1781,25 @@ impl CubicApp {
         if self.migration_scanning || self.migration_importing || self.migration_token.is_empty() {
             return;
         }
-        if let Some(row) = self.migration_rows.iter_mut().find(|row| row.id == id) {
+        let (now_selected, target_name) = {
+            let Some(row) = self.migration_rows.iter_mut().find(|row| row.id == id) else {
+                return;
+            };
             if !row.is_selectable() {
                 return;
             }
             row.selected = !row.selected;
-            cx.notify();
+            (row.selected, row.target_name.clone())
+        };
+        if now_selected {
+            if !self.migration_name_inputs.contains_key(&id) {
+                let input = self.migration_name_input(cx, &id, &target_name);
+                self.migration_name_inputs.insert(id, input);
+            }
+        } else {
+            self.migration_name_inputs.remove(&id);
         }
+        cx.notify();
     }
 
     pub(super) fn toggle_all_migration_rows(&mut self, cx: &mut Context<Self>) {
@@ -1788,8 +1810,23 @@ impl CubicApp {
             .migration_rows
             .iter()
             .all(|row| !row.is_selectable() || row.selected);
+        let turning_on = !all_selected;
         for row in &mut self.migration_rows {
-            row.selected = !all_selected && row.is_selectable();
+            row.selected = turning_on && row.is_selectable();
+        }
+        if turning_on {
+            let missing: Vec<(String, String)> = self
+                .migration_rows
+                .iter()
+                .filter(|row| row.selected && !self.migration_name_inputs.contains_key(&row.id))
+                .map(|row| (row.id.clone(), row.target_name.clone()))
+                .collect();
+            for (id, target_name) in missing {
+                let input = self.migration_name_input(cx, &id, &target_name);
+                self.migration_name_inputs.insert(id, input);
+            }
+        } else {
+            let _ = std::mem::take(&mut self.migration_name_inputs);
         }
         cx.notify();
     }

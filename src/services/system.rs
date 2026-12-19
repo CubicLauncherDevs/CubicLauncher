@@ -17,6 +17,14 @@ fn calculate_recommended_gb(total_gb: u32) -> u32 {
     }
 }
 
+pub fn process_memory_mb() -> u64 {
+    let system = System::new_all();
+    system
+        .process(sysinfo::Pid::from_u32(std::process::id()))
+        .map(|process| process.memory() / 1024 / 1024)
+        .unwrap_or(0)
+}
+
 pub fn recommended_ram() -> RecommendedRam {
     let system = System::new_with_specifics(
         RefreshKind::new().with_memory(MemoryRefreshKind::new().with_ram()),

@@ -15,10 +15,18 @@ static STATIC_DIR: OnceLock<PathBuf> = OnceLock::new();
 static THEME_LIST: LazyLock<Mutex<Option<Arc<Vec<ThemeInfo>>>>> =
     LazyLock::new(|| Mutex::new(None));
 type BackgroundCacheKey = (PathBuf, u32, u32);
+// Solo el fondo activo y los últimos pocos: cada entrada es una imagen ya
+// procesada (resize/blur), y los themes cambian de a uno por vez.
+const MAX_BACKGROUND_CACHE: usize = 4;
+const MAX_USER_PREPARED_THEMES: usize = 3;
+const MAX_ICON_CACHE: usize = 32;
 static BACKGROUND_CACHE: LazyLock<Mutex<HashMap<BackgroundCacheKey, Option<Arc<RenderImage>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static BACKGROUND_ORDER: LazyLock<Mutex<Vec<BackgroundCacheKey>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
 static PREPARED_THEMES: LazyLock<Mutex<HashMap<String, PreparedTheme>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static PREPARED_ORDER: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 static ICON_CACHE: LazyLock<Mutex<HashMap<PathBuf, SvgOverride>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static LOADED_FONTS: LazyLock<Mutex<HashSet<PathBuf>>> =
@@ -81,6 +89,14 @@ pub fn invalidate_themes() {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .retain(|(path, _, _), _| !path.starts_with(&root));
+    BACKGROUND_ORDER
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .retain(|(path, _, _)| !path.starts_with(&root));
+    PREPARED_ORDER
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .retain(|id| BUILTIN_THEMES.contains(&id.as_str()));
     ICON_CACHE
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -231,6 +247,16 @@ pub fn list_themes() -> Arc<Vec<ThemeInfo>> {
     themes
 }
 
+fn touch_background(key: &BackgroundCacheKey) {
+    let mut order = BACKGROUND_ORDER
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(pos) = order.iter().position(|candidate| candidate == key) {
+        let key = order.remove(pos);
+        order.push(key);
+    }
+}
+
 fn cached_background(path: &Path, blur: f32, brightness: f32) -> Option<Arc<RenderImage>> {
     let key = (
         path.to_path_buf(),
@@ -242,14 +268,35 @@ fn cached_background(path: &Path, blur: f32, brightness: f32) -> Option<Arc<Rend
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if let Some(cached) = cache.get(&key) {
-            return cached.clone();
+            let loaded = cached.clone();
+            drop(cache);
+            touch_background(&key);
+            return loaded;
         }
     }
     let loaded = crate::assets::load_background(path, blur, brightness);
-    BACKGROUND_CACHE
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .insert(key, loaded.clone());
+    {
+        let mut cache = BACKGROUND_CACHE
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        cache.insert(key.clone(), loaded.clone());
+    }
+    {
+        let mut order = BACKGROUND_ORDER
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(pos) = order.iter().position(|candidate| candidate == &key) {
+            order.remove(pos);
+        }
+        order.push(key.clone());
+        let mut cache = BACKGROUND_CACHE
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        while order.len() > MAX_BACKGROUND_CACHE {
+            let oldest = order.remove(0);
+            cache.remove(&oldest);
+        }
+    }
     loaded
 }
 
@@ -260,12 +307,51 @@ pub fn snapshot_for(id: &str) -> Option<ThemeSnapshot> {
         .map(|theme| (*theme.snapshot).clone())
 }
 
+fn touch_prepared(id: &str) {
+    let mut order = PREPARED_ORDER
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(pos) = order.iter().position(|candidate| candidate == id) {
+        let id = order.remove(pos);
+        order.push(id);
+    }
+}
+
+fn trim_prepared_themes(keep_id: &str) {
+    let mut order = PREPARED_ORDER
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let mut cache = PREPARED_THEMES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    loop {
+        let user_count = cache
+            .keys()
+            .filter(|id| !BUILTIN_THEMES.contains(&id.as_str()))
+            .count();
+        if user_count <= MAX_USER_PREPARED_THEMES {
+            return;
+        }
+        let Some(pos) = order.iter().position(|candidate| {
+            candidate != keep_id && !BUILTIN_THEMES.contains(&candidate.as_str())
+        }) else {
+            return;
+        };
+        let evicted = order.remove(pos);
+        cache.remove(&evicted);
+    }
+}
+
 pub fn cached_theme(id: &str) -> Option<PreparedTheme> {
-    PREPARED_THEMES
+    let cached = PREPARED_THEMES
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .get(id)
-        .cloned()
+        .cloned();
+    if cached.is_some() {
+        touch_prepared(id);
+    }
+    cached
 }
 
 pub fn warm_cache() {
@@ -304,6 +390,16 @@ pub fn prepare_theme(id: &str) -> Option<PreparedTheme> {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .insert(id.to_string(), prepared.clone());
+    {
+        let mut order = PREPARED_ORDER
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(pos) = order.iter().position(|candidate| candidate == id) {
+            order.remove(pos);
+        }
+        order.push(id.to_string());
+    }
+    trim_prepared_themes(id);
     Some(prepared)
 }
 
@@ -370,10 +466,16 @@ fn load_icon_file(path: &Path) -> Option<SvgOverride> {
         }
         _ => return None,
     };
-    ICON_CACHE
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .insert(path.to_path_buf(), resolved.clone());
+    {
+        let mut cache = ICON_CACHE.lock().unwrap_or_else(|error| error.into_inner());
+        if !cache.contains_key(path)
+            && cache.len() >= MAX_ICON_CACHE
+            && let Some(oldest) = cache.keys().next().cloned()
+        {
+            cache.remove(&oldest);
+        }
+        cache.insert(path.to_path_buf(), resolved.clone());
+    }
     Some(resolved)
 }
 
