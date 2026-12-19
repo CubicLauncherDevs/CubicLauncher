@@ -728,7 +728,7 @@ impl Render for Select {
                 },
             ));
 
-        let mut container = container.child(trigger);
+        let container = container.child(trigger);
 
         if self.menu_mounted {
             let closing = self.menu_closing;
