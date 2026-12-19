@@ -22,6 +22,7 @@ SetCompressor /SOLID lzma
 !define MUI_ICON "${ROOT}\assets\app-icons\icon.ico"
 !define MUI_UNICON "${ROOT}\assets\app-icons\icon.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${ROOT}\assets\windows\installer-sidebar.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "${ROOT}\assets\windows\installer-sidebar.bmp"
 !define MUI_HEADERIMAGE
 !define MUI_HEADERIMAGE_BITMAP "${ROOT}\assets\windows\installer-header.bmp"
 !define MUI_ABORTWARNING
@@ -48,21 +49,19 @@ Section "CubicLauncher" SEC_MAIN
   done_tauri:
 
   nsExec::ExecToLog 'taskkill /F /IM ${PRODUCT_EXE}'
-  nsExec::ExecToLog 'taskkill /F /IM cubic-ui.exe'
 
   SetOutPath "$INSTDIR"
-  File "${ROOT}\target\release\cubic-ui.exe"
-  Rename "$INSTDIR\cubic-ui.exe" "$INSTDIR\${PRODUCT_EXE}"
+  File "${ROOT}\target\release\cubiclauncher.exe"
 
-  SetOutPath "$INSTDIR\resources\icons"
+  SetOutPath "$INSTDIR\resources\assets\icons"
   File /r "${ROOT}\assets\icons\*.*"
-  SetOutPath "$INSTDIR\resources\images"
+  SetOutPath "$INSTDIR\resources\assets\images"
   File /r "${ROOT}\assets\images\*.*"
-  SetOutPath "$INSTDIR\resources\themes"
+  SetOutPath "$INSTDIR\resources\assets\themes"
   File /r "${ROOT}\assets\themes\*.*"
-  SetOutPath "$INSTDIR\resources\fonts"
+  SetOutPath "$INSTDIR\resources\assets\fonts"
   File /r "${ROOT}\assets\fonts\*.*"
-  SetOutPath "$INSTDIR\resources\i18n"
+  SetOutPath "$INSTDIR\resources\assets\i18n"
   File /r "${ROOT}\assets\i18n\*.*"
 
   CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"

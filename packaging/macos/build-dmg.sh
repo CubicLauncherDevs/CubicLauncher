@@ -10,7 +10,7 @@ app="$root/dist/macos/CubicLauncher.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
-cp "${BINARY:-target/release/cubic-ui}" "$app/Contents/MacOS/cubiclauncher"
+cp "${BINARY:-target/release/cubiclauncher}" "$app/Contents/MacOS/cubiclauncher"
 chmod +x "$app/Contents/MacOS/cubiclauncher"
 
 cp -R assets "$app/Contents/Resources/assets"

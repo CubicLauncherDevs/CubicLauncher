@@ -1,6 +1,11 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 use std::path::PathBuf;
 
-use cubic_ui::{app, assets};
+use cubiclauncher::{app, assets};
 
 fn assets_dir() -> PathBuf {
     if let Some(path) = std::env::var_os("CUBIC_ASSETS_DIR") {

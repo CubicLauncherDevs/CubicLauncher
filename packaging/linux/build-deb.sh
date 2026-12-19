@@ -20,7 +20,7 @@ mkdir -p "$stage/usr/share/icons/hicolor/256x256/apps"
 mkdir -p "$stage/usr/share/icons/hicolor/512x512/apps"
 mkdir -p "$stage/usr/share/licenses/cubiclauncher"
 
-install -m755 target/release/cubic-ui "$stage/usr/bin/cubiclauncher"
+install -m755 target/release/cubiclauncher "$stage/usr/bin/cubiclauncher"
 cp -R assets "$stage/usr/share/cubiclauncher/assets"
 install -m644 packaging/linux/cubiclauncher.desktop "$stage/usr/share/applications/cubiclauncher.desktop"
 install -m644 assets/app-icons/32x32.png "$stage/usr/share/icons/hicolor/32x32/apps/cubiclauncher.png"

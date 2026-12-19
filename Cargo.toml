@@ -1,16 +1,19 @@
 [package]
-name = "cubic-ui"
+name = "cubiclauncher"
 version = "40.0.0-beta.1"
 edition = "2024"
 license = "GPL-3.0-only"
 
 [lib]
-name = "cubic_ui"
+name = "cubiclauncher"
 path = "src/lib.rs"
 
 [[bin]]
-name = "cubic-ui"
+name = "cubiclauncher"
 path = "src/main.rs"
+
+[build-dependencies]
+embed-resource = "3"
 
 [dependencies]
 gpui = "0.3.0"
@@ -87,4 +90,6 @@ opt-level = 3
 gpui-macros = { path = "crates/vendor/gpui-macros" }
 gpui = { path = "crates/vendor/gpui" }
 gpui_platform_linux = { path = "crates/vendor/gpui_platform_linux" }
+gpui_platform_windows = { path = "crates/vendor/gpui_platform_windows" }
+gpui_renderer_d3d11 = { path = "crates/vendor/gpui_renderer_d3d11" }
 gpui_renderer_wgpu = { path = "crates/vendor/gpui_renderer_wgpu" }

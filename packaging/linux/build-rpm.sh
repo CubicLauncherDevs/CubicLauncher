@@ -32,7 +32,7 @@ mkdir -p %{buildroot}/usr/share/icons/hicolor/256x256/apps
 mkdir -p %{buildroot}/usr/share/icons/hicolor/512x512/apps
 mkdir -p %{buildroot}/usr/share/licenses/cubiclauncher
 
-install -m755 ${root}/target/release/cubic-ui %{buildroot}/usr/bin/cubiclauncher
+install -m755 ${root}/target/release/cubiclauncher %{buildroot}/usr/bin/cubiclauncher
 cp -R ${root}/assets %{buildroot}/usr/share/cubiclauncher/assets
 rm -rf %{buildroot}/usr/share/cubiclauncher/assets/windows \\
        %{buildroot}/usr/share/cubiclauncher/assets/macos \\

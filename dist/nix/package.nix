@@ -39,7 +39,7 @@ rustPlatform.buildRustPackage rec {
   # Actualizar con el hash que informe `nix build` al cambiar Cargo.lock.
   cargoHash = "sha256-hnYWg5f3W0k8fqpOHQuSZIOZmW6/g+W+gvh4GbPd3Zc=";
 
-  cargoBuildFlags = [ "--package" "cubic-ui" "--bin" "cubic-ui" ];
+  cargoBuildFlags = [ "--package" "cubiclauncher" "--bin" "cubiclauncher" ];
   doCheck = false;
 
   nativeBuildInputs = [
@@ -96,7 +96,7 @@ rustPlatform.buildRustPackage rec {
     runHook preInstall
 
     mkdir -p "$out/bin" "$out/share/cubiclauncher/assets"
-    install -Dm755 target/release/cubic-ui "$out/bin/cubiclauncher"
+    install -Dm755 target/release/cubiclauncher "$out/bin/cubiclauncher"
     cp -R assets "$out/share/cubiclauncher/assets"
     rm -rf "$out/share/cubiclauncher/assets/windows" \
            "$out/share/cubiclauncher/assets/macos" \

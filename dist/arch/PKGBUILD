@@ -36,13 +36,13 @@ pkgver() {
 
 build() {
   cd "$srcdir/CubicLauncher"
-  cargo build --release --locked -p cubic-ui
+  cargo build --release --locked -p cubiclauncher
 }
 
 package() {
   cd "$srcdir/CubicLauncher"
 
-  install -Dm755 target/release/cubic-ui "$pkgdir/usr/bin/cubiclauncher"
+  install -Dm755 target/release/cubiclauncher "$pkgdir/usr/bin/cubiclauncher"
   cp -R assets "$pkgdir/usr/share/cubiclauncher/assets"
   rm -rf "$pkgdir/usr/share/cubiclauncher/assets/windows" \
          "$pkgdir/usr/share/cubiclauncher/assets/macos" \

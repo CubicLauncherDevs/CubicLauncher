@@ -56,14 +56,14 @@ jobs:
             - name: Build (Linux)
               if: runner.os == 'Linux' && !inputs.cache_only
               run: |
-                  cargo build --release -p cubic-ui --locked
+                  cargo build --release -p cubiclauncher --locked
                   packaging/linux/build-deb.sh
                   packaging/linux/build-rpm.sh
             - name: Build (Windows)
               if: runner.os == 'Windows' && !inputs.cache_only
               shell: pwsh
               run: |
-                  cargo build --release -p cubic-ui --locked
+                  cargo build --release -p cubiclauncher --locked
                   $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
                   New-Item -ItemType Directory -Force dist/windows | Out-Null
                   $installer = (Resolve-Path 'packaging\windows\installer.nsi').Path
@@ -71,17 +71,17 @@ jobs:
             - name: Build (macOS)
               if: runner.os == 'macOS' && !inputs.cache_only
               run: |
-                  cargo build --release --locked -p cubic-ui --target x86_64-apple-darwin
-                  cargo build --release --locked -p cubic-ui --target aarch64-apple-darwin
+                  cargo build --release --locked -p cubiclauncher --target x86_64-apple-darwin
+                  cargo build --release --locked -p cubiclauncher --target aarch64-apple-darwin
                   mkdir -p target/universal
                   lipo -create \
-                    target/x86_64-apple-darwin/release/cubic-ui \
-                    target/aarch64-apple-darwin/release/cubic-ui \
-                    -output target/universal/cubic-ui
-                  BINARY=target/universal/cubic-ui packaging/macos/build-dmg.sh
+                    target/x86_64-apple-darwin/release/cubiclauncher \
+                    target/aarch64-apple-darwin/release/cubiclauncher \
+                    -output target/universal/cubiclauncher
+                  BINARY=target/universal/cubiclauncher packaging/macos/build-dmg.sh
             - name: Warm cache
               if: inputs.cache_only
-              run: cargo check --locked -p cubic-ui
+              run: cargo check --locked -p cubiclauncher
             - name: Publish prerelease
               if: ${{ !inputs.cache_only && runner.os == 'Windows' }}
               env:

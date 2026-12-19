@@ -10,7 +10,7 @@ appdir="$root/dist/linux/CubicLauncher.AppDir"
 rm -rf "$appdir"
 mkdir -p "$appdir/usr/bin" "$appdir/usr/share/cubiclauncher" "$appdir/usr/share/applications"
 
-install -m755 target/release/cubic-ui "$appdir/usr/bin/cubiclauncher"
+install -m755 target/release/cubiclauncher "$appdir/usr/bin/cubiclauncher"
 cp -R assets "$appdir/usr/share/cubiclauncher/assets"
 rm -rf "$appdir/usr/share/cubiclauncher/assets/windows" \
        "$appdir/usr/share/cubiclauncher/assets/macos" \

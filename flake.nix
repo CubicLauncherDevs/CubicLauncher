@@ -122,8 +122,8 @@
             fi
             echo "Entorno de desarrollo de CubicLauncher listo."
             echo "Comandos útiles:"
-            echo "  cargo run --bin cubic-ui"
-            echo "  cargo build --release --bin cubic-ui"
+            echo "  cargo run --bin cubiclauncher"
+            echo "  cargo build --release --bin cubiclauncher"
             echo "  cargo fmt --all"
             echo "  cargo clippy -- -D warnings"
             echo "  cargo test --workspace"
