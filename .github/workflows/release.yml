@@ -77,7 +77,8 @@ jobs:
               uses: Swatinem/rust-cache@v2
               with:
                   workspaces: ". -> target"
-                  shared-key: native-release-${{ matrix.os }}
+                  shared-key: cargo-${{ runner.os }}
+                  cache-on-failure: true
             - name: Build (Linux)
               if: runner.os == 'Linux'
               run: |
@@ -92,7 +93,8 @@ jobs:
                   cargo build --release -p cubic-ui --locked
                   $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
                   New-Item -ItemType Directory -Force dist/windows | Out-Null
-                  & "C:\Program Files (x86)\NSIS\makensis.exe" /DPRODUCT_VERSION=$version packaging\windows\installer.nsi
+                  $installer = (Resolve-Path 'packaging\windows\installer.nsi').Path
+                  & "C:\Program Files (x86)\NSIS\makensis.exe" /DPRODUCT_VERSION=$version $installer
             - name: Build (macOS)
               if: runner.os == 'macOS'
               run: |
