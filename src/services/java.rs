@@ -223,9 +223,11 @@ pub fn detect_system_paths() -> HashMap<u8, String> {
 }
 
 fn java_command(binary: &Path) -> Command {
-    let mut command = Command::new(binary);
+    let command = Command::new(binary);
     // La app release es subsistema GUI: sin esto Windows abre una consola por
     // cada `java -version`.
+    #[cfg(windows)]
+    let mut command = command;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
