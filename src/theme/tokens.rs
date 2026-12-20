@@ -20,7 +20,10 @@ fn interface_font() -> Option<String> {
         .clone()
 }
 
-use super::colors::{ColorRgb, Gradient, Shadow};
+use super::colors::{ColorRgb, Gradient, Shadow, contrast_ink, ensure_contrast, is_light_surface};
+
+const TEXT_CONTRAST: f32 = 4.5;
+const MUTED_TEXT_CONTRAST: f32 = 3.0;
 use super::parse::{
     expand_vars, parse_color_text_with_rgb, parse_f32, parse_padding, parse_px, parse_rgb,
     parse_seconds, parse_shadow,
@@ -304,6 +307,129 @@ impl ThemeSnapshot {
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "Cantarell".to_string());
 
+        let bg_main = color("--bg-main", rgb(0x0c0c0c).into());
+        let light_surface = is_light_surface(bg_main);
+        let pick = |light: Hsla, dark: Hsla| if light_surface { light } else { dark };
+        let bg_sidebar = color(
+            "--bg-sidebar",
+            pick(rgb(0xffffff).into(), rgb(0x0f1010).into()),
+        );
+        let bg_card = color(
+            "--bg-card",
+            pick(rgb(0xffffff).into(), rgb(0x16161a).into()),
+        );
+        let bg_item_active = color(
+            "--bg-item-active",
+            pick(rgb(0xe2e8f0).into(), rgb(0x1c1d1d).into()),
+        );
+        let bg_input = color(
+            "--bg-input",
+            pick(rgb(0xf1f4f8).into(), rgb(0x1c1c1c).into()),
+        );
+        let bg_surface = color(
+            "--bg-surface",
+            pick(rgb(0xffffff).into(), rgb(0x1e1e1e).into()),
+        );
+        let surface_hover = color(
+            "--surface-hover",
+            pick(rgb(0xeaf0f8).into(), rgb(0x242424).into()),
+        );
+        let surface_active = color(
+            "--surface-active",
+            pick(rgb(0xe2e8f0).into(), rgb(0x2c2c2c).into()),
+        );
+        let surface_selected = color(
+            "--surface-selected",
+            pick(rgb(0xe2e8f0).into(), rgb(0x1c1d1d).into()),
+        );
+        let surface_dropdown = color(
+            "--surface-dropdown",
+            pick(rgb(0xffffff).into(), rgb(0x1e1e1e).into()),
+        );
+        let text_backgrounds = [
+            bg_main,
+            bg_sidebar,
+            bg_card,
+            bg_surface,
+            bg_input,
+            bg_item_active,
+            surface_hover,
+            surface_active,
+            surface_selected,
+            surface_dropdown,
+        ];
+        let text_primary = ensure_contrast(
+            color(
+                "--text-primary",
+                pick(rgb(0x1a1a1a).into(), rgb(0xf0f0f2).into()),
+            ),
+            bg_main,
+            &text_backgrounds,
+            TEXT_CONTRAST,
+        );
+        let text_secondary = ensure_contrast(
+            color(
+                "--text-secondary",
+                pick(rgb(0x454d5c).into(), rgb(0xb8b8c0).into()),
+            ),
+            bg_main,
+            &text_backgrounds,
+            TEXT_CONTRAST,
+        );
+        let text_muted = ensure_contrast(
+            color(
+                "--text-muted",
+                pick(rgb(0x5c6370).into(), rgb(0xa0a0aa).into()),
+            ),
+            bg_main,
+            &text_backgrounds,
+            MUTED_TEXT_CONTRAST,
+        );
+        let text_tertiary = ensure_contrast(
+            color(
+                "--text-tertiary",
+                pick(rgb(0x5c6370).into(), rgb(0xa0a0aa).into()),
+            ),
+            bg_main,
+            &text_backgrounds,
+            MUTED_TEXT_CONTRAST,
+        );
+        let accent = color("--accent", rgb(0xffffff).into());
+        let accent_text = ensure_contrast(
+            color("--accent-text", contrast_ink(accent)),
+            accent,
+            &[accent],
+            TEXT_CONTRAST,
+        );
+        let success = color("--color-success", rgb(0x3fb950).into());
+        let error = color("--color-error", rgb(0xff817a).into());
+        let warning = color("--color-warning", rgb(0xd29922).into());
+        let info = color("--color-info", rgb(0x8ab4e8).into());
+        let on_success = ensure_contrast(
+            color("--color-on-success", contrast_ink(success)),
+            success,
+            &[success],
+            TEXT_CONTRAST,
+        );
+        let on_error = ensure_contrast(
+            color("--color-on-error", contrast_ink(error)),
+            error,
+            &[error],
+            TEXT_CONTRAST,
+        );
+        let on_warning = ensure_contrast(
+            color("--color-on-warning", contrast_ink(warning)),
+            warning,
+            &[warning],
+            TEXT_CONTRAST,
+        );
+        let on_info = ensure_contrast(
+            color("--color-on-info", contrast_ink(info)),
+            info,
+            &[info],
+            TEXT_CONTRAST,
+        );
+
         let control_padding = padding("--control-padding", (px(10.0), px(12.0)));
         let button_padding = padding("--button-padding", (px(8.0), px(16.0)));
         let select_padding = padding("--select-padding", control_padding);
@@ -345,23 +471,23 @@ impl ThemeSnapshot {
         );
 
         Self {
-            bg_main: color("--bg-main", rgb(0x0c0c0c).into()),
-            bg_sidebar: color("--bg-sidebar", rgb(0x0f1010).into()),
-            bg_card: color("--bg-card", rgb(0x16161a).into()),
-            bg_surface: color("--bg-surface", rgb(0x1e1e1e).into()),
-            bg_input: color("--bg-input", rgb(0x1c1c1c).into()),
-            bg_item_active: color("--bg-item-active", rgb(0x1c1d1d).into()),
+            bg_main,
+            bg_sidebar,
+            bg_card,
+            bg_surface,
+            bg_input,
+            bg_item_active,
             bg_overlay: color("--bg-overlay", rgba(0x000000b3).into()),
             surface_subtle: color("--surface-subtle", rgba(0xffffff08).into()),
             surface_raised: color("--surface-raised", rgba(0xffffff0d).into()),
-            surface_hover: color("--surface-hover", rgb(0x242424).into()),
-            surface_active: color("--surface-active", rgb(0x2c2c2c).into()),
-            surface_selected: color("--surface-selected", rgb(0x1c1d1d).into()),
-            surface_dropdown: color("--surface-dropdown", rgb(0x1e1e1e).into()),
-            text_primary: color("--text-primary", rgb(0xf0f0f2).into()),
-            text_secondary: color("--text-secondary", rgb(0xb8b8c0).into()),
-            text_muted: color("--text-muted", rgb(0xa0a0aa).into()),
-            text_tertiary: color("--text-tertiary", rgb(0xa0a0aa).into()),
+            surface_hover,
+            surface_active,
+            surface_selected,
+            surface_dropdown,
+            text_primary,
+            text_secondary,
+            text_muted,
+            text_tertiary,
             border: raw("--border")
                 .and_then(|value| parse_color_text_with_rgb(&value).map(|(color, _)| color))
                 .or_else(|| {
@@ -371,17 +497,17 @@ impl ThemeSnapshot {
                 .unwrap_or_else(|| rgb(0x414148).into()),
             border_hover: color("--border-hover", rgb(0x686872).into()),
             border_focus: color("--border-focus", rgb(0xffffff).into()),
-            accent: color("--accent", rgb(0xffffff).into()),
+            accent,
             accent_hover: color("--accent-hover", rgb(0xe0e0e0).into()),
-            accent_text: color("--accent-text", rgb(0x0c0c0c).into()),
-            success: color("--color-success", rgb(0x3fb950).into()),
-            error: color("--color-error", rgb(0xff817a).into()),
-            warning: color("--color-warning", rgb(0xd29922).into()),
-            info: color("--color-info", rgb(0x8ab4e8).into()),
-            on_success: color("--color-on-success", rgb(0x0c0c0c).into()),
-            on_error: color("--color-on-error", rgb(0x0c0c0c).into()),
-            on_warning: color("--color-on-warning", rgb(0x0c0c0c).into()),
-            on_info: color("--color-on-info", rgb(0x0c0c0c).into()),
+            accent_text,
+            success,
+            error,
+            warning,
+            info,
+            on_success,
+            on_error,
+            on_warning,
+            on_info,
             status_starting: color("--color-status-starting", rgb(0x8ab4e8).into()),
             status_started: color("--color-status-started", rgb(0x8fbc8f).into()),
             loader_vanilla: color("--clr-loader-vanilla", rgb(0x78909c).into()),
@@ -689,4 +815,95 @@ fn extract_url(value: &str) -> String {
         return inner.to_string();
     }
     inner.trim_start_matches('/').to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::colors::{contrast_ratio, relative_luminance};
+
+    fn snapshot(vars: &[(&str, &str)]) -> ThemeSnapshot {
+        ThemeSnapshot::from_variables(
+            vars.iter()
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn missing_text_tokens_follow_background_polarity() {
+        let light = snapshot(&[("--bg-main", "#f5f5f5"), ("--bg-card", "#ffffff")]);
+        assert!(contrast_ratio(light.text_primary, light.bg_card) >= TEXT_CONTRAST);
+        assert!(relative_luminance(light.text_primary) < 0.2);
+
+        let dark = snapshot(&[("--bg-main", "#0c0c0c")]);
+        assert!(contrast_ratio(dark.text_primary, dark.bg_main) >= TEXT_CONTRAST);
+        assert!(relative_luminance(dark.text_primary) > 0.8);
+    }
+
+    #[test]
+    fn preserves_readable_theme_colors() {
+        let theme = snapshot(&[
+            ("--bg-main", "#0c0c0c"),
+            ("--text-primary", "#f0f0f2"),
+            ("--accent", "#ffffff"),
+            ("--accent-text", "#0c0c0c"),
+        ]);
+        assert_eq!(theme.text_primary, gpui::rgb(0xf0f0f2).into());
+        assert_eq!(theme.accent_text, gpui::rgb(0x0c0c0c).into());
+    }
+
+    #[test]
+    fn fixes_low_contrast_text_on_both_polarities() {
+        let light = snapshot(&[
+            ("--bg-main", "#ffffff"),
+            ("--bg-card", "#ffffff"),
+            ("--text-primary", "#eeeeee"),
+            ("--text-secondary", "#eeeeee"),
+            ("--text-muted", "#eeeeee"),
+        ]);
+        assert!(contrast_ratio(light.text_primary, light.bg_main) >= TEXT_CONTRAST);
+        assert!(contrast_ratio(light.text_secondary, light.bg_card) >= TEXT_CONTRAST);
+        assert!(contrast_ratio(light.text_muted, light.bg_main) >= MUTED_TEXT_CONTRAST);
+        assert!(relative_luminance(light.text_primary) < 0.2);
+
+        let dark = snapshot(&[
+            ("--bg-main", "#101010"),
+            ("--surface-hover", "#181818"),
+            ("--text-primary", "#151515"),
+        ]);
+        assert!(contrast_ratio(dark.text_primary, dark.surface_hover) >= TEXT_CONTRAST);
+        assert!(relative_luminance(dark.text_primary) > 0.25);
+    }
+
+    #[test]
+    fn transparent_surfaces_do_not_flip_text_polarity() {
+        let theme = snapshot(&[
+            ("--bg-main", "#ffffff"),
+            ("--text-primary", "#1a1a1a"),
+            ("--surface-hover", "rgba(0,0,0,0)"),
+        ]);
+        assert!(relative_luminance(theme.text_primary) < 0.2);
+        assert!(contrast_ratio(theme.text_primary, theme.bg_main) >= TEXT_CONTRAST);
+    }
+
+    #[test]
+    fn accent_and_status_text_follow_their_colors() {
+        let light_accent = snapshot(&[("--bg-main", "#101010"), ("--accent", "#ffffff")]);
+        assert!(relative_luminance(light_accent.accent_text) < 0.1);
+
+        let dark_accent = snapshot(&[
+            ("--bg-main", "#101010"),
+            ("--accent", "#1d4ed8"),
+            ("--accent-text", "#1f2937"),
+        ]);
+        assert!(contrast_ratio(dark_accent.accent_text, dark_accent.accent) >= TEXT_CONTRAST);
+        assert!(relative_luminance(dark_accent.accent_text) > 0.5);
+
+        let status = snapshot(&[
+            ("--color-success", "#f5f5f5"),
+            ("--color-on-success", "#ffffff"),
+        ]);
+        assert!(contrast_ratio(status.on_success, status.success) >= TEXT_CONTRAST);
+    }
 }
