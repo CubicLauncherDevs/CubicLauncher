@@ -762,49 +762,16 @@ fn add_cape(faces: &mut Vec<Face>) {
         let dy = y - pivot_y;
         Vec3::new(x, pivot_y + dy * tilt.cos(), z + dy * tilt.sin())
     };
-    let uvs = [(0.0, 0.0), (10.0, 0.0), (10.0, 16.0), (0.0, 16.0)];
-    // Caja fina (como el cape de Minecraft) con cantos: dos planos solos
-    // desaparecían de perfil y la capa se veía desfasada contra el torso.
-    let back = [
+    // Plano único sin espesor, como en Minecraft: dos planos separados
+    // generaban parallax y los píxeles se corrían al rotar.
+    let cape = [
         rotate(5.0, 8.0, -2.9),
         rotate(-5.0, 8.0, -2.9),
         rotate(-5.0, -8.0, -2.9),
         rotate(5.0, -8.0, -2.9),
     ];
-    let front = [
-        rotate(-5.0, 8.0, -2.72),
-        rotate(5.0, 8.0, -2.72),
-        rotate(5.0, -8.0, -2.72),
-        rotate(-5.0, -8.0, -2.72),
-    ];
-    push_face(faces, Vec3::new(0.0, 0.0, -1.0), back, uvs, true, true);
-    push_face(faces, Vec3::new(0.0, 0.0, 1.0), front, uvs, true, true);
-    let edge = |uv: f32| [(uv, 0.0), (uv, 0.0), (uv, 16.0), (uv, 16.0)];
-    push_face(
-        faces,
-        Vec3::new(-1.0, 0.0, 0.0),
-        [back[1], front[0], front[3], back[2]],
-        edge(0.0),
-        true,
-        true,
-    );
-    push_face(
-        faces,
-        Vec3::new(1.0, 0.0, 0.0),
-        [front[1], back[0], back[3], front[2]],
-        edge(10.0),
-        true,
-        true,
-    );
-    let bottom_edge = [(0.0, 16.0), (0.0, 16.0), (10.0, 16.0), (10.0, 16.0)];
-    push_face(
-        faces,
-        Vec3::new(0.0, -1.0, 0.0),
-        [back[2], front[3], front[2], back[3]],
-        bottom_edge,
-        true,
-        true,
-    );
+    let uvs = [(0.0, 0.0), (10.0, 0.0), (10.0, 16.0), (0.0, 16.0)];
+    push_face(faces, Vec3::new(0.0, 0.0, -1.0), cape, uvs, false, true);
 }
 
 fn build_faces(model: SkinModel) -> Vec<Face> {
