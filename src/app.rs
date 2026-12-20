@@ -277,33 +277,38 @@ impl CubicApp {
         self.theme_generation = self.theme_generation.wrapping_add(1);
         let token = self.theme_generation;
         if let Some(origin) = origin {
-            let screenshot = window
-                .and_then(|window| window.capture_scene().ok())
-                .map(|image| Arc::new(downscale_screenshot(image)));
-            self.theme_ripple_id = self.theme_ripple_id.wrapping_add(1);
-            let ripple_id = self.theme_ripple_id;
-            self.theme_ripple = Some(ThemeRipple {
-                origin,
-                screenshot,
-                id: ripple_id,
-            });
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(THEME_RIPPLE_MS + 20))
-                    .await;
-                this.update(cx, |app, cx| {
-                    if app
-                        .theme_ripple
-                        .as_ref()
-                        .is_some_and(|ripple| ripple.id == ripple_id)
-                    {
-                        app.theme_ripple = None;
-                        cx.notify();
-                    }
+            // Un solo reveal en vuelo: recapturar mientras el anterior anima
+            // hornea su círculo en el screenshot nuevo y se ven anidados.
+            if self.theme_ripple.is_none()
+                && let Some(screenshot) = window
+                    .and_then(|window| window.capture_scene().ok())
+                    .map(|image| Arc::new(downscale_screenshot(image)))
+            {
+                self.theme_ripple_id = self.theme_ripple_id.wrapping_add(1);
+                let ripple_id = self.theme_ripple_id;
+                self.theme_ripple = Some(ThemeRipple {
+                    origin,
+                    screenshot: Some(screenshot),
+                    id: ripple_id,
+                });
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(THEME_RIPPLE_MS + 20))
+                        .await;
+                    this.update(cx, |app, cx| {
+                        if app
+                            .theme_ripple
+                            .as_ref()
+                            .is_some_and(|ripple| ripple.id == ripple_id)
+                        {
+                            app.theme_ripple = None;
+                            cx.notify();
+                        }
+                    })
+                    .ok();
                 })
-                .ok();
-            })
-            .detach();
+                .detach();
+            }
         } else {
             self.theme_ripple = None;
         }
