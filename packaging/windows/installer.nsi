@@ -79,6 +79,11 @@ Section "CubicLauncher" SEC_MAIN
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+
+  ; La página de fin ejecuta el exe con el $OUTDIR actual (el último SetOutPath
+  ; fue resources\assets\i18n); volver a $INSTDIR evita que un fallback al cwd
+  ; escriba datos dentro de los assets.
+  SetOutPath "$INSTDIR"
 SectionEnd
 
 Section "Uninstall"
