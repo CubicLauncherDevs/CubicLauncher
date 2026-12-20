@@ -133,6 +133,10 @@ impl InstanceHandle {
         // ── Spawn ─────────────────────────────────────────────────────────
         let java = config.java_path.to_string_lossy().to_string();
         let mut cmd = tokio::process::Command::new(&java);
+        // La app release es subsistema GUI (sin consola): sin este flag Windows
+        // le asigna una consola nueva a java.exe.
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000);
         cmd.args(&cmd_args[1..]) // cmd_args[0] is java itself
             .current_dir(&inner.instance_dir)
             .stdout(std::process::Stdio::piped())
