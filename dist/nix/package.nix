@@ -32,7 +32,7 @@
 
 rustPlatform.buildRustPackage rec {
   pname = "cubiclauncher";
-  version = "40.0.0-beta.1";
+  version = "40.0.0-beta.2";
 
   src = lib.cleanSource ./../..;
 
