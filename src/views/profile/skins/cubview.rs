@@ -22,7 +22,7 @@ const SWAY_SPEED: f32 = 2.2;
 const IDLE_DURATION: Duration = Duration::from_millis(3000);
 const HIGH_OUTPUT: u32 = 256;
 const LOW_OUTPUT: u32 = 192;
-const HIGH_SUPERSAMPLE: u32 = 1;
+const HIGH_SUPERSAMPLE: u32 = 2;
 const LOW_SUPERSAMPLE: u32 = 1;
 const ANIMATION_MS: u64 = 55;
 const LIGHT_DIRECTION: [f32; 3] = [0.2815, 0.5228, 0.8048];
@@ -572,6 +572,7 @@ impl Vec3 {
     }
 }
 
+#[derive(Clone)]
 struct Face {
     verts: [Vec3; 4],
     uvs: [(f32, f32); 4],
@@ -1191,4 +1192,155 @@ fn render_frame(request: &FrameRequest<'_>) -> (Vec<u8>, u32) {
     );
     let rgba = downsample(&framebuffer, internal_size, output_size, supersample);
     (rgba, output_size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gradient_texture(width: u32, height: u32) -> Texture {
+        let mut rgba = vec![0u8; (width * height * 4) as usize];
+        for y in 0..height {
+            for x in 0..width {
+                let index = ((y * width + x) * 4) as usize;
+                rgba[index] = (x * 4).min(255) as u8;
+                rgba[index + 1] = (y * 4).min(255) as u8;
+                rgba[index + 2] = 0;
+                rgba[index + 3] = 255;
+            }
+        }
+        Texture {
+            width,
+            height,
+            rgba,
+        }
+    }
+
+    fn project(camera: &Camera, point: Vec3) -> (i32, i32) {
+        let relative = point.sub(camera.position);
+        let depth = relative.dot(camera.forward);
+        let x = camera.center + camera.focal * relative.dot(camera.right) / depth;
+        let y = camera.center - camera.focal * relative.dot(camera.up) / depth;
+        (x.round() as i32, y.round() as i32)
+    }
+
+    fn texel_at(frame: &[u8], size: u32, point: Vec3, yaw: f32, pitch: f32) -> [u8; 4] {
+        let camera = make_camera(yaw, pitch, DEFAULT_DISTANCE, size);
+        let (x, y) = project(&camera, point);
+        let index = ((y as u32 * size + x as u32) * 4) as usize;
+        [
+            frame[index],
+            frame[index + 1],
+            frame[index + 2],
+            frame[index + 3],
+        ]
+    }
+
+    #[test]
+    fn face_centers_sample_expected_texels() {
+        let skin = gradient_texture(64, 64);
+        let all_faces = build_faces(SkinModel::Classic);
+        let base_faces: Vec<Face> = all_faces
+            .iter()
+            .filter(|face| !face.overlay)
+            .cloned()
+            .collect();
+        let render = |faces: &[Face], yaw: f32, pitch: f32| {
+            render_frame(&FrameRequest {
+                skin: &skin,
+                cape: None,
+                faces,
+                yaw,
+                pitch,
+                distance: DEFAULT_DISTANCE,
+                output_size: 256,
+                supersample: 1,
+            })
+            .0
+        };
+        let near = |actual: [u8; 4], expected: [i32; 2], label: &str| {
+            for channel in 0..2 {
+                let diff = (actual[channel] as i32 - expected[channel]).abs();
+                assert!(
+                    diff <= 8,
+                    "{label}: channel {channel} = {} esperado {}",
+                    actual[channel],
+                    expected[channel]
+                );
+            }
+        };
+        // Frente de la cabeza (región 8,8-16,16): centro = texel (12,12).
+        let front = render(&base_faces, 0.0, 0.0);
+        near(
+            texel_at(&front, 256, Vec3::new(0.0, 12.0, 4.0), 0.0, 0.0),
+            [48, 48],
+            "front face center",
+        );
+        // Dorso de la cabeza (región 24,8-32,16): centro = texel (28,12).
+        let back = render(&base_faces, std::f32::consts::PI, 0.0);
+        near(
+            texel_at(
+                &back,
+                256,
+                Vec3::new(0.0, 12.0, -4.0),
+                std::f32::consts::PI,
+                0.0,
+            ),
+            [112, 48],
+            "back face center",
+        );
+        // Arriba de la cabeza (región 8,0-16,8): centro = texel (12,4).
+        let top = render(&base_faces, 0.0, 0.6);
+        near(
+            texel_at(&top, 256, Vec3::new(0.0, 16.0, 0.0), 0.0, 0.6),
+            [48, 16],
+            "top face center",
+        );
+        // Cara +x de la cabeza (región 16,8-24,16): centro = texel (20,12).
+        let side = render(&base_faces, std::f32::consts::FRAC_PI_2, 0.0);
+        near(
+            texel_at(
+                &side,
+                256,
+                Vec3::new(4.0, 12.0, 0.0),
+                std::f32::consts::FRAC_PI_2,
+                0.0,
+            ),
+            [80, 48],
+            "plus-x face center",
+        );
+        // Con todas las capas, el centro de la frente es el sombrero (40,8-48,16).
+        let layered = render(&all_faces, 0.0, 0.0);
+        near(
+            texel_at(&layered, 256, Vec3::new(0.0, 12.0, 4.5), 0.0, 0.0),
+            [176, 48],
+            "hat front center",
+        );
+        // Centro de la capa vista desde atrás: texel (5,8) de la textura 64x32.
+        let cape_tex = gradient_texture(64, 32);
+        let mut cape_faces = Vec::new();
+        add_cape(&mut cape_faces);
+        let cape_render = render_frame(&FrameRequest {
+            skin: &skin,
+            cape: Some(&cape_tex),
+            faces: &base_faces,
+            yaw: std::f32::consts::PI,
+            pitch: 0.0,
+            distance: DEFAULT_DISTANCE,
+            output_size: 256,
+            supersample: 1,
+        })
+        .0;
+        near(
+            texel_at(
+                &cape_render,
+                256,
+                Vec3::new(0.0, 0.14, -4.4),
+                std::f32::consts::PI,
+                0.0,
+            ),
+            [20, 32],
+            "cape center",
+        );
+    }
 }
