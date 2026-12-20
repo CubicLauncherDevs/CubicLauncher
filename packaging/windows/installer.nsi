@@ -84,6 +84,13 @@ SectionEnd
 Section "Uninstall"
   SetShellVarContext current
 
+  ; Rescate: versiones con el home mal resuelto dejaron los datos en
+  ; $INSTDIR\.cubic. Si la home real no tiene datos, se mueven antes del RMDir.
+  IfFileExists "$PROFILE\.cubic\settings\settings.cub" done_rescue
+  IfFileExists "$INSTDIR\.cubic\settings\settings.cub" 0 done_rescue
+  Rename "$INSTDIR\.cubic" "$PROFILE\.cubic"
+  done_rescue:
+
   Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
   Delete "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk"
   Delete "$SMPROGRAMS\${PRODUCT_NAME}\Desinstalar.lnk"

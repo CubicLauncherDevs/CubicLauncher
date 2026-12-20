@@ -110,10 +110,53 @@ struct RawInstance {
 }
 
 pub fn cubic_home() -> PathBuf {
+    // Mismo orden que el path_manager de Tauri: HOME, luego el home real del
+    // sistema (en Windows, %USERPROFILE%). Sin el segundo paso, la app caía
+    // al cwd y los datos terminaban dentro del directorio de instalación.
     std::env::var_os("HOME")
         .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+        .or_else(dirs::home_dir)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
         .join(".cubic")
+}
+
+/// Rescate del bug anterior: con HOME ya resuelta, si no hay datos ahí pero el
+/// directorio del ejecutable tiene un `.cubic` con settings, se mueve entero
+/// a la home real (rename en el mismo volumen es una operación de metadatos).
+pub fn migrate_legacy_home() {
+    let home = cubic_home();
+    if home.join("settings").join("settings.cub").is_file() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(legacy) = exe.parent().map(|dir| dir.join(".cubic")) else {
+        return;
+    };
+    if legacy == home || !legacy.join("settings").join("settings.cub").is_file() {
+        return;
+    }
+    migrate_home_from(&legacy, &home);
+}
+
+fn migrate_home_from(legacy: &Path, home: &Path) {
+    if let Some(parent) = home.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::rename(legacy, home) {
+        Ok(()) => {
+            tracing::info!(
+                "datos migrados desde {} a {}",
+                legacy.display(),
+                home.display()
+            )
+        }
+        Err(error) => {
+            tracing::warn!("no se pudieron migrar los datos legacy: {error}");
+        }
+    }
 }
 
 pub fn load_launcher_state() -> LauncherState {
@@ -849,4 +892,21 @@ pub fn export_instance_zip(path: &str, destination: &str) -> Result<(), String> 
     add_zip_dir(&mut zip, &source_dir, &source_dir)?;
     zip.finish().map_err(|error| error.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrate_home_from_moves_legacy_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("install").join(".cubic");
+        let home = root.path().join("user").join(".cubic");
+        std::fs::create_dir_all(legacy.join("settings")).unwrap();
+        std::fs::write(legacy.join("settings").join("settings.cub"), "{}").unwrap();
+        migrate_home_from(&legacy, &home);
+        assert!(home.join("settings").join("settings.cub").is_file());
+        assert!(!legacy.exists());
+    }
 }

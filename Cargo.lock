@@ -1421,6 +1421,7 @@ dependencies = [
  "chrono",
  "communicator",
  "cubrinth",
+ "dirs",
  "embed-resource",
  "fastnbt",
  "flate2",

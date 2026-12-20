@@ -44,6 +44,7 @@ fn tune_allocator() {}
 
 pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
     tune_allocator();
+    crate::services::instances::migrate_legacy_home();
     // Sin subscriber, todos los tracing::info! del proceso se descartan.
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
