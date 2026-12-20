@@ -222,8 +222,20 @@ pub fn detect_system_paths() -> HashMap<u8, String> {
     paths
 }
 
+fn java_command(binary: &Path) -> Command {
+    let mut command = Command::new(binary);
+    // La app release es subsistema GUI: sin esto Windows abre una consola por
+    // cada `java -version`.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command
+}
+
 fn detect_major(binary: &Path) -> Option<u8> {
-    let output = Command::new(binary)
+    let output = java_command(binary)
         .arg("-version")
         .stdin(Stdio::null())
         .output()
@@ -237,7 +249,7 @@ fn detect_major(binary: &Path) -> Option<u8> {
 }
 
 fn java_version_output(binary: &Path) -> Option<String> {
-    let output = Command::new(binary)
+    let output = java_command(binary)
         .arg("-version")
         .stdin(Stdio::null())
         .output()
