@@ -15,11 +15,8 @@ pub struct SkinPreviewProps<'a> {
     pub dragging_png: bool,
     pub drop_target_active: bool,
     pub rotate: bool,
-    pub eyes: bool,
-    pub has_eyes: bool,
     pub motion_allowed: bool,
     pub on_toggle_rotate: Callback,
-    pub on_toggle_eyes: Callback,
 }
 
 pub fn render_skin_preview(props: SkinPreviewProps) -> AnyElement {
@@ -94,7 +91,7 @@ pub fn render_skin_preview(props: SkinPreviewProps) -> AnyElement {
                 ))
                 .into_any_element()
         };
-        let mut controls = div()
+        let controls = div()
             .absolute()
             .top(px(8.0))
             .left(px(8.0))
@@ -108,15 +105,6 @@ pub fn render_skin_preview(props: SkinPreviewProps) -> AnyElement {
                 "Girar",
                 props.on_toggle_rotate,
             ));
-        if props.has_eyes {
-            controls = controls.child(motion_button(
-                "skin-preview-eyes",
-                props.eyes,
-                "icons/ui/eye.svg",
-                "Mover los ojos",
-                props.on_toggle_eyes,
-            ));
-        }
         root = root.child(controls);
     }
     if props.dragging_png && props.drop_target_active {

@@ -196,8 +196,6 @@ impl CubicAuthSkinManager {
             interactive: true,
             quality,
             rotate: true,
-            eyes: false,
-            on_eyes_found: None,
         };
         let viewer = self.viewer.clone();
         viewer.update(cx, |viewer, cx| viewer.set_props(props, reload, cx));

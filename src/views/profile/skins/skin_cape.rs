@@ -39,8 +39,6 @@ pub struct SkinCapeManager {
     selected_cape_id: Option<String>,
     pending_skin: Option<PendingSkin>,
     motion_rotate: bool,
-    motion_eyes: bool,
-    has_eyes: bool,
     cape_images: HashMap<String, Option<Arc<RenderImage>>>,
     dragging_png: bool,
     drop_target_active: bool,
@@ -81,8 +79,6 @@ impl SkinCapeManager {
             selected_cape_id: None,
             pending_skin: None,
             motion_rotate: true,
-            motion_eyes: true,
-            has_eyes: false,
             cape_images: HashMap::new(),
             dragging_png: false,
             drop_target_active: false,
@@ -122,8 +118,6 @@ impl SkinCapeManager {
         self.selected_cape_id = None;
         self.pending_skin = None;
         self.motion_rotate = true;
-        self.motion_eyes = true;
-        self.has_eyes = false;
         self.dragging_png = false;
         self.drop_target_active = false;
         self.cape_images.clear();
@@ -322,7 +316,6 @@ impl SkinCapeManager {
             .filter(|cape| !cape.url.is_empty())
             .map(|cape| TextureSource::Url(cape.url.clone()));
         let (animated, quality) = super::cubview::viewer_prefs();
-        let weak_eyes = cx.weak_entity();
         let props = CubViewProps {
             skin,
             cape,
@@ -331,17 +324,6 @@ impl SkinCapeManager {
             interactive: true,
             quality,
             rotate: self.motion_rotate,
-            eyes: self.motion_eyes,
-            on_eyes_found: Some(Rc::new(move |found, cx| {
-                weak_eyes
-                    .update(cx, |view, cx| {
-                        if view.has_eyes != found {
-                            view.has_eyes = found;
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-            })),
         };
         let viewer = self.viewer.clone();
         viewer.update(cx, |viewer, cx| viewer.set_props(props, reload, cx));
@@ -349,12 +331,6 @@ impl SkinCapeManager {
 
     fn toggle_motion_rotate(&mut self, cx: &mut Context<Self>) {
         self.motion_rotate = !self.motion_rotate;
-        self.sync_viewer(false, cx);
-        cx.notify();
-    }
-
-    fn toggle_motion_eyes(&mut self, cx: &mut Context<Self>) {
-        self.motion_eyes = !self.motion_eyes;
         self.sync_viewer(false, cx);
         cx.notify();
     }
@@ -636,8 +612,6 @@ impl Render for SkinCapeManager {
         let has_pending = self.has_pending();
         let has_skin = self.has_skin();
         let motion_rotate = self.motion_rotate;
-        let motion_eyes = self.motion_eyes;
-        let has_eyes = self.has_eyes;
         let motion_allowed = super::cubview::viewer_prefs().0;
         let dragging_png = self.dragging_png;
         let drop_target_active = self.drop_target_active;
@@ -745,10 +719,6 @@ impl Render for SkinCapeManager {
             let rotate_handler: Callback = Rc::new(move |_window, cx| {
                 entity_rotate.update(cx, |view, cx| view.toggle_motion_rotate(cx));
             });
-            let entity_eyes = cx.entity();
-            let eyes_handler: Callback = Rc::new(move |_window, cx| {
-                entity_eyes.update(cx, |view, cx| view.toggle_motion_eyes(cx));
-            });
             let model_handler: Callback1<SkinModel> = Rc::new(move |model, _window, cx| {
                 entity_model.update(cx, |view, cx| view.handle_model_change(model, cx));
             });
@@ -778,11 +748,8 @@ impl Render for SkinCapeManager {
                 dragging_png,
                 drop_target_active,
                 rotate: motion_rotate,
-                eyes: motion_eyes,
-                has_eyes,
                 motion_allowed,
                 on_toggle_rotate: rotate_handler,
-                on_toggle_eyes: eyes_handler,
             });
             let mut preview_card = div()
                 .id("skin-cape-preview")
