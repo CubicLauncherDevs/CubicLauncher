@@ -44,7 +44,9 @@ sign() {
 }
 
 version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
-if [[ -n "${GITHUB_REF_NAME:-}" && "$GITHUB_REF_NAME" != "v${version}" ]]; then
+# En runs de rama GITHUB_REF_NAME es la rama (develop): se ignora. Solo un tag
+# v* tiene que coincidir con la versión de Cargo.toml.
+if [[ "${GITHUB_REF_NAME:-}" == v* && "$GITHUB_REF_NAME" != "v${version}" ]]; then
   echo "GITHUB_REF_NAME=$GITHUB_REF_NAME no coincide con la versión de Cargo.toml ($version)" >&2
   exit 1
 fi
