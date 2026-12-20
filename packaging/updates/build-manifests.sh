@@ -15,21 +15,39 @@ fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-printf '%s' "$MINISIGN_SECRET_KEY" > "$work/key"
+# El secret puede guardar el contenido del .key o su base64 de una línea
+# (como estaba en Tauri). Se detecta por el prefijo, nunca se imprime.
+key_content="$MINISIGN_SECRET_KEY"
+if [[ "$key_content" != "untrusted comment:"* ]]; then
+  key_content="$(printf '%s' "$MINISIGN_SECRET_KEY" | base64 -d 2>/dev/null)" || {
+    echo "MINISIGN_SECRET_KEY no es una clave minisign ni su base64" >&2
+    exit 1
+  }
+fi
+printf '%s' "$key_content" > "$work/key"
 chmod 600 "$work/key"
 sign_key="$work/key"
 export MINISIGN_KEY_PASSWORD="${MINISIGN_SECRET_KEY_PASSWORD:-}"
 
 # minisign solo acepta la contraseña por TTY. script(1) da la pty y la
 # contraseña se pipea adentro; sin esto cada firma quedaría esperando input.
+# Un manifiesto sin firma es peor que ninguno: el error corta el job.
 sign() {
-  script -qec "bash -c 'printf \"%s\\n\" \"\$MINISIGN_KEY_PASSWORD\" | minisign -S -f -s \"$sign_key\" -m \"$1\"'" /dev/null >/dev/null 2>&1
-  base64 -w0 "$1.minisig"
-  rm -f "$1.minisig"
+  local file="$1"
+  script -qec "bash -c 'printf \"%s\\n\" \"\$MINISIGN_KEY_PASSWORD\" | minisign -S -f -s \"$sign_key\" -m \"$file\"'" /dev/null >/dev/null || true
+  if [[ ! -s "$file.minisig" ]]; then
+    echo "minisign no firmó $file (¿contraseña de la clave?)" >&2
+    exit 1
+  fi
+  base64 -w0 "$file.minisig"
+  rm -f "$file.minisig"
 }
 
-version="${GITHUB_REF_NAME:+${GITHUB_REF_NAME#v}}"
-version="${version:-$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)}"
+version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+if [[ -n "${GITHUB_REF_NAME:-}" && "$GITHUB_REF_NAME" != "v${version}" ]]; then
+  echo "GITHUB_REF_NAME=$GITHUB_REF_NAME no coincide con la versión de Cargo.toml ($version)" >&2
+  exit 1
+fi
 channel="stable"
 [[ "${PRERELEASE:-false}" == "true" ]] && channel="prerelease"
 notes_url="https://github.com/CubicLauncherDevs/CubicLauncher/releases/tag/v${version}"
@@ -96,6 +114,20 @@ jq -n \
   --argjson assets "$assets" \
   '{version: $version, channel: $channel, notes: $notes, assets: $assets}' \
   > dist/native.json
+
+# Un manifiesto con versión inválida o sin firma no se publica.
+if ! jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$")' dist/native.json >/dev/null; then
+  echo "native.json tiene una versión inválida: $version" >&2
+  exit 1
+fi
+if jq -e '(.platforms[]?.signature // "x") == ""' dist/latest.json >/dev/null; then
+  echo "latest.json tiene firmas vacías" >&2
+  exit 1
+fi
+if jq -e '.assets[]?.signature == ""' dist/native.json >/dev/null; then
+  echo "native.json tiene firmas vacías" >&2
+  exit 1
+fi
 
 echo "--- latest.json"
 cat dist/latest.json
