@@ -1057,6 +1057,110 @@ impl Render for CubicApp {
         };
 
         let drag_tokens = self.tokens;
+        let update_banner = if self.update_dismissed {
+            None
+        } else {
+            self.update_available.as_ref().map(|info| {
+                let subtitle = if self.update_busy {
+                    let percent = self
+                        .update_progress
+                        .map(|done| (done as f64 / info.asset.size.max(1) as f64 * 100.0) as u64)
+                        .unwrap_or(0);
+                    format!(
+                        "{}… {}%",
+                        crate::services::i18n::t("main.updateDownloading"),
+                        percent.min(100)
+                    )
+                } else {
+                    info.notes.clone()
+                };
+                let mut card = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .px(px(14.0))
+                    .py(px(10.0))
+                    .rounded(drag_tokens.radius_lg)
+                    .border_1()
+                    .border_color(drag_tokens.border)
+                    .bg(drag_tokens.bg_card)
+                    .shadow(vec![drag_tokens.shadow_lg.to_box_shadow()])
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.6))
+                                    .font(drag_tokens.font(gpui::FontWeight::BOLD))
+                                    .text_color(drag_tokens.text_primary)
+                                    .child(format!(
+                                        "{} · {}",
+                                        crate::services::i18n::t("main.updateTitle"),
+                                        info.version
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.2))
+                                    .text_color(drag_tokens.text_secondary)
+                                    .child(subtitle),
+                            ),
+                    );
+                if !self.update_busy {
+                    card = card
+                        .child(
+                            div()
+                                .id("update-install")
+                                .px(px(12.0))
+                                .py(px(6.0))
+                                .rounded(drag_tokens.radius_sm)
+                                .bg(drag_tokens.accent)
+                                .text_size(px(11.2))
+                                .font(drag_tokens.font(gpui::FontWeight::BOLD))
+                                .text_color(drag_tokens.accent_text)
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _event, _window, cx| {
+                                        this.install_update(cx);
+                                    }),
+                                )
+                                .child(crate::services::i18n::t("main.updateInstall")),
+                        )
+                        .child(
+                            div()
+                                .id("update-dismiss")
+                                .px(px(10.0))
+                                .py(px(6.0))
+                                .rounded(drag_tokens.radius_sm)
+                                .text_size(px(11.2))
+                                .font(drag_tokens.font(gpui::FontWeight::BOLD))
+                                .text_color(drag_tokens.text_secondary)
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _event, _window, cx| {
+                                        this.dismiss_update(cx);
+                                    }),
+                                )
+                                .child(crate::services::i18n::t("main.updateLater")),
+                        );
+                }
+                div()
+                    .id("update-banner")
+                    .absolute()
+                    .top(px(12.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(card)
+                    .into_any_element()
+            })
+        };
         let ripple_overlay = self.theme_ripple.as_ref().and_then(|ripple| {
             let screenshot = ripple.screenshot.clone()?;
             let viewport = window.viewport_size();
@@ -1257,6 +1361,7 @@ impl Render for CubicApp {
             .when_some(sidebar_tooltip, |this, tooltip| this.child(tooltip))
             .when_some(market_deps_modal, |this, modal| this.child(modal))
             .when_some(ripple_overlay, |this, ripple| this.child(ripple))
+            .when_some(update_banner, |this, banner| this.child(banner))
             .when(self.drag_overlay, |this| {
                 this.child(drag_drop_overlay(&drag_tokens))
             })

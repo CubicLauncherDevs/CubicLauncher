@@ -12,7 +12,7 @@ Unicode true
 !define ROOT "${__FILEDIR__}\..\.."
 
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
-OutFile "${ROOT}\dist\windows\CubicLauncher-Setup-${PRODUCT_VERSION}.exe"
+OutFile "${ROOT}\dist\windows\CubicLauncher-Setup.exe"
 InstallDir "$LOCALAPPDATA\CubicLauncher"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel user

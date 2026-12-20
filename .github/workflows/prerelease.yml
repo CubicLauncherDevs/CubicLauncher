@@ -1,4 +1,4 @@
-name: Build Prerelease Draft
+name: Build Prerelease
 
 on:
     workflow_dispatch:
@@ -82,30 +82,78 @@ jobs:
             - name: Warm cache
               if: inputs.cache_only
               run: cargo check --locked -p cubiclauncher
-            - name: Publish prerelease
+            - name: Publish prerelease (Windows)
               if: ${{ !inputs.cache_only && runner.os == 'Windows' }}
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               shell: pwsh
               run: |
-                  $tag = "v${{ github.run_number }}-dev"
+                  # Tag de versión real y release publicado: el Worker solo ve
+                  # releases publicadas y descarta tags tipo v123-dev.
+                  $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+                  $tag = "v$version"
                   gh release view $tag 2>$null; if ($LASTEXITCODE -ne 0) {
-                    gh release create $tag --draft --prerelease --title "CubicLauncher DEV Build #${{ github.run_number }}" --notes "Build automático desde develop."
+                    gh release create $tag --prerelease --title "CubicLauncher $tag (dev)" --notes "Build automático desde develop."
                   }
                   gh release upload $tag dist/windows/*.exe --clobber
-            - name: Publish prerelease
+            - name: Publish prerelease (Unix)
               if: ${{ !inputs.cache_only && runner.os != 'Windows' }}
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               shell: bash
               run: |
-                  tag="v${{ github.run_number }}-dev"
+                  version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+                  tag="v$version"
                   gh release view "$tag" >/dev/null 2>&1 || \
-                    gh release create "$tag" --draft --prerelease \
-                      --title "CubicLauncher DEV Build #${{ github.run_number }}" \
+                    gh release create "$tag" --prerelease \
+                      --title "CubicLauncher $tag (dev)" \
                       --notes "Build automático desde develop."
                   if [ "${{ runner.os }}" = "Linux" ]; then
                     gh release upload "$tag" dist/linux/*.deb dist/linux/*.rpm --clobber
                   else
                     gh release upload "$tag" dist/macos/*.dmg --clobber
                   fi
+
+    manifests:
+        needs: prerelease
+        if: ${{ !inputs.cache_only }}
+        name: Sign and publish manifests
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        env:
+            GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            # Mismos nombres que la época de Tauri para no tocar los secrets ya
+            # configurados. Deberían llamarse UPDATE_SIGNING_PRIVATE_KEY(_PASSWORD):
+            # son la clave del updater, ya sin relación con Tauri.
+            MINISIGN_SECRET_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+            MINISIGN_SECRET_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+            PRERELEASE: "true"
+        steps:
+            - uses: actions/checkout@v4
+            - name: Install minisign
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y --no-install-recommends minisign jq
+            - name: Download release assets
+              run: |
+                  tag="v$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+                  mkdir -p dist/assets
+                  gh release download "$tag" --dir dist/assets --pattern '*.exe' --pattern '*.deb' --pattern '*.rpm' --pattern '*.AppImage' --pattern '*.dmg'
+                  ls -la dist/assets
+            - name: Sign assets and build manifests
+              run: packaging/updates/build-manifests.sh
+            - name: Upload manifests
+              run: |
+                  tag="v$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+                  gh release upload "$tag" dist/latest.json dist/native.json --clobber
+            - name: Purge update Worker cache
+              env:
+                  UPDATE_WORKER_PURGE_URL: ${{ secrets.UPDATE_WORKER_PURGE_URL }}
+                  UPDATE_WORKER_PURGE_KEY: ${{ secrets.UPDATE_WORKER_PURGE_KEY }}
+              run: |
+                  [ -n "$UPDATE_WORKER_PURGE_URL" ] || { echo "sin UPDATE_WORKER_PURGE_URL; se saltea"; exit 0; }
+                  for channel in stable prerelease; do
+                    curl -fsS -X POST -H "x-purge-key: $UPDATE_WORKER_PURGE_KEY" \
+                      "$UPDATE_WORKER_PURGE_URL?channel=$channel" || echo "purge $channel failed (continuing)"
+                  done

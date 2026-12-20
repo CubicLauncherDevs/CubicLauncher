@@ -109,6 +109,10 @@ pub struct CubicApp {
     theme_generation: u64,
     theme_ripple: Option<ThemeRipple>,
     theme_ripple_id: u64,
+    update_available: Option<crate::services::updates::UpdateInfo>,
+    update_dismissed: bool,
+    update_busy: bool,
+    update_progress: Option<u64>,
     window_handle: gpui::AnyWindowHandle,
     java_prompt: Option<JavaPromptState>,
     drawer: DrawerState,
@@ -238,6 +242,7 @@ mod modpack;
 mod profile;
 mod render;
 mod run;
+mod update;
 
 pub use run::run;
 

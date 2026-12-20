@@ -597,6 +597,10 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         theme_generation: 0,
                         theme_ripple: None,
                         theme_ripple_id: 0,
+                        update_available: None,
+                        update_dismissed: false,
+                        update_busy: false,
+                        update_progress: None,
                         window_handle: window.window_handle(),
                         java_prompt: None,
                         drawer: DrawerState::default(),
@@ -1097,6 +1101,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                     }
                     view.update(cx, |app, cx| {
                         app.refresh_active_user(cx);
+                        app.check_for_updates(cx);
                         cx.observe_window_bounds(window, |_, _, cx| cx.notify())
                             .detach();
                         let mut instance_changes = crate::services::instances::watch_instances();

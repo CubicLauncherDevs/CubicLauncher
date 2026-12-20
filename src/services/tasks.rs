@@ -76,6 +76,23 @@ pub fn queue_setting(key: String, value: Value) {
     let _ = settings_sender().send((key, value));
 }
 
+/// Writes the cached document to disk synchronously. For process exits that
+/// cannot wait for the coalesced writer (self-update hand-off).
+pub fn flush_settings_now() {
+    let document = settings_document();
+    let path = settings_path();
+    let Ok(serialized) = serde_json::to_string_pretty(&document) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let temp = path.with_extension("cub.tmp");
+    if std::fs::write(&temp, serialized).is_ok() {
+        let _ = std::fs::rename(temp, path);
+    }
+}
+
 fn settings_sender() -> &'static mpsc::UnboundedSender<(String, Value)> {
     SETTINGS_TX.get_or_init(|| {
         let (tx, mut rx) = mpsc::unbounded_channel::<(String, Value)>();

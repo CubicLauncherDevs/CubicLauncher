@@ -14,17 +14,30 @@ jobs:
         runs-on: ubuntu-latest
         permissions:
             contents: write
+        outputs:
+            prerelease: ${{ steps.meta.outputs.prerelease }}
         steps:
             - uses: actions/checkout@v4
+            - name: Release metadata
+              id: meta
+              # Un tag con sufijo (-beta.N, -rc.N) se publica como prerelease;
+              # el Worker elige entre estable y prerelease por ese flag.
+              run: |
+                  if [[ "${{ github.ref_name }}" == *-* ]]; then
+                      echo "prerelease=true" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "prerelease=false" >> "$GITHUB_OUTPUT"
+                  fi
             - name: Create draft release
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: |
                   gh release view "${{ github.ref_name }}" >/dev/null 2>&1 || \
-                    gh release create "${{ github.ref_name }}" \
-                      --draft \
-                      --title "CubicLauncher ${{ github.ref_name }}" \
-                      --notes "Release automática de CubicLauncher ${{ github.ref_name }}."
+                  gh release create "${{ github.ref_name }}" \
+                    --draft \
+                    $( [[ "${{ steps.meta.outputs.prerelease }}" == "true" ]] && echo --prerelease ) \
+                    --title "CubicLauncher ${{ github.ref_name }}" \
+                    --notes "Release automática de CubicLauncher ${{ github.ref_name }}."
 
     build:
         needs: prepare
@@ -65,7 +78,7 @@ jobs:
                   curl -L -o "$HOME/.local/bin/linuxdeploy" https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
                   curl -L -o "$HOME/.local/bin/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
                   chmod +x "$HOME/.local/bin/linuxdeploy" "$HOME/.local/bin/appimagetool"
-              echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
+                  echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
                   echo "$HOME/.local/bin" >> "$GITHUB_PATH"
             - name: Install NSIS
               if: runner.os == 'Windows'
@@ -111,3 +124,44 @@ jobs:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               shell: bash
               run: gh release upload "${{ github.ref_name }}" ${{ matrix.artifact_glob }} --clobber
+
+    manifests:
+        needs: [prepare, build]
+        name: Sign and publish manifests
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        env:
+            GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            # Mismos nombres que la época de Tauri para no tocar los secrets ya
+            # configurados. Deberían llamarse UPDATE_SIGNING_PRIVATE_KEY(_PASSWORD):
+            # son la clave del updater, ya sin relación con Tauri.
+            MINISIGN_SECRET_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+            MINISIGN_SECRET_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        steps:
+            - uses: actions/checkout@v4
+            - name: Install minisign
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y --no-install-recommends minisign jq
+            - name: Download release assets
+              run: |
+                  mkdir -p dist/assets
+                  gh release download "${{ github.ref_name }}" --dir dist/assets --pattern '*.exe' --pattern '*.deb' --pattern '*.rpm' --pattern '*.AppImage' --pattern '*.dmg'
+                  ls -la dist/assets
+            - name: Sign assets and build manifests
+              env:
+                  PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+              run: packaging/updates/build-manifests.sh
+            - name: Upload manifests
+              run: gh release upload "${{ github.ref_name }}" dist/latest.json dist/native.json --clobber
+            - name: Purge update Worker cache
+              env:
+                  UPDATE_WORKER_PURGE_URL: ${{ secrets.UPDATE_WORKER_PURGE_URL }}
+                  UPDATE_WORKER_PURGE_KEY: ${{ secrets.UPDATE_WORKER_PURGE_KEY }}
+              run: |
+                  [ -n "$UPDATE_WORKER_PURGE_URL" ] || { echo "sin UPDATE_WORKER_PURGE_URL; se saltea"; exit 0; }
+                  for channel in stable prerelease; do
+                    curl -fsS -X POST -H "x-purge-key: $UPDATE_WORKER_PURGE_KEY" \
+                      "$UPDATE_WORKER_PURGE_URL?channel=$channel" || echo "purge $channel failed (continuing)"
+                  done

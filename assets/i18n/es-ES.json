@@ -643,7 +643,11 @@
 		"noInstanceTitle": "No se ha seleccionado ninguna instancia",
 		"noInstanceDesc": "Elige una instancia de la barra lateral para comenzar",
 		"dropOverlayTitle": "Suelta tu modpack o theme aquí",
-		"dropOverlayDesc": "Los archivos .mrpack y .zip se importarán automáticamente"
+		"dropOverlayDesc": "Los archivos .mrpack y .zip se importarán automáticamente",
+		"updateTitle": "Nueva versión disponible",
+		"updateInstall": "Actualizar ahora",
+		"updateLater": "Ahora no",
+		"updateDownloading": "Descargando actualización"
 	},
 	"sidebar": {
 		"yourInstances": "Tus Instancias",
