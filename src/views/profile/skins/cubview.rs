@@ -757,68 +757,87 @@ fn add_box(
 }
 
 fn add_cape(faces: &mut Vec<Face>) {
+    // skin3d: caja 10x16x1 en un grupo rotado Y=PI y X=10.8° en el cuello.
+    // La rotación Y deja la cara frontal de la caja como cara externa visible
+    // desde atrás; sin ella se ve la región interna de la textura (al revés).
     let tilt = 10.8_f32.to_radians();
-    let pivot_y = 8.0;
-    let rotate = |x: f32, y: f32, z: f32| -> Vec3 {
-        let dy = y - pivot_y;
-        Vec3::new(x, pivot_y + dy * tilt.cos(), z + dy * tilt.sin())
+    let transform = |x: f32, y: f32, z: f32| -> Vec3 {
+        // Grupo: y en [0,-16] desde el cuello, z en [0,1] (caja + offset).
+        let (x, y, z) = (-x, y, -z);
+        Vec3::new(
+            x,
+            8.0 + y * tilt.cos() - z * tilt.sin(),
+            -2.0 + y * tilt.sin() + z * tilt.cos(),
+        )
     };
-    // Caja fina 10x16x1 con UVs de caja (skin3d): el plano único se veía
-    // desfasado de perfil porque el frente/dorso no coincidían con los cantos.
+    let direction = |x: f32, y: f32, z: f32| -> Vec3 {
+        let (x, y, z) = (-x, y, -z);
+        Vec3::new(
+            x,
+            y * tilt.cos() - z * tilt.sin(),
+            y * tilt.sin() + z * tilt.cos(),
+        )
+    };
     let c = [
-        rotate(-5.0, 8.0, -3.4),
-        rotate(5.0, 8.0, -3.4),
-        rotate(5.0, 8.0, -2.4),
-        rotate(-5.0, 8.0, -2.4),
-        rotate(-5.0, -8.0, -3.4),
-        rotate(5.0, -8.0, -3.4),
-        rotate(5.0, -8.0, -2.4),
-        rotate(-5.0, -8.0, -2.4),
+        transform(-5.0, 0.0, 1.0),
+        transform(5.0, 0.0, 1.0),
+        transform(-5.0, -16.0, 1.0),
+        transform(5.0, -16.0, 1.0),
+        transform(-5.0, 0.0, 0.0),
+        transform(5.0, 0.0, 0.0),
+        transform(-5.0, -16.0, 0.0),
+        transform(5.0, -16.0, 0.0),
     ];
+    // px
     push_face(
         faces,
-        Vec3::new(0.0, 1.0, 0.0),
-        [c[0], c[1], c[2], c[3]],
-        [(1.0, 0.0), (11.0, 0.0), (11.0, 1.0), (1.0, 1.0)],
-        true,
-        true,
-    );
-    push_face(
-        faces,
-        Vec3::new(0.0, -1.0, 0.0),
-        [c[7], c[6], c[5], c[4]],
-        [(11.0, 0.0), (21.0, 0.0), (21.0, 1.0), (11.0, 1.0)],
-        true,
-        true,
-    );
-    push_face(
-        faces,
-        Vec3::new(-1.0, 0.0, 0.0),
-        [c[0], c[3], c[7], c[4]],
-        [(0.0, 1.0), (1.0, 1.0), (1.0, 17.0), (0.0, 17.0)],
-        true,
-        true,
-    );
-    push_face(
-        faces,
-        Vec3::new(0.0, 0.0, 1.0),
-        [c[3], c[2], c[6], c[7]],
-        [(1.0, 1.0), (11.0, 1.0), (11.0, 17.0), (1.0, 17.0)],
-        true,
-        true,
-    );
-    push_face(
-        faces,
-        Vec3::new(1.0, 0.0, 0.0),
-        [c[2], c[1], c[5], c[6]],
+        direction(1.0, 0.0, 0.0),
+        [c[1], c[5], c[7], c[3]],
         [(11.0, 1.0), (12.0, 1.0), (12.0, 17.0), (11.0, 17.0)],
         true,
         true,
     );
+    // nx
     push_face(
         faces,
-        Vec3::new(0.0, 0.0, -1.0),
+        direction(-1.0, 0.0, 0.0),
+        [c[4], c[0], c[2], c[6]],
+        [(0.0, 1.0), (1.0, 1.0), (1.0, 17.0), (0.0, 17.0)],
+        true,
+        true,
+    );
+    // py
+    push_face(
+        faces,
+        direction(0.0, 1.0, 0.0),
         [c[1], c[0], c[4], c[5]],
+        [(11.0, 1.0), (1.0, 1.0), (1.0, 0.0), (11.0, 0.0)],
+        true,
+        true,
+    );
+    // ny
+    push_face(
+        faces,
+        direction(0.0, -1.0, 0.0),
+        [c[6], c[7], c[3], c[2]],
+        [(11.0, 1.0), (21.0, 1.0), (21.0, 0.0), (11.0, 0.0)],
+        true,
+        true,
+    );
+    // pz (externa tras la rotación Y)
+    push_face(
+        faces,
+        direction(0.0, 0.0, 1.0),
+        [c[0], c[1], c[3], c[2]],
+        [(1.0, 1.0), (11.0, 1.0), (11.0, 17.0), (1.0, 17.0)],
+        true,
+        true,
+    );
+    // nz (interna, contra el torso)
+    push_face(
+        faces,
+        direction(0.0, 0.0, -1.0),
+        [c[5], c[4], c[6], c[7]],
         [(12.0, 1.0), (22.0, 1.0), (22.0, 17.0), (12.0, 17.0)],
         true,
         true,
@@ -1452,7 +1471,8 @@ mod tests {
             [176, 48],
             "hat front center",
         );
-        // Centro de la cara trasera de la capa (caja): región (12,1-22,17).
+        // Centro de la cara externa de la capa (viene de la frontal de la caja
+        // rotada Y=PI, como en skin3d): región (1,1-11,17) → texel (6,9).
         let cape_tex = gradient_texture(64, 32);
         let mut cape_faces = Vec::new();
         add_cape(&mut cape_faces);
@@ -1471,11 +1491,11 @@ mod tests {
             texel_at(
                 &cape_render,
                 256,
-                Vec3::new(0.0, 0.14, -4.9),
+                Vec3::new(0.0, 0.33, -4.48),
                 std::f32::consts::PI,
                 0.0,
             ),
-            [68, 36],
+            [24, 36],
             "cape center",
         );
     }
