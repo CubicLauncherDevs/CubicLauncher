@@ -52,12 +52,16 @@ impl CubicApp {
             return;
         }
         self.log_windows.remove(&uuid);
+        // Con sesión activa el ring es la fuente de verdad: si está vacío la
+        // sesión recién empezó (o se limpió a mano) y el disco solo resucitaría
+        // líneas de sesiones anteriores.
+        let session_active = self.session_uuid.as_deref() == Some(uuid.as_str());
         let history_handle = crate::services::tasks::spawn_blocking({
             let uuid = uuid.clone();
             let name = name.clone();
             move || {
                 let ring = crate::services::logs::snapshot(&uuid);
-                if ring.is_empty() {
+                if ring.is_empty() && !session_active {
                     crate::services::logs::history_from_disk(
                         &name,
                         crate::services::logs::history_limit(),

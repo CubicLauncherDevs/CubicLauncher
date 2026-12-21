@@ -564,6 +564,13 @@ impl CubicApp {
         let base_playtime = instance.playtime_seconds;
         match start_launch(instance.name, PathBuf::from(instance.path), server) {
             Ok(handle) => {
+                // Nueva sesión: se descarta el ring anterior al lanzar, no al
+                // salir, para conservar el log de un crash hasta este momento.
+                crate::services::logs::clear(&instance_uuid);
+                if let Some(view) = self.log_windows.get(&instance_uuid).cloned() {
+                    view.update(cx, |view, _window, cx| view.clear_logs(cx))
+                        .ok();
+                }
                 self.session_uuid = Some(instance_uuid);
                 self.session_base_playtime = base_playtime;
                 self.session_started = None;

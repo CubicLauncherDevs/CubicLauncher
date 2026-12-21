@@ -400,4 +400,17 @@ mod tests {
         assert!(LogLevel::Stderr.is_error());
         assert!(!LogLevel::Info.is_warning_or_error());
     }
+
+    #[test]
+    fn clear_empties_only_that_ring() {
+        push_line("test-clear-a", "vieja", None);
+        push_line("test-clear-b", "ajena", None);
+        clear("test-clear-a");
+        assert!(snapshot("test-clear-a").is_empty());
+        assert_eq!(snapshot("test-clear-b").len(), 1);
+        push_line("test-clear-a", "nueva", None);
+        let ring = snapshot("test-clear-a");
+        assert_eq!(ring.len(), 1);
+        assert_eq!(&*ring[0].text, "nueva");
+    }
 }

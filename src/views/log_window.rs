@@ -331,7 +331,7 @@ impl LogWindowView {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 
-    fn clear_logs(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn clear_logs(&mut self, cx: &mut Context<Self>) {
         self.lines.clear();
         self.pending.clear();
         self.match_cursor = 0;
