@@ -69,7 +69,8 @@
 		"retry": "Reload",
 		"close": "Close",
 		"readError": "Could not read the modpack file.",
-		"previewUnavailable": "The modpack preview is no longer available."
+		"previewUnavailable": "The modpack preview is no longer available.",
+		"instanceNotBased": "This instance is not based on a modpack"
 	},
 	"id": "en-US",
 	"migration": {
@@ -106,7 +107,8 @@
 		"error": "Migration failed",
 		"cancelled": "Cancelled",
 		"downloadHint": "Versions and loaders for migrated instances are added to the download queue. You can check their installation there.",
-		"done": "Done"
+		"done": "Done",
+		"progressDetail": "Instance {index} of {total} · {name}"
 	},
 	"minecraftJar": {
 		"description": "Add mods to the contents of minecraft.jar or select a complete custom JAR for this instance.",
@@ -127,7 +129,8 @@
 		"loading": "Loading JAR configuration…",
 		"working": "Saving JAR changes…",
 		"retry": "Retry",
-		"moreInfo": "More info"
+		"moreInfo": "More info",
+		"modsCount": "Mods ({count})"
 	},
 	"servers": {
 		"title": "Servers",
@@ -164,7 +167,8 @@
 		"empty": "No servers saved in this instance. Add your first server.",
 		"noResults": "No servers match your search.",
 		"running": "Close Minecraft before editing the server list. Status checks remain available.",
-		"deleteConfirm": "Remove “{name}” from this instance's multiplayer list?"
+		"deleteConfirm": "Remove “{name}” from this instance's multiplayer list?",
+		"ariaLabel": "Servers · {name}"
 	},
 	"worlds": {
 		"title": "Worlds",
@@ -210,7 +214,9 @@
 		"completed": "Operation completed.",
 		"files": "{count} files",
 		"previous": "Previous",
-		"next": "Next"
+		"next": "Next",
+		"openingDatapacks": "Opening datapacks…",
+		"ariaLabel": "Worlds · {name}"
 	},
 	"logWindow": {
 		"actions": "Actions",
@@ -235,7 +241,19 @@
 		"edit": "Edit",
 		"retry": "Retry",
 		"select": "Select...",
-		"resizePanel": "Resize panel"
+		"resizePanel": "Resize panel",
+		"downloadsCount": "{count} downloads",
+		"deleting": "Deleting...",
+		"searchPlaceholder": "Search..."
+	},
+	"filePicker": {
+		"image": "Image",
+		"instanceZip": "Instance ZIP",
+		"minecraftSkin": "Minecraft Skin"
+	},
+	"markdown": {
+		"imageError": "Could not load the image",
+		"video": "Video"
 	},
 	"languages": {
 		"es": "Spanish",
@@ -466,7 +484,8 @@
 			"installingBtn": "Installing update",
 			"installUpdateBtn": "Install Update",
 			"autoUpdatesHint": "Keep the launcher updated to receive the latest improvements.",
-			"themeLabel": "Theme"
+			"themeLabel": "Theme",
+			"cbthTheme": "CBTH Theme"
 		},
 		"minecraft": {
 			"perfTitle": "Performance (RAM)",
@@ -647,7 +666,8 @@
 		"updateTitle": "New version available",
 		"updateInstall": "Update now",
 		"updateLater": "Not now",
-		"updateDownloading": "Downloading update"
+		"updateDownloading": "Downloading update",
+		"settingsSubtitle": "Launcher preferences go here"
 	},
 	"sidebar": {
 		"yourInstances": "Your Instances",
@@ -689,7 +709,8 @@
 		"createShortcut": "Create shortcut",
 		"pin": "Pin",
 		"unpin": "Unpin",
-		"pinned": "Pinned instance"
+		"pinned": "Pinned instance",
+		"completedCount": "{count} completed"
 	},
 	"userMenu": {
 		"title": "User Profile",
@@ -815,7 +836,17 @@
 					"characters": "Characters",
 					"creatures": "Creatures"
 				}
-			}
+			},
+			"imageEmpty": "The image is empty",
+			"imageTooLarge": "The image is too large",
+			"textureUrlEmpty": "The texture URL is empty",
+			"textureTooLarge": "The texture exceeds the allowed size",
+			"imageDecodeError": "Could not decode the image: {error}",
+			"textureReadError": "Error reading the texture: {error}",
+			"fileNotExists": "The file '{name}' does not exist",
+			"fileNotImage": "The file '{name}' is not an image",
+			"fileReadError": "Error reading file: {error}",
+			"textureUnreadable": "Could not read the texture"
 		},
 		"authModal": {
 			"title": "Microsoft Login",
@@ -830,7 +861,9 @@
 			"waiting": "Waiting for authentication...",
 			"success": "Logged in successfully!",
 			"errorTitle": "Authentication error",
-			"error": "Failed to login: {error}"
+			"error": "Failed to login: {error}",
+			"codeCopied": "Code copied!",
+			"copyCodeHint": "Click to copy the code"
 		},
 		"elySkin": {
 			"title": "Ely.by skin",
@@ -877,7 +910,8 @@
 		}
 	},
 	"launch": {
-		"jreMissingBody": "Java {version} is not installed. Would you like to install it now to launch this instance?"
+		"jreMissingBody": "Java {version} is not installed. Would you like to install it now to launch this instance?",
+		"jreMissingTitle": "Java is not installed"
 	},
 	"instanceView": {
 		"playtime": "Played: {time}",
@@ -1056,7 +1090,19 @@
 			"curseForgeRelease": "Release",
 			"curseForgeBeta": "Beta",
 			"curseForgeAlpha": "Alpha"
-		}
+		},
+		"downloadingMinecraft": "Downloading Minecraft",
+		"downloadingModpack": "Downloading Modpack",
+		"marketNotImplemented": "Market is not implemented yet; installed mods are shown.",
+		"noInstalledMods": "No installed mods",
+		"noSavedServers": "No saved servers",
+		"noScreenshotsFound": "No screenshots",
+		"noWorlds": "No worlds",
+		"noResourcePacks": "No resource packs",
+		"noShaderPacks": "No shader packs",
+		"diagnosticsNoLogs": "There are no logs in the logs folder.",
+		"instancePath": "Instance path",
+		"worldSingular": "World"
 	},
 	"instanceEditor": {
 		"generalTitle": "General",
@@ -1087,7 +1133,8 @@
 			"savedFromInstance": "Profile created from the instance",
 			"saveFromInstanceError": "Could not save the current options",
 			"noOptionsFile": "This instance does not have an options.txt yet"
-		}
+		},
+		"repair": "Repair"
 	},
 	"optionsProfiles": {
 		"title": "options.txt profiles",
@@ -1327,7 +1374,17 @@
 		"nextBtn": "Next",
 		"backBtn": "Back",
 		"stepInfo": "Info",
-		"stepVersion": "Version"
+		"stepVersion": "Version",
+		"defaultName": "My instance",
+		"noLoaderNeeded": "No loader needed",
+		"selectMcVersionPlaceholder": "Select Minecraft version",
+		"selectLoaderVersionPlaceholder": "Select loader version",
+		"minecraftVersionRequired": "Select a Minecraft version",
+		"loaderVersionRequired": "Select a loader version",
+		"loadingDescription": "Loading description...",
+		"searching": "Searching...",
+		"uploadIconBtn": "Upload icon",
+		"zipNoInstanceCub": "The ZIP does not contain instance.cub; it may not be importable as a CubicLauncher instance."
 	},
 	"themes": {
 		"importSuccess": "Theme imported",
@@ -1497,7 +1554,8 @@
 		"AUTH_BLOCKED": "Internal error: {error}",
 		"AUTH_SESSION_EXPIRED": "Session expired. Sign in again: {error}",
 		"INST_BUSY": "Instance is running",
-		"GENERIC": "An unexpected error occurred: {error}"
+		"GENERIC": "An unexpected error occurred: {error}",
+		"INST_DELETE_RUNNING": "An instance cannot be deleted while it is running"
 	},
 	"versionDownloader": {
 		"descriptions": {
@@ -1591,7 +1649,8 @@
 			"unidentified": "This file has not been linked to Modrinth or CurseForge yet. Its versions cannot be checked.",
 			"incompatible": "This version is not compatible with the instance's Minecraft version and loader.",
 			"busy": "Wait for the current mod operation to finish.",
-			"missingTarget": "The selection does not include a valid version of the mod."
+			"missingTarget": "The selection does not include a valid version of the mod.",
+			"installedSuffix": " · Installed"
 		},
 		"manage": {
 			"title": "Manage installed content",
@@ -1696,7 +1755,8 @@
 			"updateAvailable": "Update",
 			"incompatible": "Incompatible",
 			"local": "Local",
-			"doubleClickInstall": "Double click the card to install"
+			"doubleClickInstall": "Double click the card to install",
+			"byAuthor": "by {author}"
 		},
 		"detail": {
 			"projectInfo": "Project information",
@@ -1739,7 +1799,8 @@
 			"openOnModrinth": "Open on Modrinth",
 			"openOnCurseForge": "Open on CurseForge",
 			"noSelection": "Select a mod to view its details",
-			"by": "by"
+			"by": "by",
+			"gallery": "Gallery"
 		}
 	},
 	"diagnostics": {

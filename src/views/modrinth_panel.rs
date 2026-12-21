@@ -10,6 +10,7 @@ use gpui::{
 use crate::callbacks::*;
 use crate::components::input::TextInput;
 use crate::components::select::Select;
+use crate::services::i18n;
 use crate::services::modrinth::{ModrinthProject, ModrinthVersion};
 use crate::theme::Tokens;
 
@@ -163,7 +164,10 @@ fn detail_view(
             div()
                 .text_size(px(9.8))
                 .text_color(tokens.text_muted)
-                .child(format!("{} descargas", format_downloads(downloads))),
+                .child(i18n::t_params(
+                    "common.downloadsCount",
+                    &[("count", &format_downloads(downloads))],
+                )),
         );
     }
 
@@ -222,7 +226,7 @@ fn detail_view(
                     .text_size(px(8.4))
                     .font(tokens.font(gpui::FontWeight(600.0)))
                     .text_color(tokens.text_muted)
-                    .child("NOMBRE DE LA INSTANCIA"),
+                    .child(i18n::t("createInstance.nameLabel").to_uppercase()),
             )
             .child(
                 div()
@@ -256,7 +260,7 @@ fn detail_view(
                     .text_size(px(8.4))
                     .font(tokens.font(gpui::FontWeight(600.0)))
                     .text_color(tokens.text_muted)
-                    .child("VERSIÓN"),
+                    .child(i18n::t("createInstance.versionLabel").to_uppercase()),
             )
             .child(state.version_select.clone())
     };
@@ -392,7 +396,7 @@ fn detail_view(
         div()
             .text_size(px(11.0))
             .text_color(tokens.text_muted)
-            .child("Cargando descripción...")
+            .child(i18n::t("createInstance.loadingDescription"))
             .into_any_element()
     } else if let Some(body) = state.readme.filter(|body| !body.trim().is_empty()) {
         crate::components::markdown::render_markdown_with_images(tokens, body, state.readme_images)
@@ -600,9 +604,9 @@ pub fn render(
                             div()
                                 .text_size(px(9.1))
                                 .text_color(tokens.text_muted)
-                                .child(format!(
-                                    "{} descargas",
-                                    format_downloads(project.downloads)
+                                .child(i18n::t_params(
+                                    "common.downloadsCount",
+                                    &[("count", &format_downloads(project.downloads))],
                                 )),
                         ),
                 )

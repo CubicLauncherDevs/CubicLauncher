@@ -8,6 +8,7 @@ use gpui::{
 };
 
 use crate::callbacks::*;
+use crate::services::i18n;
 use crate::services::instances::{Instance, InstanceIcon};
 use crate::services::launch::LaunchStatus;
 use crate::theme::Tokens;
@@ -259,7 +260,7 @@ fn section_panel(
                 div()
                     .text_size(px(12.0))
                     .text_color(tokens.text_muted)
-                    .child("Market todavía no está implementado; se muestran los mods instalados."),
+                    .child(i18n::t("instanceView.marketNotImplemented")),
             )
             .child(entries_list(tokens, instance, &section, sub, state, false))
             .into_any_element()
@@ -298,13 +299,13 @@ fn section_panel(
                 .text_size(px(12.0))
                 .text_color(tokens.text_muted)
                 .child(match section.as_str() {
-                    "market" => "No hay mods instalados",
-                    "servers" => "No hay servidores guardados",
-                    "screenshots" => "No hay capturas",
-                    "worlds" => "No hay mundos",
-                    "resources" => "No hay paquetes de recursos",
-                    "shaderpacks" => "No hay shader packs",
-                    _ => "Vacío",
+                    "market" => i18n::t("instanceView.noInstalledMods"),
+                    "servers" => i18n::t("instanceView.noSavedServers"),
+                    "screenshots" => i18n::t("instanceView.noScreenshotsFound"),
+                    "worlds" => i18n::t("instanceView.noWorlds"),
+                    "resources" => i18n::t("instanceView.noResourcePacks"),
+                    "shaderpacks" => i18n::t("instanceView.noShaderPacks"),
+                    _ => i18n::t("settings.storage.empty"),
                 })
                 .into_any_element()
         }
@@ -368,7 +369,7 @@ fn entry_icon(section: &str, is_dir: bool) -> &'static str {
 }
 
 fn diagnostics_summary(tokens: &Tokens, instance: &Instance) -> AnyElement {
-    let row = |label: &'static str, value: String, muted: bool| {
+    let row = |label: String, value: String, muted: bool| {
         div()
             .flex()
             .items_center()
@@ -412,7 +413,7 @@ fn diagnostics_summary(tokens: &Tokens, instance: &Instance) -> AnyElement {
             div()
                 .text_size(px(12.0))
                 .text_color(tokens.text_muted)
-                .child("No hay registros en la carpeta de logs."),
+                .child(i18n::t("instanceView.diagnosticsNoLogs")),
         )
         .child(
             div()
@@ -426,10 +427,26 @@ fn diagnostics_summary(tokens: &Tokens, instance: &Instance) -> AnyElement {
                 .border_1()
                 .border_color(tokens.border)
                 .bg(tokens.bg_card)
-                .child(row("Ruta de la instancia", instance.path.clone(), true))
-                .child(row("Versión", instance.version.clone(), false))
-                .child(row("Loader", loader_label(&instance.loader), false))
-                .child(row("Registros", "0 archivos".to_string(), true)),
+                .child(row(
+                    i18n::t("instanceView.instancePath"),
+                    instance.path.clone(),
+                    true,
+                ))
+                .child(row(
+                    i18n::t("instanceView.details.version"),
+                    instance.version.clone(),
+                    false,
+                ))
+                .child(row(
+                    i18n::t("instanceView.details.loader"),
+                    loader_label(&instance.loader),
+                    false,
+                ))
+                .child(row(
+                    i18n::t("instanceView.options.logs"),
+                    i18n::t_params("worlds.files", &[("count", "0")]),
+                    true,
+                )),
         )
         .into_any_element()
 }
@@ -535,11 +552,11 @@ fn entries_list(
                     }
                 } else if *is_dir {
                     let label = if section == "worlds" {
-                        "Mundo"
+                        i18n::t("instanceView.worldSingular")
                     } else {
-                        "Carpeta"
+                        i18n::t("worlds.folder")
                     };
-                    (name.clone(), Some(label.to_string()))
+                    (name.clone(), Some(label))
                 } else {
                     let size = std::fs::metadata(&path)
                         .ok()
@@ -623,20 +640,32 @@ fn loader_logo(loader: &str) -> &'static str {
 
 fn format_playtime(seconds: u64) -> String {
     if seconds < 60 {
-        return format!("{seconds} s");
+        return i18n::t_params(
+            "instanceView.playtimeSeconds",
+            &[("seconds", &seconds.to_string())],
+        );
     }
     let days = seconds / 86_400;
     let hours = (seconds % 86_400) / 3_600;
     let minutes = (seconds % 3_600) / 60;
     let mut parts = Vec::new();
     if days > 0 {
-        parts.push(format!("{days} d"));
+        parts.push(i18n::t_params(
+            "instanceView.playtimeDays",
+            &[("days", &days.to_string())],
+        ));
     }
     if hours > 0 {
-        parts.push(format!("{hours} h"));
+        parts.push(i18n::t_params(
+            "instanceView.playtimeHours",
+            &[("hours", &hours.to_string())],
+        ));
     }
     if minutes > 0 {
-        parts.push(format!("{minutes} min"));
+        parts.push(i18n::t_params(
+            "instanceView.playtimeMinutes",
+            &[("minutes", &minutes.to_string())],
+        ));
     }
     parts.join(" ")
 }
@@ -768,18 +797,26 @@ fn launch_button(
             LaunchStatus::Idle | LaunchStatus::Starting | LaunchStatus::Error(_)
         );
     let download_label = match state.download_kind {
-        Some(DownloadKind::Minecraft) => "DESCARGANDO MINECRAFT",
-        Some(DownloadKind::Modpack) => "DESCARGANDO MODPACK",
-        None => "",
+        Some(DownloadKind::Minecraft) => {
+            i18n::t("instanceView.downloadingMinecraft").to_uppercase()
+        }
+        Some(DownloadKind::Modpack) => i18n::t("instanceView.downloadingModpack").to_uppercase(),
+        None => String::new(),
     };
+    let starting_label = format!(
+        "{}...",
+        i18n::t("instanceView.status.starting").to_uppercase()
+    );
     let (button_label, show_play, button_disabled) = match &state.launch {
-        LaunchStatus::Starting if !downloading => ("INICIANDO...", false, true),
-        LaunchStatus::Started => ("FORZAR CIERRE", false, false),
+        LaunchStatus::Starting if !downloading => (starting_label.clone(), false, true),
+        LaunchStatus::Started => (i18n::t("instanceView.close").to_uppercase(), false, false),
         LaunchStatus::Idle | LaunchStatus::Starting | LaunchStatus::Error(_) if downloading => {
             (download_label, false, true)
         }
-        LaunchStatus::Idle | LaunchStatus::Error(_) => ("JUGAR", true, false),
-        LaunchStatus::Starting => ("INICIANDO...", false, true),
+        LaunchStatus::Idle | LaunchStatus::Error(_) => {
+            (i18n::t("instanceView.playBtn").to_uppercase(), true, false)
+        }
+        LaunchStatus::Starting => (starting_label, false, true),
     };
     let play_handler = handlers.on_play.clone();
     let suffix = if suffix.is_empty() {
@@ -796,7 +833,7 @@ fn launch_button(
         String::new()
     };
     let padding_x = if downloading { 16.0 } else { 28.0 };
-    let mut content_width = measure_button_text(tokens, window, button_label);
+    let mut content_width = measure_button_text(tokens, window, &button_label);
     let has_icon = show_play || downloading;
     if has_icon {
         content_width += 16.0 + 8.0;
@@ -1088,15 +1125,21 @@ fn header(
         (
             Some(DownloadKind::Minecraft),
             LaunchStatus::Idle | LaunchStatus::Starting | LaunchStatus::Error(_),
-        ) => ("Descargando Minecraft", tokens.accent),
+        ) => (i18n::t("instanceView.downloadingMinecraft"), tokens.accent),
         (
             Some(DownloadKind::Modpack),
             LaunchStatus::Idle | LaunchStatus::Starting | LaunchStatus::Error(_),
-        ) => ("Descargando Modpack", tokens.accent),
-        (_, LaunchStatus::Starting) => ("Iniciando", tokens.status_starting),
-        (_, LaunchStatus::Started) => ("Version iniciada", tokens.status_started),
-        (_, LaunchStatus::Error(_)) => ("Error", tokens.error),
-        (_, LaunchStatus::Idle) => ("Inactivo", tokens.text_tertiary),
+        ) => (i18n::t("instanceView.downloadingModpack"), tokens.accent),
+        (_, LaunchStatus::Starting) => (
+            i18n::t("instanceView.status.starting"),
+            tokens.status_starting,
+        ),
+        (_, LaunchStatus::Started) => (
+            i18n::t("instanceView.status.started"),
+            tokens.status_started,
+        ),
+        (_, LaunchStatus::Error(_)) => (i18n::t("errors.title"), tokens.error),
+        (_, LaunchStatus::Idle) => (i18n::t("instanceView.status.idle"), tokens.text_tertiary),
     };
     let error_message = match &state.launch {
         LaunchStatus::Error(message) => Some(message.clone()),
@@ -1278,9 +1321,9 @@ fn header(
                             .size(px(12.0))
                             .text_color(tokens.text_tertiary),
                     )
-                    .child(format!(
-                        "Tiempo jugado: {}",
-                        format_playtime(instance.playtime_seconds)
+                    .child(i18n::t_params(
+                        "instanceView.playtime",
+                        &[("time", &format_playtime(instance.playtime_seconds))],
                     )),
             )
         });
@@ -1584,7 +1627,7 @@ fn nav_card(
                 .text_size(px(11.5))
                 .font(tokens.font(tokens.font_weight_medium))
                 .text_color(tokens.text_tertiary)
-                .child("DETALLES"),
+                .child(i18n::t("instanceView.details.title").to_uppercase()),
         )
         .child(items_wrapper)
         .with_spring(

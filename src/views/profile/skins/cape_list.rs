@@ -242,7 +242,7 @@ pub fn render_cape_list(
                 .font(tokens.font(tokens.font_weight_bold))
                 .text_color(tokens.text_secondary)
                 .whitespace_nowrap()
-                .child("CAPAS"),
+                .child(crate::services::i18n::t("userMenu.skinCape.capes").to_uppercase()),
         )
         .child(scroll)
         .into_any_element()

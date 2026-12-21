@@ -18,6 +18,7 @@ use crate::views::modrinth_panel::{ModrinthPanelHandlers, ModrinthPanelState};
 
 use crate::callbacks::*;
 use crate::services::curseforge::{CurseForgeFile, CurseForgeProject};
+use crate::services::i18n;
 
 #[derive(Clone, Debug, Default)]
 pub struct LocalPackInfo {
@@ -297,7 +298,8 @@ fn secondary_button(
     }
 }
 
-fn field_label(tokens: &Tokens, text: &'static str) -> gpui::Div {
+fn field_label(tokens: &Tokens, text: impl Into<SharedString>) -> gpui::Div {
+    let text: SharedString = text.into();
     div()
         .mb(px(5.0))
         .text_size(px(9.8))
@@ -722,7 +724,10 @@ fn render_manual(
         .flex_col()
         .flex_1()
         .min_w(px(0.0))
-        .child(field_label(tokens, "NOMBRE DE LA INSTANCIA"))
+        .child(field_label(
+            tokens,
+            i18n::t("createInstance.nameLabel").to_uppercase(),
+        ))
         .child(name_wrap);
     if let Some(message) = state.name_error {
         input_group = input_group.child(
@@ -996,7 +1001,13 @@ fn render_tab_bar(
         .into_any_element()
 }
 
-fn pack_info_row(tokens: &Tokens, label: &'static str, value: String, summary: bool) -> AnyElement {
+fn pack_info_row(
+    tokens: &Tokens,
+    label: impl Into<SharedString>,
+    value: String,
+    summary: bool,
+) -> AnyElement {
+    let label: SharedString = label.into();
     div()
         .flex()
         .items_baseline()
@@ -1063,7 +1074,7 @@ fn render_pack_info(
         ))
         .child(pack_info_row(
             tokens,
-            "Loader",
+            i18n::t("instanceView.details.loader"),
             {
                 let loader = info.loader.clone().unwrap_or_else(|| "Vanilla".to_string());
                 match info.loader_version.as_ref() {
@@ -1225,7 +1236,10 @@ fn render_local_tab(
                             .flex_col()
                             .min_w(px(0.0))
                             .mt(px(4.0))
-                            .child(field_label(tokens, "NOMBRE DE LA INSTANCIA"))
+                            .child(field_label(
+                                tokens,
+                                i18n::t("createInstance.nameLabel").to_uppercase(),
+                            ))
                             .child(name_wrap),
                     )
                     .when_some(state.local_pack_path, |this, path| {
@@ -1537,7 +1551,10 @@ fn render_instance_import(
                         .flex()
                         .flex_col()
                         .gap(px(5.0))
-                        .child(field_label(tokens, "NOMBRE DE LA INSTANCIA"))
+                        .child(field_label(
+                            tokens,
+                            i18n::t("createInstance.nameLabel").to_uppercase(),
+                        ))
                         .child(name_wrap),
                 )
                 .child(
@@ -2138,9 +2155,13 @@ fn render_migration(
                         div()
                             .font(tokens.font(tokens.font_weight_medium))
                             .text_color(tokens.text_primary)
-                            .child(format!(
-                                "Instancia {} de {} · {}",
-                                progress.index, progress.count, progress.name
+                            .child(i18n::t_params(
+                                "migration.progressDetail",
+                                &[
+                                    ("index", &progress.index.to_string()),
+                                    ("total", &progress.count.to_string()),
+                                    ("name", &progress.name),
+                                ],
                             )),
                     )
                     .child(div().text_color(tokens.text_secondary).child(phase_line))

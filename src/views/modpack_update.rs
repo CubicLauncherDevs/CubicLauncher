@@ -610,7 +610,7 @@ fn render_source(
                 .text_size(tokens.font_size_label)
                 .font(tokens.font(tokens.font_weight_medium))
                 .text_color(tokens.text_secondary)
-                .child("ORIGEN DE LA ACTUALIZACIÓN"),
+                .child(crate::services::i18n::t("modpack.updateSource").to_uppercase()),
         )
         .child(options)
         .child(control)

@@ -13,6 +13,7 @@ use gpui::{
 use crate::callbacks::*;
 use crate::components::markdown::render_markdown_with_media;
 use crate::components::select::Select;
+use crate::services::i18n;
 use crate::services::market_types::{
     ContentType, MARKET_CATEGORIES, MarketProject, MarketProjectFull, MarketSource, MarketVersion,
     category_label,
@@ -285,7 +286,7 @@ fn render_hero(tokens: &Tokens, props: &MarketDetailProps, compact: bool) -> Any
     }
 
     let author = if props.project.author.trim().is_empty() {
-        "Autor desconocido".to_string()
+        i18n::t("market.detail.unknownAuthor")
     } else {
         props.project.author.clone()
     };
@@ -294,7 +295,10 @@ fn render_hero(tokens: &Tokens, props: &MarketDetailProps, compact: bool) -> Any
             .text_size(px(11.9))
             .text_color(tokens.text_secondary)
             .whitespace_normal()
-            .child(format!("por {author}")),
+            .child(i18n::t_params(
+                "market.item.byAuthor",
+                &[("author", &author)],
+            )),
     );
 
     div()
@@ -343,7 +347,10 @@ fn render_content(tokens: &Tokens, props: &MarketDetailProps) -> AnyElement {
                 .pt(px(20.0))
                 .border_t_1()
                 .border_color(tokens.border)
-                .child(section_title(tokens, "ACERCA DE"))
+                .child(section_title(
+                    tokens,
+                    i18n::t("market.detail.readme").to_uppercase(),
+                ))
                 .child(render_markdown_with_media(
                     tokens,
                     markdown,
@@ -1109,7 +1116,7 @@ fn render_sidebar(
                         .mb(px(4.0))
                         .text_size(px(8.4))
                         .text_color(tokens.text_secondary)
-                        .child("DESCARGAS"),
+                        .child(i18n::t("market.detail.downloads").to_uppercase()),
                 )
                 .child(
                     div()
@@ -1196,7 +1203,7 @@ fn render_sidebar(
                             .text_size(px(9.1))
                             .font(tokens.font(tokens.font_weight_bold))
                             .text_color(tokens.text_secondary)
-                            .child("VERSIÓN SELECCIONADA"),
+                            .child(i18n::t("market.detail.selectedVersion").to_uppercase()),
                     )
                     .child(props.version_select.clone()),
             );

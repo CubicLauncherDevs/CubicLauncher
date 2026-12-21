@@ -149,9 +149,9 @@ impl CubicApp {
             .iter()
             .map(|version| {
                 let installed_suffix = if version.is_installed {
-                    " · Instalada"
+                    crate::services::i18n::t("market.modVersions.installedSuffix")
                 } else {
-                    ""
+                    String::new()
                 };
                 let subtitle = if compatible.is_empty() {
                     version
@@ -1492,14 +1492,17 @@ impl CubicApp {
             .join("\n");
         let more = if filenames.len() > 5 { "\n…" } else { "" };
         let message = format!(
-            "¿Eliminar estos {} archivos de la instancia? Esta acción no se puede deshacer.\n\n{}{}",
-            filenames.len(),
+            "{}\n\n{}{}",
+            crate::services::i18n::t_params(
+                "market.manage.deleteConfirm",
+                &[("count", &filenames.len().to_string())]
+            ),
             preview,
             more
         );
         let handle = crate::services::tasks::spawn_blocking(move || {
             rfd::MessageDialog::new()
-                .set_title("Eliminar selección")
+                .set_title(crate::services::i18n::t("market.manage.deleteSelected"))
                 .set_description(message)
                 .set_buttons(rfd::MessageButtons::OkCancel)
                 .show()
@@ -1525,7 +1528,10 @@ impl CubicApp {
         let handle = crate::services::tasks::spawn_blocking(move || {
             let extensions: &[&str] = if mods { &["jar", "disabled"] } else { &["zip"] };
             rfd::FileDialog::new()
-                .add_filter("Instalados", extensions)
+                .add_filter(
+                    crate::services::i18n::t("market.filter.tabLocal"),
+                    extensions,
+                )
                 .pick_files()
                 .unwrap_or_default()
                 .into_iter()

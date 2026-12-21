@@ -179,7 +179,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                                 cx,
                                 tokens,
                                 "modrinth-query",
-                                "Buscar modpacks en Modrinth",
+                                "Buscar modpacks en Modrinth...",
                                 "",
                             )
                             .on_change(move |value, window, cx| {
@@ -198,7 +198,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                                 cx,
                                 tokens,
                                 "curseforge-query",
-                                "Buscar modpacks en CurseForge",
+                                "Buscar modpacks en CurseForge...",
                                 "",
                             )
                             .on_change(move |value, window, cx| {
@@ -427,7 +427,8 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                                 "instance-editor-java",
                                 "default",
                                 vec![
-                                    SelectOption::new("default", "Default").badge("Recomendado"),
+                                    SelectOption::new("default", "Predeterminado")
+                                        .badge("Recomendado"),
                                     SelectOption::new("8", "Java 8"),
                                     SelectOption::new("17", "Java 17"),
                                     SelectOption::new("21", "Java 21"),

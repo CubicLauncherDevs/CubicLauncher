@@ -12,6 +12,7 @@ use gpui::{
 use crate::callbacks::*;
 use crate::components::Modal;
 use crate::components::modal::PixelsOrPercent;
+use crate::services::i18n;
 use crate::services::market_types::{DependencyKind, DependencyPrompt, ResolvedDependency};
 use crate::theme::Tokens;
 
@@ -282,9 +283,9 @@ fn dependency_row(
 
     let mut meta = dependency.source.label().to_string();
     if dependency.installed {
-        meta.push_str(" · Ya instalada");
+        meta.push_str(&format!(" · {}", i18n::t("market.dependencies.installed")));
     } else if disabled_file.is_some() {
-        meta.push_str(" · Deshabilitada");
+        meta.push_str(&format!(" · {}", i18n::t("market.dependencies.disabled")));
     } else if let Some(version) = dependency.version.as_ref() {
         meta.push_str(&format!(
             " · {} · {}",
@@ -501,7 +502,7 @@ pub fn render_dependencies_modal(
                 .text_size(px(9.52))
                 .font(tokens.font(tokens.font_weight_bold))
                 .text_color(tokens.text_secondary)
-                .child("REQUERIDAS"),
+                .child(i18n::t("market.dependencies.requiredSection").to_uppercase()),
         );
         let mut list = div().flex().flex_col().gap(px(6.0)).w_full().min_w(px(0.0));
         for dependency in required {
@@ -517,7 +518,7 @@ pub fn render_dependencies_modal(
                 .text_size(px(9.52))
                 .font(tokens.font(tokens.font_weight_bold))
                 .text_color(tokens.text_secondary)
-                .child("OPCIONALES"),
+                .child(i18n::t("market.dependencies.optionalSection").to_uppercase()),
         );
         let mut list = div().flex().flex_col().gap(px(6.0)).w_full().min_w(px(0.0));
         for dependency in optional {

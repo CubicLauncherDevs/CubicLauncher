@@ -712,7 +712,10 @@ impl CubicApp {
         };
         let handle = crate::services::tasks::spawn_blocking(move || {
             let source = rfd::FileDialog::new()
-                .add_filter("Imagen", &["png", "jpg", "jpeg", "webp", "gif"])
+                .add_filter(
+                    crate::services::i18n::t("filePicker.image"),
+                    &["png", "jpg", "jpeg", "webp", "gif"],
+                )
                 .pick_file();
             let Some(source) = source else {
                 return Ok::<Option<Instance>, String>(None);
@@ -1111,7 +1114,7 @@ impl CubicApp {
         cx.spawn(async move |this, cx| {
             let paths = crate::services::tasks::spawn_blocking(move || {
                 rfd::FileDialog::new()
-                    .set_title("Agregar a Minecraft.jar")
+                    .set_title(crate::services::i18n::t("minecraftJar.add"))
                     .add_filter("JAR / ZIP", &["jar", "zip"])
                     .pick_files()
                     .unwrap_or_default()
@@ -1173,7 +1176,7 @@ impl CubicApp {
         cx.spawn(async move |this, cx| {
             let path_choice = crate::services::tasks::spawn_blocking(move || {
                 rfd::FileDialog::new()
-                    .set_title("Reemplazar Minecraft.jar")
+                    .set_title(crate::services::i18n::t("minecraftJar.replace"))
                     .add_filter("JAR", &["jar"])
                     .pick_file()
                     .map(|path| path.to_path_buf())
@@ -1352,22 +1355,19 @@ impl CubicApp {
             let uuid_a = uuid.clone();
             let profile_a = profile_id.clone();
             let first = crate::services::tasks::spawn_blocking(move || {
-                options_profiles::apply_options_profile(
-                    &path_a,
-                    &uuid_a,
-                    &profile_a,
-                    false,
-                )
+                options_profiles::apply_options_profile(&path_a, &uuid_a, &profile_a, false)
             })
             .await
             .unwrap_or_else(|error| Err(error.to_string()));
             let outcome: Result<Option<options_profiles::ApplyOutcome>, String> = match first {
                 Ok(outcome) => Ok(Some(outcome)),
                 Err(error) if error == "INST_OPTIONS_EXISTS" => {
-                    let message = "Esta instancia ya tiene un options.txt. Se guardará un respaldo antes de reemplazarlo. ¿Continuar?".to_string();
+                    let message = crate::services::i18n::t("instanceEditor.options.overwriteDesc");
                     let confirmed = crate::services::tasks::spawn_blocking(move || {
                         rfd::MessageDialog::new()
-                            .set_title("Sobrescribir options.txt")
+                            .set_title(crate::services::i18n::t(
+                                "instanceEditor.options.overwriteTitle",
+                            ))
                             .set_description(message)
                             .set_buttons(rfd::MessageButtons::OkCancel)
                             .show()
@@ -1381,10 +1381,7 @@ impl CubicApp {
                         let profile_b = profile_id.clone();
                         crate::services::tasks::spawn_blocking(move || {
                             options_profiles::apply_options_profile(
-                                &path_b,
-                                &uuid_b,
-                                &profile_b,
-                                true,
+                                &path_b, &uuid_b, &profile_b, true,
                             )
                         })
                         .await
@@ -1397,7 +1394,8 @@ impl CubicApp {
                 Err(error) => Err(error),
             };
             this.update(cx, |app, cx| {
-                if app.instance_editor.uuid != uuid || app.instance_editor.options_gen != generation {
+                if app.instance_editor.uuid != uuid || app.instance_editor.options_gen != generation
+                {
                     return;
                 }
                 app.instance_editor.options_busy = false;

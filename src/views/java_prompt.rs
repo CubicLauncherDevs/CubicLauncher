@@ -36,9 +36,9 @@ pub fn render(
         .text_size(px(14.4))
         .line_height(px(21.6))
         .text_color(tokens.text_secondary)
-        .child(format!(
-            "Java {} no está instalado. ¿Quieres instalarlo ahora para iniciar esta instancia?",
-            state.version
+        .child(crate::services::i18n::t_params(
+            "launch.jreMissingBody",
+            &[("version", &state.version.to_string())],
         ));
 
     let cancel = div()
@@ -87,7 +87,7 @@ pub fn render(
         .child(install);
 
     Modal::new("java-missing-prompt")
-        .title("Java no está instalado")
+        .title(crate::services::i18n::t("launch.jreMissingTitle"))
         .width(PixelsOrPercent::Pixels(px(460.0)))
         .on_close(move |window, cx| close_cancel(window, cx))
         .render(tokens, body, Some(footer.into_any_element()), None)

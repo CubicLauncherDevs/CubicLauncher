@@ -4,6 +4,7 @@ pub mod skins;
 pub mod yggdrasil;
 
 use crate::callbacks::*;
+use crate::services::i18n;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -624,7 +625,7 @@ impl ProfileView {
                         .text_size(px(9.1))
                         .font(tokens.font(tokens.font_weight_bold))
                         .text_color(tokens.accent_text)
-                        .child("ACTIVO"),
+                        .child(i18n::t("userMenu.active").to_uppercase()),
                 );
             }
             meta = meta.child(name_row);
@@ -784,23 +785,23 @@ impl ProfileView {
             tokens,
             div().child(rows.len().to_string()),
             div().child(if rows.len() == 1 {
-                "CUENTA GUARDADA"
+                i18n::t("userMenu.accountSingular").to_uppercase()
             } else {
-                "CUENTAS GUARDADAS"
+                i18n::t("userMenu.accountPlural").to_uppercase()
             }),
             false,
         ));
         stats = stats.child(stat_card(
             tokens,
             div().child(provider_label(user.provider)),
-            div().child("TIPO"),
+            div().child(i18n::t("userMenu.type").to_uppercase()),
             false,
         ));
         if user.user_type == "Yggdrasil" {
             stats = stats.child(stat_card(
                 tokens,
                 div().child(user.server_label.clone()),
-                div().child("SERVIDOR"),
+                div().child(i18n::t("userMenu.server").to_uppercase()),
                 true,
             ));
         }
@@ -1074,7 +1075,7 @@ impl ProfileView {
                     .text_size(px(14.0))
                     .font(tokens.font(tokens.font_weight_bold))
                     .text_color(tokens.text_primary)
-                    .child("PERFIL DE USUARIO"),
+                    .child(i18n::t("userMenu.title").to_uppercase()),
             )
             .child(close)
             .into_any_element()
@@ -1134,7 +1135,7 @@ impl ProfileView {
                     .text_size(px(10.5))
                     .font(tokens.font(tokens.font_weight_bold))
                     .text_color(tokens.text_secondary)
-                    .child("CUENTAS GUARDADAS"),
+                    .child(i18n::t("userMenu.accountPlural").to_uppercase()),
             );
             let items: Vec<AnyElement> = rows
                 .iter()

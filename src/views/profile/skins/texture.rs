@@ -2,6 +2,8 @@ use std::sync::{Arc, OnceLock};
 
 use gpui::RenderImage;
 
+use crate::services::i18n;
+
 const USER_AGENT: &str = "CubicLauncher/27.0.1";
 const MAX_TEXTURE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TEXTURE_DIMENSION: u32 = 1024;
@@ -73,14 +75,19 @@ pub struct Texture {
 impl Texture {
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
         let image = image::load_from_memory(bytes)
-            .map_err(|error| format!("No se pudo decodificar la imagen: {error}"))?
+            .map_err(|error| {
+                i18n::t_params(
+                    "userMenu.skinCape.imageDecodeError",
+                    &[("error", &error.to_string())],
+                )
+            })?
             .to_rgba8();
         let (width, height) = image.dimensions();
         if width == 0 || height == 0 {
-            return Err("La imagen está vacía".to_string());
+            return Err(i18n::t("userMenu.skinCape.imageEmpty"));
         }
         if width > MAX_TEXTURE_DIMENSION || height > MAX_TEXTURE_DIMENSION {
-            return Err("La imagen es demasiado grande".to_string());
+            return Err(i18n::t("userMenu.skinCape.imageTooLarge"));
         }
         Ok(Self {
             width,
@@ -126,7 +133,7 @@ fn client() -> &'static reqwest::Client {
 pub async fn load_url(url: &str) -> Result<Arc<Texture>, String> {
     let url = url.trim();
     if url.is_empty() {
-        return Err("La URL de la textura está vacía".to_string());
+        return Err(i18n::t("userMenu.skinCape.textureUrlEmpty"));
     }
     let response = client()
         .get(url)
@@ -140,28 +147,38 @@ pub async fn load_url(url: &str) -> Result<Arc<Texture>, String> {
         .content_length()
         .is_some_and(|length| length > MAX_TEXTURE_BYTES as u64)
     {
-        return Err("La textura supera el tamaño permitido".to_string());
+        return Err(i18n::t("userMenu.skinCape.textureTooLarge"));
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|error| format!("Error leyendo la textura: {error}"))?;
+    let bytes = response.bytes().await.map_err(|error| {
+        i18n::t_params(
+            "userMenu.skinCape.textureReadError",
+            &[("error", &error.to_string())],
+        )
+    })?;
     if bytes.is_empty() || bytes.len() > MAX_TEXTURE_BYTES {
-        return Err("La textura supera el tamaño permitido".to_string());
+        return Err(i18n::t("userMenu.skinCape.textureTooLarge"));
     }
     Texture::decode(&bytes).map(Arc::new)
 }
 
 pub fn load_file(path: &str) -> Result<Arc<Texture>, String> {
-    let metadata =
-        std::fs::metadata(path).map_err(|_| format!("El archivo '{}' no existe", path))?;
+    let metadata = std::fs::metadata(path)
+        .map_err(|_| i18n::t_params("userMenu.skinCape.fileNotExists", &[("name", path)]))?;
     if !metadata.is_file() {
-        return Err(format!("El archivo '{}' no es una imagen", path));
+        return Err(i18n::t_params(
+            "userMenu.skinCape.fileNotImage",
+            &[("name", path)],
+        ));
     }
     if metadata.len() > MAX_TEXTURE_BYTES as u64 {
-        return Err("La textura supera el tamaño permitido".to_string());
+        return Err(i18n::t("userMenu.skinCape.textureTooLarge"));
     }
-    let bytes = std::fs::read(path).map_err(|error| format!("Error leyendo archivo: {error}"))?;
+    let bytes = std::fs::read(path).map_err(|error| {
+        i18n::t_params(
+            "userMenu.skinCape.fileReadError",
+            &[("error", &error.to_string())],
+        )
+    })?;
     Texture::decode(&bytes).map(Arc::new)
 }
 

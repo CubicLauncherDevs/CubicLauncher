@@ -69,7 +69,8 @@
 		"retry": "Volver a cargar",
 		"close": "Cerrar",
 		"readError": "No se pudo leer el archivo del modpack.",
-		"previewUnavailable": "La vista previa del modpack ya no está disponible."
+		"previewUnavailable": "La vista previa del modpack ya no está disponible.",
+		"instanceNotBased": "La instancia no está basada en un modpack"
 	},
 	"id": "es-ES",
 	"migration": {
@@ -106,7 +107,8 @@
 		"error": "No se pudo migrar",
 		"cancelled": "Cancelada",
 		"downloadHint": "Las versiones y loaders de las instancias migradas se añaden a la cola de descargas. Puedes revisar su instalación allí.",
-		"done": "Listo"
+		"done": "Listo",
+		"progressDetail": "Instancia {index} de {total} · {name}"
 	},
 	"minecraftJar": {
 		"description": "Agrega mods al contenido de minecraft.jar o selecciona un JAR completo personalizado para esta instancia.",
@@ -127,7 +129,8 @@
 		"loading": "Cargando configuración del JAR…",
 		"working": "Guardando cambios del JAR…",
 		"retry": "Reintentar",
-		"moreInfo": "Más info"
+		"moreInfo": "Más info",
+		"modsCount": "Mods ({count})"
 	},
 	"servers": {
 		"title": "Servidores",
@@ -164,7 +167,8 @@
 		"empty": "Esta instancia no tiene servidores guardados. Añade tu primer servidor.",
 		"noResults": "Ningún servidor coincide con la búsqueda.",
 		"running": "Cierra Minecraft antes de editar la lista de servidores. Puedes seguir consultando su estado.",
-		"deleteConfirm": "¿Eliminar «{name}» de la lista multijugador de esta instancia?"
+		"deleteConfirm": "¿Eliminar «{name}» de la lista multijugador de esta instancia?",
+		"ariaLabel": "Servidores · {name}"
 	},
 	"worlds": {
 		"title": "Mundos",
@@ -210,7 +214,9 @@
 		"completed": "Operación completada.",
 		"files": "{count} archivos",
 		"previous": "Anterior",
-		"next": "Siguiente"
+		"next": "Siguiente",
+		"openingDatapacks": "Abriendo datapacks…",
+		"ariaLabel": "Mundos · {name}"
 	},
 	"logWindow": {
 		"actions": "Acciones",
@@ -235,7 +241,19 @@
 		"edit": "Editar",
 		"retry": "Reintentar",
 		"select": "Seleccionar...",
-		"resizePanel": "Cambiar el ancho del panel"
+		"resizePanel": "Cambiar el ancho del panel",
+		"downloadsCount": "{count} descargas",
+		"deleting": "Eliminando...",
+		"searchPlaceholder": "Buscar..."
+	},
+	"filePicker": {
+		"image": "Imagen",
+		"instanceZip": "Instancia ZIP",
+		"minecraftSkin": "Skin de Minecraft"
+	},
+	"markdown": {
+		"imageError": "No se pudo cargar la imagen",
+		"video": "Video"
 	},
 	"languages": {
 		"es": "Español",
@@ -466,7 +484,8 @@
 			"installingBtn": "Instalando actualización",
 			"installUpdateBtn": "Instalar Actualización",
 			"autoUpdatesHint": "Mantén el launcher actualizado para recibir las últimas mejoras.",
-			"themeLabel": "Tema"
+			"themeLabel": "Tema",
+			"cbthTheme": "Tema CBTH"
 		},
 		"minecraft": {
 			"perfTitle": "Rendimiento (RAM)",
@@ -647,7 +666,8 @@
 		"updateTitle": "Nueva versión disponible",
 		"updateInstall": "Actualizar ahora",
 		"updateLater": "Ahora no",
-		"updateDownloading": "Descargando actualización"
+		"updateDownloading": "Descargando actualización",
+		"settingsSubtitle": "Acá van las preferencias del launcher"
 	},
 	"sidebar": {
 		"yourInstances": "Tus Instancias",
@@ -689,7 +709,8 @@
 		"createShortcut": "Crear acceso directo",
 		"pin": "Anclar",
 		"unpin": "Desanclar",
-		"pinned": "Instancia anclada"
+		"pinned": "Instancia anclada",
+		"completedCount": "{count} completadas"
 	},
 	"userMenu": {
 		"title": "Perfil de Usuario",
@@ -815,7 +836,17 @@
 					"characters": "Personajes",
 					"creatures": "Criaturas"
 				}
-			}
+			},
+			"imageEmpty": "La imagen está vacía",
+			"imageTooLarge": "La imagen es demasiado grande",
+			"textureUrlEmpty": "La URL de la textura está vacía",
+			"textureTooLarge": "La textura supera el tamaño permitido",
+			"imageDecodeError": "No se pudo decodificar la imagen: {error}",
+			"textureReadError": "Error leyendo la textura: {error}",
+			"fileNotExists": "El archivo '{name}' no existe",
+			"fileNotImage": "El archivo '{name}' no es una imagen",
+			"fileReadError": "Error leyendo archivo: {error}",
+			"textureUnreadable": "No se pudo leer la textura"
 		},
 		"authModal": {
 			"title": "Inicio de Sesión Microsoft",
@@ -830,7 +861,9 @@
 			"waiting": "Esperando autenticación...",
 			"success": "¡Sesión iniciada correctamente!",
 			"errorTitle": "Error de autenticación",
-			"error": "Error al iniciar sesión: {error}"
+			"error": "Error al iniciar sesión: {error}",
+			"codeCopied": "¡Código copiado!",
+			"copyCodeHint": "Haz clic para copiar el código"
 		},
 		"elySkin": {
 			"title": "Skin de Ely.by",
@@ -877,7 +910,8 @@
 		}
 	},
 	"launch": {
-		"jreMissingBody": "Java {version} no está instalado. ¿Quieres instalarlo ahora para iniciar esta instancia?"
+		"jreMissingBody": "Java {version} no está instalado. ¿Quieres instalarlo ahora para iniciar esta instancia?",
+		"jreMissingTitle": "Java no está instalado"
 	},
 	"instanceView": {
 		"playtime": "Tiempo jugado: {time}",
@@ -1056,7 +1090,19 @@
 			"curseForgeRelease": "Release",
 			"curseForgeBeta": "Beta",
 			"curseForgeAlpha": "Alpha"
-		}
+		},
+		"downloadingMinecraft": "Descargando Minecraft",
+		"downloadingModpack": "Descargando Modpack",
+		"marketNotImplemented": "Market todavía no está implementado; se muestran los mods instalados.",
+		"noInstalledMods": "No hay mods instalados",
+		"noSavedServers": "No hay servidores guardados",
+		"noScreenshotsFound": "No hay capturas",
+		"noWorlds": "No hay mundos",
+		"noResourcePacks": "No hay paquetes de recursos",
+		"noShaderPacks": "No hay shader packs",
+		"diagnosticsNoLogs": "No hay registros en la carpeta de logs.",
+		"instancePath": "Ruta de la instancia",
+		"worldSingular": "Mundo"
 	},
 	"instanceEditor": {
 		"generalTitle": "General",
@@ -1087,7 +1133,8 @@
 			"savedFromInstance": "Perfil creado desde la instancia",
 			"saveFromInstanceError": "No se pudieron guardar las opciones actuales",
 			"noOptionsFile": "Esta instancia todavía no tiene un options.txt"
-		}
+		},
+		"repair": "Reparar"
 	},
 	"optionsProfiles": {
 		"title": "Perfiles de options.txt",
@@ -1327,7 +1374,17 @@
 		"nextBtn": "Siguiente",
 		"backBtn": "Volver",
 		"stepInfo": "Información",
-		"stepVersion": "Versión"
+		"stepVersion": "Versión",
+		"defaultName": "Mi instancia",
+		"noLoaderNeeded": "No se necesita loader",
+		"selectMcVersionPlaceholder": "Seleccionar versión de Minecraft",
+		"selectLoaderVersionPlaceholder": "Seleccionar versión del loader",
+		"minecraftVersionRequired": "Selecciona una versión de Minecraft",
+		"loaderVersionRequired": "Selecciona una versión del loader",
+		"loadingDescription": "Cargando descripción...",
+		"searching": "Buscando...",
+		"uploadIconBtn": "Subir icono",
+		"zipNoInstanceCub": "El ZIP no contiene instance.cub; puede que no se pueda importar como instancia de CubicLauncher."
 	},
 	"themes": {
 		"importSuccess": "Theme importado",
@@ -1497,7 +1554,8 @@
 		"AUTH_BLOCKED": "Error interno: {error}",
 		"AUTH_SESSION_EXPIRED": "Sesión expirada. Inicia sesión de nuevo: {error}",
 		"GENERIC": "Ocurrió un error inesperado: {error}",
-		"INST_BUSY": "La instancia se está ejecutando"
+		"INST_BUSY": "La instancia se está ejecutando",
+		"INST_DELETE_RUNNING": "No se puede eliminar una instancia mientras está en ejecución"
 	},
 	"versionDownloader": {
 		"descriptions": {
@@ -1591,7 +1649,8 @@
 			"unidentified": "Este archivo todavía no está vinculado a Modrinth o CurseForge. No se pueden consultar sus versiones.",
 			"incompatible": "Esta versión no es compatible con el Minecraft y el loader de la instancia.",
 			"busy": "Esperá a que termine la operación de mods en curso.",
-			"missingTarget": "La selección no incluye una versión válida del mod."
+			"missingTarget": "La selección no incluye una versión válida del mod.",
+			"installedSuffix": " · Instalada"
 		},
 		"manage": {
 			"title": "Administrar instalados",
@@ -1696,7 +1755,8 @@
 			"updateAvailable": "Actualizar",
 			"incompatible": "Incompatible",
 			"local": "Local",
-			"doubleClickInstall": "Doble clic en la tarjeta para instalar"
+			"doubleClickInstall": "Doble clic en la tarjeta para instalar",
+			"byAuthor": "por {author}"
 		},
 		"detail": {
 			"projectInfo": "Información del proyecto",

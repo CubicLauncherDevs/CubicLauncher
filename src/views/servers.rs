@@ -17,6 +17,7 @@ use crate::components::Modal;
 use crate::components::input::TextInput;
 use crate::components::modal::PixelsOrPercent;
 use crate::components::select::{Select, SelectOption};
+use crate::services::i18n;
 use crate::services::servers::{
     self, MoveDirection, PingTarget, ResourcePolicy, ServerAction, ServerIcon, ServerInput,
     ServerList, ServerStatus, ServerStatusEvent,
@@ -1157,7 +1158,10 @@ impl Render for ServersView {
                 "servers-view-{}",
                 self.instance_uuid
             )))
-            .aria_label(format!("Servidores · {}", self.instance_name))
+            .aria_label(i18n::t_params(
+                "servers.ariaLabel",
+                &[("name", &self.instance_name)],
+            ))
             .relative()
             .flex()
             .flex_col()
@@ -2091,19 +2095,13 @@ fn format_error(error: &str) -> String {
         .map(|(_, detail)| detail)
         .unwrap_or("");
     match code.as_deref() {
-        Some("SERVERS_READ") => {
-            if detail.is_empty() {
-                "No se pudo leer servers.dat. El archivo no se ha modificado.".to_string()
-            } else {
-                format!("No se pudo leer servers.dat. El archivo no se ha modificado. {detail}")
-            }
-        }
+        Some("SERVERS_READ") => i18n::t_params("errors.SERVERS_READ", &[("detail", detail)])
+            .trim_end()
+            .to_string(),
         Some("SERVERS_WRITE") => {
-            if detail.is_empty() {
-                "No se pudo guardar la lista de servidores.".to_string()
-            } else {
-                format!("No se pudo guardar la lista de servidores. {detail}")
-            }
+            i18n::t_params("errors.SERVERS_WRITE", &[("detail", detail)])
+                .trim_end()
+                .to_string()
         }
         Some("SERVERS_INVALID") => {
             "Introduce un nombre y una dirección válidos, con un puerto entre 1 y 65535."

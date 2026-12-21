@@ -333,7 +333,7 @@ pub fn import_paths(paths: &[PathBuf]) -> Result<Option<String>, String> {
 pub fn import_dialog() -> Result<Option<String>, String> {
     let Some(path) = rfd::FileDialog::new()
         .set_title(super::i18n::t("settings.launcher.themesImport"))
-        .add_filter("Themes", &["zip", "cbth"])
+        .add_filter(super::i18n::t("settings.launcher.themes"), &["zip", "cbth"])
         .pick_file()
     else {
         return Ok(None);
@@ -449,7 +449,10 @@ pub fn export_dialog(id: &str) -> Result<Option<String>, String> {
     }
     let Some(mut path) = rfd::FileDialog::new()
         .set_title(super::i18n::t("settings.launcher.themesExport"))
-        .add_filter("CBTH Theme", &["cbth", "zip"])
+        .add_filter(
+            super::i18n::t("settings.launcher.cbthTheme"),
+            &["cbth", "zip"],
+        )
         .set_file_name(format!("{raw_id}.cbth"))
         .save_file()
     else {
