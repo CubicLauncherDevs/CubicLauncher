@@ -120,7 +120,7 @@ jobs:
                       --title "CubicLauncher $tag (dev)" \
                       --notes "Build automático desde develop."
                   if [ "${{ runner.os }}" = "Linux" ]; then
-                    gh release upload "$tag" dist/linux/*.deb dist/linux/*.rpm --clobber
+                    gh release upload "$tag" dist/linux/*.deb dist/linux/*.rpm dist/linux/*.AppImage --clobber
                   else
                     gh release upload "$tag" dist/macos/*.dmg dist/macos/*.app.tar.gz --clobber
                   fi
