@@ -603,6 +603,9 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         update_dismissed: false,
                         update_busy: false,
                         update_progress: None,
+                        update_checking: false,
+                        update_error: None,
+                        update_checked_ok: false,
                         window_handle: window.window_handle(),
                         java_prompt: None,
                         drawer: DrawerState::default(),
@@ -1081,6 +1084,24 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                                 app.update(cx, |app, cx| app.apply_language(&code, cx));
                             }
                         }));
+                        let weak_channel = weak_view.clone();
+                        settings.set_on_update_channel(Rc::new(move |channel, _window, cx| {
+                            if let Some(app) = weak_channel.upgrade() {
+                                app.update(cx, |app, cx| app.set_update_channel(channel, cx));
+                            }
+                        }));
+                        let weak_check = weak_view.clone();
+                        settings.set_on_update_check(Rc::new(move |_window, cx| {
+                            if let Some(app) = weak_check.upgrade() {
+                                app.update(cx, |app, cx| app.check_for_updates(true, cx));
+                            }
+                        }));
+                        let weak_install = weak_view.clone();
+                        settings.set_on_update_install(Rc::new(move |_window, cx| {
+                            if let Some(app) = weak_install.upgrade() {
+                                app.update(cx, |app, cx| app.install_update(cx));
+                            }
+                        }));
                         cx.notify();
                     });
                     if !language_loaded && !matches!(boot_language.as_str(), "es" | "en") {
@@ -1103,7 +1124,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                     }
                     view.update(cx, |app, cx| {
                         app.refresh_active_user(cx);
-                        app.check_for_updates(cx);
+                        app.check_for_updates(false, cx);
                         cx.observe_window_bounds(window, |_, _, cx| cx.notify())
                             .detach();
                         let mut instance_changes = crate::services::instances::watch_instances();

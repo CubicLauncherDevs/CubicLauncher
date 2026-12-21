@@ -663,10 +663,6 @@
 		"noInstanceDesc": "Choose an instance from the sidebar to begin",
 		"dropOverlayTitle": "Drop your modpack or theme here",
 		"dropOverlayDesc": "The .mrpack and .zip files will be imported automatically",
-		"updateTitle": "New version available",
-		"updateInstall": "Update now",
-		"updateLater": "Not now",
-		"updateDownloading": "Downloading update",
 		"settingsSubtitle": "Launcher preferences go here"
 	},
 	"sidebar": {

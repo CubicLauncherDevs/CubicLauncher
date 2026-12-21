@@ -1071,7 +1071,7 @@ impl Render for CubicApp {
                         .unwrap_or(0);
                     format!(
                         "{}… {}%",
-                        crate::services::i18n::t("main.updateDownloading"),
+                        crate::services::i18n::t("updater.status.downloading"),
                         percent.min(100)
                     )
                 } else {
@@ -1100,7 +1100,7 @@ impl Render for CubicApp {
                                     .text_color(drag_tokens.text_primary)
                                     .child(format!(
                                         "{} · {}",
-                                        crate::services::i18n::t("main.updateTitle"),
+                                        crate::services::i18n::t("updater.status.available"),
                                         info.version
                                     )),
                             )
@@ -1130,7 +1130,7 @@ impl Render for CubicApp {
                                         this.install_update(cx);
                                     }),
                                 )
-                                .child(crate::services::i18n::t("main.updateInstall")),
+                                .child(crate::services::i18n::t("updater.download")),
                         )
                         .child(
                             div()
@@ -1148,7 +1148,7 @@ impl Render for CubicApp {
                                         this.dismiss_update(cx);
                                     }),
                                 )
-                                .child(crate::services::i18n::t("main.updateLater")),
+                                .child(crate::services::i18n::t("updater.notNow")),
                         );
                 }
                 div()

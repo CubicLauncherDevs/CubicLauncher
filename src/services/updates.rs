@@ -155,34 +155,29 @@ async fn fetch_manifest(channel: &str) -> Result<NativeManifest, String> {
 }
 
 /// Checks the update manifest for `channel` (`stable` / `prerelease`, the
-/// values settings already used under Tauri). Returns the update only when
-/// it is strictly newer than `current`.
-pub async fn check(current: &str, channel: &str) -> Option<UpdateInfo> {
-    let manifest = match fetch_manifest(channel).await {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            tracing::warn!("No se pudo leer el manifiesto de updates: {error}");
-            return None;
-        }
-    };
+/// values settings already used under Tauri). `Ok(None)` = already up to date
+/// for this platform; `Err` = the check itself failed (network/parse).
+pub async fn check(current: &str, channel: &str) -> Result<Option<UpdateInfo>, String> {
+    let manifest = fetch_manifest(channel).await?;
     if !is_valid_version(&manifest.version)
         || compare_versions(&manifest.version, current) != Ordering::Greater
     {
-        return None;
+        return Ok(None);
     }
-    let asset = select_asset(
+    let Some(asset) = select_asset(
         &manifest.assets,
         std::env::consts::OS,
         std::env::consts::ARCH,
         linux_kind(),
-    )?
-    .clone();
-    Some(UpdateInfo {
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(UpdateInfo {
         version: manifest.version,
         channel: manifest.channel,
         notes: manifest.notes,
-        asset,
-    })
+        asset: asset.clone(),
+    }))
 }
 
 pub fn download_destination(asset: &ManifestAsset) -> PathBuf {

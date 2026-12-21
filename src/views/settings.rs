@@ -101,6 +101,14 @@ pub struct SettingsState {
     pub jvm_args_value: String,
     pub options: OptionsProfilesState,
     pub theme_id: String,
+    pub update_channel: String,
+    pub update_status_key: &'static str,
+    pub update_available_version: Option<String>,
+    pub update_progress_percent: Option<u64>,
+    pub update_last_checked: Option<i64>,
+    pub update_error_check: bool,
+    pub update_actions_blocked: bool,
+    pub update_show_retry: bool,
 }
 
 impl SettingsState {
@@ -170,6 +178,14 @@ impl SettingsState {
             jvm_args_value: String::new(),
             options,
             theme_id: String::new(),
+            update_channel: "prerelease".to_string(),
+            update_status_key: "updater.status.idle",
+            update_available_version: None,
+            update_progress_percent: None,
+            update_last_checked: None,
+            update_error_check: false,
+            update_actions_blocked: false,
+            update_show_retry: false,
         }
     }
 
@@ -205,6 +221,9 @@ pub struct SettingsHandlers {
     pub on_theme_delete: Callback2<String, gpui::Point<gpui::Pixels>>,
     pub on_theme_import: Callback,
     pub on_theme_export: Callback1<String>,
+    pub on_update_channel: Callback1<String>,
+    pub on_check_updates: Callback,
+    pub on_install_update: Callback,
     pub storage: StorageHandlers,
     pub options: OptionsHandlers,
 }
@@ -1016,9 +1035,75 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                 i18n::t("settings.launcher.updatesTitle"),
                 state.sections[4],
                 || {
-                    div()
+                    let channel_option = |value: &'static str, label: String| {
+                        let active = state.update_channel == value;
+                        let handler = handlers.on_update_channel.clone();
+                        div()
+                            .id(SharedString::from(format!("update-channel-{value}")))
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(tokens.radius_sm)
+                            .text_size(px(11.2))
+                            .font(tokens.font(gpui::FontWeight::BOLD))
+                            .when(active, |this| {
+                                this.bg(tokens.accent).text_color(tokens.accent_text)
+                            })
+                            .when(!active, |this| {
+                                this.text_color(tokens.text_muted).cursor_pointer()
+                            })
+                            .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                                handler(value.to_string(), window, cx);
+                            })
+                            .child(label)
+                    };
+                    let version_col = |label: String, value: String, accent: bool| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(5.0))
+                            .min_w(px(0.0))
+                            .child(
+                                div()
+                                    .text_size(px(11.2))
+                                    .text_color(tokens.text_secondary)
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.6))
+                                    .font(tokens.font(gpui::FontWeight::BOLD))
+                                    .when(accent, |this| this.text_color(tokens.accent))
+                                    .when(!accent, |this| this.text_color(tokens.text_primary))
+                                    .child(value),
+                            )
+                    };
+                    let mut status_text = i18n::t(state.update_status_key);
+                    if let Some(percent) = state.update_progress_percent {
+                        status_text = format!("{status_text} · {percent}%");
+                    }
+                    let available = state.update_available_version.clone();
+                    let primary_action = if available.is_some() {
+                        handlers.on_install_update.clone()
+                    } else {
+                        handlers.on_check_updates.clone()
+                    };
+                    let primary_label = if available.is_some()
+                        || state.update_status_key == "updater.status.checking"
+                        || state.update_error_check
+                    {
+                        i18n::t("updater.view")
+                    } else {
+                        i18n::t("updater.check")
+                    };
+                    let mut card = div()
                         .flex()
                         .flex_col()
+                        .gap(px(12.0))
+                        .p(px(14.0))
+                        .rounded(tokens.radius_sm)
+                        .border_1()
+                        .border_color(tokens.border)
+                        .bg(tokens.bg_card)
                         .child(checkbox_row(
                             tokens,
                             state,
@@ -1027,11 +1112,129 @@ fn launcher_tab(tokens: &Tokens, state: &SettingsState, handlers: &SettingsHandl
                             "Buscar actualizaciones al iniciar",
                             true,
                         ))
-                        .child(hint(
-                            tokens,
-                            "Mantén el launcher actualizado para recibir las últimas mejoras.",
-                        ))
-                        .into_any_element()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(12.6))
+                                        .text_color(tokens.text_secondary)
+                                        .child(i18n::t("updater.channel.label")),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap(px(2.0))
+                                        .p(px(2.0))
+                                        .rounded(tokens.radius_sm)
+                                        .border_1()
+                                        .border_color(tokens.border)
+                                        .bg(tokens.bg_input)
+                                        .child(channel_option(
+                                            "stable",
+                                            i18n::t("updater.channel.stable"),
+                                        ))
+                                        .child(channel_option(
+                                            "prerelease",
+                                            i18n::t("updater.channel.prerelease"),
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(20.0))
+                                .child(version_col(
+                                    i18n::t("settings.launcher.currentVersion"),
+                                    format!("v{}", env!("CARGO_PKG_VERSION")),
+                                    false,
+                                ))
+                                .when_some(available.clone(), |this, version| {
+                                    this.child(version_col(
+                                        i18n::t("settings.launcher.available"),
+                                        format!("v{version}"),
+                                        true,
+                                    ))
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.9))
+                                .text_color(tokens.text_secondary)
+                                .child(status_text),
+                        );
+                    if let Some(last_checked) = state.update_last_checked
+                        && let Some(moment) = chrono::DateTime::from_timestamp(last_checked, 0)
+                    {
+                        card = card.child(
+                            div()
+                                .text_size(px(11.2))
+                                .text_color(tokens.text_secondary)
+                                .child(i18n::t_params(
+                                    "updater.lastChecked",
+                                    &[("date", &moment.format("%d/%m/%Y %H:%M").to_string())],
+                                )),
+                        );
+                    }
+                    if state.update_error_check {
+                        card = card.child(
+                            div()
+                                .text_size(px(11.2))
+                                .text_color(tokens.error)
+                                .child(i18n::t("updater.errors.check")),
+                        );
+                    }
+                    let mut buttons = div().flex().gap(px(8.0)).child(
+                        div()
+                            .id("update-primary-btn")
+                            .px(px(12.0))
+                            .py(px(8.0))
+                            .rounded(tokens.radius_sm)
+                            .border_1()
+                            .border_color(tokens.border)
+                            .bg(tokens.bg_input)
+                            .text_size(px(12.6))
+                            .font(tokens.font(gpui::FontWeight::BOLD))
+                            .text_color(tokens.text_primary)
+                            .when(state.update_actions_blocked, |this| {
+                                this.opacity(0.5).cursor_default()
+                            })
+                            .when(!state.update_actions_blocked, |this| this.cursor_pointer())
+                            .on_mouse_down(gpui::MouseButton::Left, move |_event, window, cx| {
+                                primary_action(window, cx);
+                            })
+                            .child(primary_label),
+                    );
+                    if state.update_show_retry {
+                        let handler = handlers.on_check_updates.clone();
+                        buttons = buttons.child(
+                            div()
+                                .id("update-check-again-btn")
+                                .px(px(12.0))
+                                .py(px(8.0))
+                                .rounded(tokens.radius_sm)
+                                .border_1()
+                                .border_color(tokens.border)
+                                .bg(tokens.bg_input)
+                                .text_size(px(12.6))
+                                .font(tokens.font(gpui::FontWeight::BOLD))
+                                .text_color(tokens.text_primary)
+                                .when(state.update_actions_blocked, |this| {
+                                    this.opacity(0.5).cursor_default()
+                                })
+                                .when(!state.update_actions_blocked, |this| this.cursor_pointer())
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    move |_event, window, cx| {
+                                        handler(window, cx);
+                                    },
+                                )
+                                .child(i18n::t("updater.checkAgain")),
+                        );
+                    }
+                    card.child(buttons).into_any_element()
                 },
             ),
             accordion(
@@ -2036,6 +2239,18 @@ type CloseCallback = CallbackSlot;
 type LanguageCallback = CallbackSlot1<String>;
 type ThemeCallback = CallbackSlot2<String, gpui::Point<gpui::Pixels>>;
 
+#[derive(Clone, Default)]
+pub struct UpdateCardSnapshot {
+    pub channel: String,
+    pub status_key: &'static str,
+    pub available_version: Option<String>,
+    pub progress_percent: Option<u64>,
+    pub last_checked: Option<i64>,
+    pub error_check: bool,
+    pub actions_blocked: bool,
+    pub show_retry: bool,
+}
+
 pub struct SettingsView {
     tokens: Tokens,
     state: SettingsState,
@@ -2044,6 +2259,9 @@ pub struct SettingsView {
     on_instances_dir_changed: Option<AppCallback>,
     on_theme_change: ThemeCallback,
     on_language_change: LanguageCallback,
+    on_update_channel: CallbackSlot1<String>,
+    on_update_check: CallbackSlot,
+    on_update_install: CallbackSlot,
     handlers: SettingsHandlers,
 }
 
@@ -2080,6 +2298,9 @@ impl SettingsView {
         let close_callback: CloseCallback = Rc::new(RefCell::new(None));
         let language_callback: LanguageCallback = Rc::new(RefCell::new(None));
         let theme_callback: ThemeCallback = Rc::new(RefCell::new(None));
+        let update_channel_callback: CallbackSlot1<String> = Rc::new(RefCell::new(None));
+        let update_check_callback: CallbackSlot = Rc::new(RefCell::new(None));
+        let update_install_callback: CallbackSlot = Rc::new(RefCell::new(None));
         let language_value = get_str("language", "es");
         let language = {
             let callback = language_callback.clone();
@@ -2445,11 +2666,25 @@ impl SettingsView {
                 }
             }
         }
+        state.update_channel = {
+            let channel = get_str("update_channel", "prerelease");
+            if channel == "stable" || channel == "prerelease" {
+                channel
+            } else {
+                "prerelease".to_string()
+            }
+        };
+        state.update_last_checked = doc
+            .get("update_last_check")
+            .and_then(serde_json::Value::as_i64);
         let handlers = Self::build_handlers(
             weak_view,
             close_callback.clone(),
             theme_callback.clone(),
             state.interface_prefs.clone(),
+            update_channel_callback.clone(),
+            update_check_callback.clone(),
+            update_install_callback.clone(),
         );
         Self {
             tokens,
@@ -2459,6 +2694,9 @@ impl SettingsView {
             on_instances_dir_changed: None,
             on_theme_change: theme_callback,
             on_language_change: language_callback,
+            on_update_channel: update_channel_callback,
+            on_update_check: update_check_callback,
+            on_update_install: update_install_callback,
             handlers,
         }
     }
@@ -2482,6 +2720,34 @@ impl SettingsView {
 
     pub fn set_on_language_change(&mut self, handler: Callback1<String>) {
         *self.on_language_change.borrow_mut() = Some(handler);
+    }
+
+    pub fn set_on_update_channel(&mut self, handler: Callback1<String>) {
+        *self.on_update_channel.borrow_mut() = Some(handler);
+    }
+
+    pub fn set_on_update_check(&mut self, handler: Callback) {
+        *self.on_update_check.borrow_mut() = Some(handler);
+    }
+
+    pub fn set_on_update_install(&mut self, handler: Callback) {
+        *self.on_update_install.borrow_mut() = Some(handler);
+    }
+
+    pub fn set_update_snapshot(
+        &mut self,
+        snapshot: UpdateCardSnapshot,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.state.update_channel = snapshot.channel;
+        self.state.update_status_key = snapshot.status_key;
+        self.state.update_available_version = snapshot.available_version;
+        self.state.update_progress_percent = snapshot.progress_percent;
+        self.state.update_last_checked = snapshot.last_checked;
+        self.state.update_error_check = snapshot.error_check;
+        self.state.update_actions_blocked = snapshot.actions_blocked;
+        self.state.update_show_retry = snapshot.show_retry;
+        cx.notify();
     }
 
     pub fn refresh_language_options(&mut self, cx: &mut gpui::Context<Self>) {
@@ -3626,6 +3892,9 @@ impl SettingsView {
         on_close: CloseCallback,
         on_theme_change: ThemeCallback,
         interface_prefs: Rc<RefCell<InterfacePreferences>>,
+        on_update_channel: CallbackSlot1<String>,
+        on_update_check: CallbackSlot,
+        on_update_install: CallbackSlot,
     ) -> SettingsHandlers {
         SettingsHandlers {
             on_close: {
@@ -3787,6 +4056,49 @@ impl SettingsView {
                         weak.update(cx, |_view, cx| cx.notify()).ok();
                     })
                     .detach();
+                })
+            },
+            on_update_channel: {
+                let weak = weak.clone();
+                let slot = on_update_channel;
+                Rc::new(move |channel, window, cx| {
+                    let external = weak
+                        .update(cx, |view, cx| {
+                            view.state.update_channel = channel.clone();
+                            cx.notify();
+                            slot.borrow().clone()
+                        })
+                        .ok()
+                        .flatten();
+                    if let Some(callback) = external {
+                        callback(channel, window, cx);
+                    }
+                })
+            },
+            on_check_updates: {
+                let weak = weak.clone();
+                let slot = on_update_check;
+                Rc::new(move |window, cx| {
+                    let external = weak
+                        .update(cx, |_view, _cx| slot.borrow().clone())
+                        .ok()
+                        .flatten();
+                    if let Some(callback) = external {
+                        callback(window, cx);
+                    }
+                })
+            },
+            on_install_update: {
+                let weak = weak.clone();
+                let slot = on_update_install;
+                Rc::new(move |window, cx| {
+                    let external = weak
+                        .update(cx, |_view, _cx| slot.borrow().clone())
+                        .ok()
+                        .flatten();
+                    if let Some(callback) = external {
+                        callback(window, cx);
+                    }
                 })
             },
             on_theme_delete: {
