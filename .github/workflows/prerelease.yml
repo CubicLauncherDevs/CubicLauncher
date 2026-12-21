@@ -40,6 +40,15 @@ jobs:
                     libvulkan-dev libwayland-dev libxcb1-dev libgl1-mesa-dev \
                     libegl1-mesa-dev libasound2-dev libpulse-dev pkg-config mold libfontconfig1-dev libxkbcommon-x11-dev libxcb-xkb-dev \
                     rpm dpkg-dev imagemagick librsvg2-dev patchelf
+            - name: Install AppImage tools
+              if: runner.os == 'Linux'
+              run: |
+                  mkdir -p "$HOME/.local/bin"
+                  curl -L -o "$HOME/.local/bin/linuxdeploy" https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+                  curl -L -o "$HOME/.local/bin/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+                  chmod +x "$HOME/.local/bin/linuxdeploy" "$HOME/.local/bin/appimagetool"
+                  echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
+                  echo "$HOME/.local/bin" >> "$GITHUB_PATH"
             - name: Install NSIS
               if: runner.os == 'Windows'
               run: choco install nsis -y
@@ -59,6 +68,7 @@ jobs:
                   cargo build --release -p cubiclauncher --locked
                   packaging/linux/build-deb.sh
                   packaging/linux/build-rpm.sh
+                  packaging/linux/build-appimage.sh
             - name: Build (Windows)
               if: runner.os == 'Windows' && !inputs.cache_only
               shell: pwsh
@@ -79,6 +89,7 @@ jobs:
                     target/aarch64-apple-darwin/release/cubiclauncher \
                     -output target/universal/cubiclauncher
                   BINARY=target/universal/cubiclauncher packaging/macos/build-dmg.sh
+                  tar -czf dist/macos/CubicLauncher.app.tar.gz -C dist/macos CubicLauncher.app
             - name: Warm cache
               if: inputs.cache_only
               run: cargo check --locked -p cubiclauncher
@@ -111,7 +122,7 @@ jobs:
                   if [ "${{ runner.os }}" = "Linux" ]; then
                     gh release upload "$tag" dist/linux/*.deb dist/linux/*.rpm --clobber
                   else
-                    gh release upload "$tag" dist/macos/*.dmg --clobber
+                    gh release upload "$tag" dist/macos/*.dmg dist/macos/*.app.tar.gz --clobber
                   fi
 
     manifests:
@@ -139,7 +150,7 @@ jobs:
               run: |
                   tag="v$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
                   mkdir -p dist/assets
-                  gh release download "$tag" --dir dist/assets --pattern '*.exe' --pattern '*.deb' --pattern '*.rpm' --pattern '*.AppImage' --pattern '*.dmg'
+                  gh release download "$tag" --dir dist/assets --pattern '*.exe' --pattern '*.deb' --pattern '*.rpm' --pattern '*.AppImage' --pattern '*.dmg' --pattern '*.app.tar.gz'
                   ls -la dist/assets
             - name: Sign assets and build manifests
               run: packaging/updates/build-manifests.sh

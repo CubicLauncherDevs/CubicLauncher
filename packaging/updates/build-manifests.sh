@@ -64,11 +64,23 @@ appimage="$(ls dist/assets/*.AppImage 2>/dev/null | head -1 || true)"
 deb="$(ls dist/assets/*.deb 2>/dev/null | head -1 || true)"
 rpm="$(ls dist/assets/*.rpm 2>/dev/null | head -1 || true)"
 dmg="$(ls dist/assets/*.dmg 2>/dev/null | head -1 || true)"
+app_tar="$(ls dist/assets/*.app.tar.gz 2>/dev/null | head -1 || true)"
 
-[[ -f "$setup" ]] || { echo "falta dist/assets/CubicLauncher-Setup.exe" >&2; exit 1; }
+# Un manifiesto incompleto es peor que ninguno: si falta un artefacto esperado
+# se corta listando lo que hay, en vez de publicar plataformas vacías.
+missing=()
+for required in "$setup" "$deb" "$rpm" "$dmg" "$app_tar"; do
+  [[ -n "$required" && -f "$required" ]] || missing+=("$(basename "${required:-desconocido}")")
+done
+[[ -n "$appimage" ]] || missing+=("AppImage")
+if [[ ${#missing[@]} -gt 0 ]]; then
+  echo "faltan artefactos requeridos: ${missing[*]}" >&2
+  ls -la dist/assets >&2
+  exit 1
+fi
 
-# --- latest.json (Tauri). Solo las claves que Tauri sabe instalar: Windows NSIS
-# y AppImage. No se publican claves darwin-* porque Tauri espera un .app.tar.gz.
+# --- latest.json (Tauri). Solo las claves que Tauri sabe instalar: Windows
+# NSIS, AppImage y el .app.tar.gz universal en macOS (ambas arquitecturas).
 setup_sig="$(sign "$setup")"
 platforms="{}"
 add_platform() {
@@ -83,6 +95,9 @@ if [[ -n "$appimage" ]]; then
   add_platform linux-x86_64 "$appimage_sig" "$(asset_url "$appimage")"
   add_platform linux-x86_64-appimage "$appimage_sig" "$(asset_url "$appimage")"
 fi
+app_tar_sig="$(sign "$app_tar")"
+add_platform darwin-aarch64 "$app_tar_sig" "$(asset_url "$app_tar")"
+add_platform darwin-x86_64 "$app_tar_sig" "$(asset_url "$app_tar")"
 
 jq -n \
   --arg version "$version" \
@@ -128,6 +143,10 @@ if jq -e '(.platforms[]?.signature // "x") == ""' dist/latest.json >/dev/null; t
 fi
 if jq -e '.assets[]?.signature == ""' dist/native.json >/dev/null; then
   echo "native.json tiene firmas vacías" >&2
+  exit 1
+fi
+if ! jq -e '.platforms | has("windows-x86_64-nsis") and has("darwin-aarch64") and has("darwin-x86_64") and has("linux-x86_64-appimage")' dist/latest.json >/dev/null; then
+  echo "latest.json no tiene todas las plataformas requeridas" >&2
   exit 1
 fi
 

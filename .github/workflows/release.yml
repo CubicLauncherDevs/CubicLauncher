@@ -53,7 +53,7 @@ jobs:
                     - os: windows-latest
                       artifact_glob: "dist/windows/*.exe"
                     - os: macos-latest
-                      artifact_glob: "dist/macos/*.dmg"
+                      artifact_glob: "dist/macos/*.dmg dist/macos/*.app.tar.gz"
         runs-on: ${{ matrix.os }}
         steps:
             - uses: actions/checkout@v4
@@ -119,6 +119,7 @@ jobs:
                     target/aarch64-apple-darwin/release/cubiclauncher \
                     -output target/universal/cubiclauncher
                   BINARY=target/universal/cubiclauncher packaging/macos/build-dmg.sh
+                  tar -czf dist/macos/CubicLauncher.app.tar.gz -C dist/macos CubicLauncher.app
             - name: Upload to draft
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -147,7 +148,7 @@ jobs:
             - name: Download release assets
               run: |
                   mkdir -p dist/assets
-                  gh release download "${{ github.ref_name }}" --dir dist/assets --pattern '*.exe' --pattern '*.deb' --pattern '*.rpm' --pattern '*.AppImage' --pattern '*.dmg'
+                  gh release download "${{ github.ref_name }}" --dir dist/assets --pattern '*.exe' --pattern '*.deb' --pattern '*.rpm' --pattern '*.AppImage' --pattern '*.dmg' --pattern '*.app.tar.gz'
                   ls -la dist/assets
             - name: Sign assets and build manifests
               env:
