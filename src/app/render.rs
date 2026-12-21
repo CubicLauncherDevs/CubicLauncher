@@ -220,6 +220,17 @@ impl Render for CubicApp {
                 });
             })
         };
+        let on_logs_hover: crate::views::instance_view::BoolHandler = {
+            let entity = entity.clone();
+            Rc::new(move |hovered, _window, cx| {
+                entity.update(cx, |app, cx| {
+                    if app.instance_logs_hovered != hovered {
+                        app.instance_logs_hovered = hovered;
+                        cx.notify();
+                    }
+                });
+            })
+        };
         let on_play_pressed: crate::views::instance_view::BoolHandler = {
             let entity = entity.clone();
             Rc::new(move |pressed, _window, cx| {
@@ -298,6 +309,7 @@ impl Render for CubicApp {
             action_hovered: self.instance_action_hovered,
             play_hovered: self.instance_play_hovered,
             play_pressed: self.instance_play_pressed,
+            logs_hovered: self.instance_logs_hovered,
             download_kind,
             download_progress,
             launch: self.launch_state.clone(),
@@ -323,6 +335,7 @@ impl Render for CubicApp {
             on_action_hover,
             on_play_hover,
             on_play_pressed,
+            on_logs_hover,
             on_play,
             on_open_logs,
             on_open_dir,

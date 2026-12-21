@@ -63,11 +63,17 @@ impl CubicApp {
         let tokens = self.tokens;
         let view_uuid = uuid.clone();
         let view_name = name.clone();
-        let title: gpui::SharedString = name.clone().into();
-        let bounds = Bounds::centered(None, size(px(780.0), px(560.0)), cx);
+        let title: gpui::SharedString = format!(
+            "{} — {}",
+            crate::services::i18n::t("instanceView.options.logs"),
+            name
+        )
+        .into();
+        let bounds = Bounds::centered(None, size(px(800.0), px(500.0)), cx);
         let open = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(400.0), px(300.0))),
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some(title),
                     ..Default::default()

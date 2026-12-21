@@ -31,6 +31,7 @@ pub struct InstanceViewState {
     pub action_hovered: Option<usize>,
     pub play_hovered: bool,
     pub play_pressed: bool,
+    pub logs_hovered: bool,
     pub download_kind: Option<DownloadKind>,
     pub download_progress: f32,
     pub launch: LaunchStatus,
@@ -49,6 +50,7 @@ pub struct InstanceViewHandlers {
     pub on_action_hover: ActionHoverHandler,
     pub on_play_hover: BoolHandler,
     pub on_play_pressed: BoolHandler,
+    pub on_logs_hover: BoolHandler,
     pub on_play: ClickHandler,
     pub on_open_logs: Callback,
     pub on_open_dir: Callback1<Option<&'static str>>,
@@ -785,31 +787,93 @@ fn measure_button_text(tokens: &Tokens, window: &Window, text: &str) -> f32 {
     f32::from(line.width())
 }
 
-fn logs_button(tokens: &Tokens, handlers: &InstanceViewHandlers) -> AnyElement {
+fn logs_segment(
+    tokens: &Tokens,
+    state: &InstanceViewState,
+    handlers: &InstanceViewHandlers,
+    suffix: &'static str,
+    window: &mut Window,
+) -> AnyElement {
     let handler = handlers.on_open_logs.clone();
+    let hover_handler = handlers.on_logs_hover.clone();
+    let label = i18n::t("instanceView.options.logs").to_uppercase();
+    let label_width = measure_button_text(tokens, window, &label);
+    let collapsed_width = 38.0;
+    let target_width = if state.logs_hovered {
+        collapsed_width + 8.0 + label_width + 14.0
+    } else {
+        collapsed_width
+    };
+    let suffix = format!("-{suffix}");
     div()
-        .id("instance-open-logs")
-        .flex_shrink_0()
-        .size(px(38.0))
+        .id(SharedString::from(format!("instance-open-logs{suffix}")))
         .flex()
         .items_center()
-        .justify_center()
-        .mr(px(8.0))
+        .overflow_hidden()
+        .flex_shrink_0()
         .rounded(tokens.radius_sm)
+        .rounded_tr(px(0.0))
+        .rounded_br(px(0.0))
         .border_1()
+        .border_r_0()
         .border_color(tokens.border)
         .bg(tokens.bg_input)
         .cursor_pointer()
-        .hover(|style| style.border_color(tokens.accent))
+        .hover(|style| style.bg(tokens.surface_hover).border_color(tokens.accent))
+        .on_hover(move |is_hovered, window, cx| {
+            hover_handler(*is_hovered, window, cx);
+        })
         .on_click(move |_event, window, cx| {
             handler(window, cx);
         })
         .child(
-            svg()
-                .path("icons/log/logs.svg")
-                .size(px(16.0))
-                .text_color(tokens.text_secondary),
+            div()
+                .w(px(38.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    svg()
+                        .path("icons/log/logs.svg")
+                        .size(px(16.0))
+                        .text_color(tokens.text_secondary),
+                ),
         )
+        .child(
+            div()
+                .ml(px(8.0))
+                .mr(px(14.0))
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .text_size(px(12.8))
+                .font(tokens.font(gpui::FontWeight(800.0)))
+                .text_color(tokens.text_primary)
+                .child(label),
+        )
+        .with_spring(
+            ElementId::Name(SharedString::from(format!("instance-logs-width{suffix}"))),
+            SpringAnimation::new(SpringConfig::new(1600.0, 70.0, 1.0))
+                .to(target_width)
+                .from(target_width),
+            move |this, width| this.w(px(width)).flex_shrink_0(),
+        )
+        .into_any_element()
+}
+
+fn launch_group(
+    tokens: &Tokens,
+    state: &InstanceViewState,
+    handlers: &InstanceViewHandlers,
+    suffix: &'static str,
+    window: &mut Window,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_stretch()
+        .flex_shrink_0()
+        .child(logs_segment(tokens, state, handlers, suffix, window))
+        .child(launch_button(tokens, state, handlers, suffix, window))
         .into_any_element()
 }
 
@@ -881,6 +945,8 @@ fn launch_button(
         .px(px(padding_x))
         .py(px(10.0))
         .rounded(tokens.radius_sm)
+        .rounded_tl(px(0.0))
+        .rounded_bl(px(0.0))
         .border_1()
         .border_color(if button_disabled {
             tokens.border
@@ -1272,14 +1338,7 @@ fn header(
                 )
                 .child(inline_status),
         )
-        .child(
-            div()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .child(logs_button(tokens, handlers))
-                .child(launch_button(tokens, state, handlers, "full", window)),
-        );
+        .child(launch_group(tokens, state, handlers, "full", window));
 
     let path_max_width = if available_width < 550.0 {
         160.0
@@ -1464,8 +1523,7 @@ fn header(
         .child(compact_icon)
         .child(compact_title)
         .child(div().flex_1().min_w(px(8.0)))
-        .child(logs_button(tokens, handlers))
-        .child(launch_button(tokens, state, handlers, "compact", window))
+        .child(launch_group(tokens, state, handlers, "compact", window))
         .with_spring(
             ElementId::Name(SharedString::from("instance-header-compact-slide")),
             SpringAnimation::new(SpringConfig::new(280.0, 34.0, 1.0))

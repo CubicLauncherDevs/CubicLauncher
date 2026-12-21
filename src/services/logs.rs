@@ -53,27 +53,12 @@ impl LogLevel {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Unknown => "???",
-            Self::Stderr => "STDERR",
-            Self::Launcher => "APP",
-            Self::Trace => "TRACE",
-            Self::Debug => "DEBUG",
-            Self::Info => "INFO",
-            Self::Message => "MSG",
-            Self::Warn => "WARN",
-            Self::Error => "ERROR",
-            Self::Fatal => "FATAL",
-        }
-    }
-
     pub fn is_warning_or_error(self) -> bool {
-        matches!(self, Self::Warn | Self::Error | Self::Fatal)
+        matches!(self, Self::Warn | Self::Error | Self::Fatal | Self::Stderr)
     }
 
     pub fn is_error(self) -> bool {
-        matches!(self, Self::Error | Self::Fatal)
+        matches!(self, Self::Error | Self::Fatal | Self::Stderr)
     }
 }
 
@@ -213,6 +198,29 @@ pub struct LogLine {
     pub id: u64,
     pub text: Arc<str>,
     pub level: LogLevel,
+    pub time: Arc<str>,
+}
+
+fn now_time() -> Arc<str> {
+    Arc::from(chrono::Local::now().format("%H:%M:%S").to_string().as_str())
+}
+
+fn disk_line_time(line: &str, fallback: &Arc<str>) -> Arc<str> {
+    let bytes = line.as_bytes();
+    if bytes.len() >= 10
+        && bytes[0] == b'['
+        && bytes[3] == b':'
+        && bytes[6] == b':'
+        && bytes[9] == b']'
+        && bytes[1..3]
+            .iter()
+            .chain(&bytes[4..6])
+            .chain(&bytes[7..9])
+            .all(|b| b.is_ascii_digit())
+    {
+        return Arc::from(&line[1..9]);
+    }
+    fallback.clone()
 }
 
 static LINE_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -227,18 +235,23 @@ pub fn history_limit() -> usize {
         .clamp(100, 3000) as usize
 }
 
-fn make_line(cleaned: String, level: LogLevel) -> LogLine {
+fn make_line(cleaned: String, level: LogLevel, time: Arc<str>) -> LogLine {
     LogLine {
         id: LINE_ID_COUNTER.fetch_add(1, Ordering::Relaxed),
         text: Arc::from(cleaned.as_str()),
         level,
+        time,
     }
 }
 
 /// Sanitiza, clasifica y guarda la línea en el ring de la instancia.
 pub fn push_line(key: &str, raw: &str, username: Option<&str>) -> LogLine {
     let cleaned = redact_username(&redact_log_line(raw), username).into_owned();
-    let entry = make_line(cleaned, LogLevel::from_line(raw, false));
+    let entry = make_line(
+        cleaned,
+        LogLevel::from_line(raw, false),
+        disk_line_time(raw, &now_time()),
+    );
     let cap = history_limit();
     let mut rings = RINGS.lock().unwrap_or_else(|error| error.into_inner());
     let ring = rings.entry(key.to_string()).or_default();
@@ -276,6 +289,13 @@ pub fn history_from_disk(instance_name: &str, limit: usize) -> Vec<LogLine> {
     let Ok(content) = std::fs::read_to_string(&path) else {
         return Vec::new();
     };
+    let fallback = std::fs::metadata(&path)
+        .and_then(|metadata| metadata.modified())
+        .map(|modified| {
+            let moment: chrono::DateTime<chrono::Local> = modified.into();
+            Arc::from(moment.format("%H:%M:%S").to_string().as_str())
+        })
+        .unwrap_or_else(|_| now_time());
     content
         .lines()
         .rev()
@@ -286,9 +306,44 @@ pub fn history_from_disk(instance_name: &str, limit: usize) -> Vec<LogLine> {
         .map(|line| {
             let cleaned = sanitize_line(line);
             let level = LogLevel::from_line(&cleaned, false);
-            make_line(cleaned, level)
+            let time = disk_line_time(&cleaned, &fallback);
+            make_line(cleaned, level, time)
         })
         .collect()
+}
+
+/// Sube el contenido a mclo.gs y devuelve la URL pública del log.
+pub async fn upload_to_mclogs(content: String) -> Result<String, String> {
+    // Las líneas ya vienen saneadas de la ingesta, pero se redacta de nuevo:
+    // el contenido es texto libre en camino a un servicio externo.
+    let content = redact_log_line(&content).into_owned();
+    if content.trim().is_empty() {
+        return Err("No hay contenido para subir".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|error| format!("Error de red: {error}"))?;
+    let json: serde_json::Value = client
+        .post("https://api.mclo.gs/1/log")
+        .form(&[("content", content.as_str())])
+        .send()
+        .await
+        .map_err(|error| format!("Error de red: {error}"))?
+        .json()
+        .await
+        .map_err(|error| format!("Error al leer respuesta: {error}"))?;
+    if json["success"] == true {
+        json["url"]
+            .as_str()
+            .map(String::from)
+            .ok_or_else(|| "URL no encontrada en la respuesta".to_string())
+    } else {
+        Err(json["error"]
+            .as_str()
+            .unwrap_or("Error desconocido")
+            .to_string())
+    }
 }
 
 #[cfg(test)]
@@ -331,5 +386,18 @@ mod tests {
     #[test]
     fn strip_ansi_removes_escapes() {
         assert_eq!(strip_ansi("\u{1b}[31mrojo\u{1b}[0m"), "rojo");
+    }
+
+    #[test]
+    fn parses_leading_timestamp_and_filters_include_stderr() {
+        let fallback: Arc<str> = Arc::from("23:59:58");
+        assert_eq!(
+            disk_line_time("[12:34:56] [Server/INFO]: hola", &fallback).as_ref(),
+            "12:34:56"
+        );
+        assert_eq!(disk_line_time("sin hora", &fallback).as_ref(), "23:59:58");
+        assert!(LogLevel::Stderr.is_warning_or_error());
+        assert!(LogLevel::Stderr.is_error());
+        assert!(!LogLevel::Info.is_warning_or_error());
     }
 }

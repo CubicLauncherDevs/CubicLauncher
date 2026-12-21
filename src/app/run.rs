@@ -586,6 +586,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         instance_action_hovered: None,
                         instance_play_hovered: false,
                         instance_play_pressed: false,
+                        instance_logs_hovered: false,
                         launch_state: LaunchStatus::Idle,
                         kill_tx: None,
                         last_log: None,

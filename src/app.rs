@@ -98,6 +98,7 @@ pub struct CubicApp {
     instance_action_hovered: Option<usize>,
     instance_play_hovered: bool,
     instance_play_pressed: bool,
+    instance_logs_hovered: bool,
     launch_state: LaunchStatus,
     kill_tx: Option<tokio::sync::oneshot::Sender<()>>,
     last_log: Option<String>,
