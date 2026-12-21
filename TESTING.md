@@ -301,7 +301,7 @@ cargo test -p cubiclauncher --lib services::modpack
 - [ ] Volver a seleccionar un tema ya cargado: no debe re-leer el JSON desde disco si el tema está cacheado.
 - [ ] Reimportar el tema activo desde ajustes y arrastrando el archivo, reemplazando iconos y fondos sin cambiar sus nombres.
 - [ ] Importar un reemplazo corrupto: la instalación anterior debe seguir intacta. Comprobar también paquetes antiguos exportados en Windows con separadores inversos.
-- [ ] Comprobar avisos no bloqueantes en ajustes con más de 12 fuentes, `Inject.css` mayor de 256 KiB o un fondo de más de 16.777.216 píxeles.
+- [ ] Comprobar avisos no bloqueantes en ajustes con más de 12 fuentes, `Inject.css` mayor de 256 KiB o un fondo de más de 40.000.000 píxeles.
 - [ ] Verificar watcher e importaciones en Windows/macOS y con el directorio de temas enlazado o montado en otro disco.
 
 ### Ajustes generales

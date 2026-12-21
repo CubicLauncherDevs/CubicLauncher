@@ -41,7 +41,9 @@ impl AssetSource for Assets {
 }
 
 const MAX_BACKGROUND_DIMENSION: u32 = 1024;
-const MAX_SOURCE_DIMENSION: u32 = 2048;
+// El pico de memoria al decodificar lo acotan los píxeles totales, no el lado
+// mayor: una foto común de 2560px no debe descartarse por su ancho.
+const MAX_SOURCE_PIXELS: u64 = 40_000_000;
 
 /// True when the encoded image header declares a side over `max_dimension`.
 /// Reading dimensions costs parsing the header only; decoding a huge image
@@ -54,12 +56,32 @@ pub(crate) fn exceeds_dimension(bytes: &[u8], max_dimension: u32) -> bool {
         .is_some_and(|(width, height)| width.max(height) > max_dimension)
 }
 
+fn source_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_dimensions().ok())
+}
+
+fn exceeds_pixel_limit(width: u32, height: u32) -> bool {
+    u64::from(width) * u64::from(height) > MAX_SOURCE_PIXELS
+}
+
 pub fn load_background(path: &Path, blur: f32, brightness: f32) -> Option<Arc<RenderImage>> {
     let bytes = std::fs::read(path).ok()?;
-    if exceeds_dimension(&bytes, MAX_SOURCE_DIMENSION) {
+    if let Some((width, height)) = source_dimensions(&bytes)
+        && exceeds_pixel_limit(width, height)
+    {
+        tracing::warn!("fondo de tema omitido por tamaño: {path:?} ({width}x{height} píxeles)");
         return None;
     }
-    let decoded = image::load_from_memory(&bytes).ok()?.into_rgba8();
+    let decoded = match image::load_from_memory(&bytes) {
+        Ok(decoded) => decoded.into_rgba8(),
+        Err(error) => {
+            tracing::warn!("no se pudo decodificar el fondo de tema {path:?}: {error}");
+            return None;
+        }
+    };
     let (width, height) = decoded.dimensions();
     let max_dimension = width.max(height);
     let (mut processed, blur_scale) = if max_dimension > MAX_BACKGROUND_DIMENSION {
@@ -109,5 +131,27 @@ pub fn load_fonts(cx: &App) -> bool {
             tracing::error!("No se pudieron cargar las fuentes: {error:#}");
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pixel_limit_allows_common_wallpapers_and_rejects_huge_images() {
+        assert!(!exceeds_pixel_limit(2560, 1440));
+        assert!(!exceeds_pixel_limit(1920, 1080));
+        assert!(exceeds_pixel_limit(8000, 8000));
+        assert!(exceeds_pixel_limit(u32::MAX, u32::MAX));
+    }
+
+    #[test]
+    fn source_dimensions_reads_the_header_without_decoding() {
+        let image = image::DynamicImage::ImageRgba8(image::RgbaImage::new(3, 2));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        assert_eq!(source_dimensions(bytes.get_ref()), Some((3, 2)));
+        assert_eq!(source_dimensions(b"no es imagen"), None);
     }
 }

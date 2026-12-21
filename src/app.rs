@@ -341,9 +341,10 @@ impl CubicApp {
             self.background_image = None;
             self.background_revision = self.background_revision.wrapping_add(1);
             self.spawn_theme_fonts(fonts, token, cx);
-            self.spawn_theme_background(id.to_string(), token, cx);
             self.refresh_appearance(cx);
         }
+        // El fondo de este camino lo decodifica prepare_theme_with_background:
+        // lanzarlo también por spawn_theme_background lo decodificaba dos veces.
         let id = id.to_string();
         let handle = crate::services::tasks::spawn_blocking(move || {
             crate::services::theme::prepare_theme_with_background(&id)
