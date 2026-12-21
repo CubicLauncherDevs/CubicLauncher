@@ -121,56 +121,100 @@ pub fn cubic_home() -> PathBuf {
         .join(".cubic")
 }
 
-/// Rescate del bug anterior: con HOME ya resuelta, si no hay datos ahí pero el
-/// directorio del ejecutable tiene un `.cubic` con settings, se mueve entero
-/// a la home real (rename en el mismo volumen es una operación de metadatos).
+/// Rescate del bug anterior: la home mal resuelta dejó `.cubic` en el
+/// directorio del ejecutable o en el cwd de lanzamiento. Si la home real no
+/// tiene datos se mueve el árbol entero; si ya tiene settings (una corrida
+/// nueva los creó vacíos), se rescatan las subcarpetas que falten.
 pub fn migrate_legacy_home() {
     let home = cubic_home();
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let Some(dir) = exe.parent() else {
-        return;
-    };
-    migrate_legacy_home_from(dir, &home);
+    tracing::info!("cubic_home: {}", home.display());
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(parent) = exe.parent()
+    {
+        candidates.push(parent.join(".cubic"));
+        // El segundo candidato viene de la página de fin del instalador NSIS:
+        // el exe corría con el último $OUTDIR (resources\assets\i18n) como cwd.
+        candidates.push(
+            parent
+                .join("resources")
+                .join("assets")
+                .join("i18n")
+                .join(".cubic"),
+        );
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join(".cubic"));
+    }
+    candidates.retain(|candidate| candidate != &home);
+    candidates.dedup();
+    if candidates
+        .iter()
+        .any(|candidate| candidate.join("settings").join("settings.cub").is_file())
+    {
+        tracing::info!(
+            "candidatos legacy con datos: {}",
+            candidates
+                .iter()
+                .filter(|candidate| candidate.join("settings").join("settings.cub").is_file())
+                .count()
+        );
+    }
+    migrate_legacy_data(&home, &candidates);
 }
 
-fn migrate_legacy_home_from(exe_dir: &Path, home: &Path) {
-    if home.join("settings").join("settings.cub").is_file() {
+fn migrate_legacy_data(home: &Path, candidates: &[PathBuf]) {
+    if !home.join("settings").join("settings.cub").is_file() {
+        for legacy in candidates {
+            if !legacy.join("settings").join("settings.cub").is_file() {
+                continue;
+            }
+            if let Some(parent) = home.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            match std::fs::rename(legacy, home) {
+                Ok(()) => {
+                    tracing::info!(
+                        "datos migrados desde {} a {}",
+                        legacy.display(),
+                        home.display()
+                    );
+                    return;
+                }
+                Err(error) => {
+                    tracing::warn!("no se pudieron migrar los datos legacy: {error}");
+                }
+            }
+        }
         return;
     }
-    // El segundo candidato viene de la página de fin del instalador NSIS: el
-    // exe corría con el último $OUTDIR (resources\assets\i18n) como cwd.
-    let candidates = [
-        exe_dir.join(".cubic"),
-        exe_dir
-            .join("resources")
-            .join("assets")
-            .join("i18n")
-            .join(".cubic"),
-    ];
     for legacy in candidates {
-        if legacy != home && legacy.join("settings").join("settings.cub").is_file() {
-            migrate_home_from(&legacy, home);
-            break;
-        }
-    }
-}
-
-fn migrate_home_from(legacy: &Path, home: &Path) {
-    if let Some(parent) = home.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    match std::fs::rename(legacy, home) {
-        Ok(()) => {
-            tracing::info!(
-                "datos migrados desde {} a {}",
-                legacy.display(),
-                home.display()
-            )
-        }
-        Err(error) => {
-            tracing::warn!("no se pudieron migrar los datos legacy: {error}");
+        for sub in ["instances", "themes"] {
+            let source = legacy.join(sub);
+            let target = home.join(sub);
+            let target_has_entries = target.is_dir()
+                && target
+                    .read_dir()
+                    .is_ok_and(|mut read| read.next().is_some());
+            if !source.is_dir() || target_has_entries {
+                continue;
+            }
+            if target.is_dir() {
+                let _ = std::fs::remove_dir(&target);
+            }
+            match std::fs::rename(&source, &target) {
+                Ok(()) => {
+                    tracing::info!(
+                        "{} migrado desde {} a {}",
+                        sub,
+                        source.display(),
+                        target.display()
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!("no se pudo migrar {sub} legacy: {error}");
+                }
+            }
         }
     }
 }
@@ -914,20 +958,24 @@ pub fn export_instance_zip(path: &str, destination: &str) -> Result<(), String> 
 mod tests {
     use super::*;
 
+    fn write_settings(home: &Path) {
+        std::fs::create_dir_all(home.join("settings")).unwrap();
+        std::fs::write(home.join("settings").join("settings.cub"), "{}").unwrap();
+    }
+
     #[test]
-    fn migrate_home_from_moves_legacy_dir() {
+    fn migrate_moves_whole_dir_when_home_has_no_settings() {
         let root = tempfile::tempdir().unwrap();
         let legacy = root.path().join("install").join(".cubic");
         let home = root.path().join("user").join(".cubic");
-        std::fs::create_dir_all(legacy.join("settings")).unwrap();
-        std::fs::write(legacy.join("settings").join("settings.cub"), "{}").unwrap();
-        migrate_home_from(&legacy, &home);
+        write_settings(&legacy);
+        migrate_legacy_data(&home, &[legacy.clone()]);
         assert!(home.join("settings").join("settings.cub").is_file());
         assert!(!legacy.exists());
     }
 
     #[test]
-    fn migrate_legacy_home_finds_installer_finish_dir_and_respects_existing_home() {
+    fn migrate_finds_installer_finish_dir_and_respects_existing_home() {
         let root = tempfile::tempdir().unwrap();
         let exe_dir = root.path().join("install");
         let legacy = exe_dir
@@ -935,29 +983,64 @@ mod tests {
             .join("assets")
             .join("i18n")
             .join(".cubic");
-        std::fs::create_dir_all(legacy.join("settings")).unwrap();
-        std::fs::write(legacy.join("settings").join("settings.cub"), "{}").unwrap();
+        write_settings(&legacy);
 
         let home = root.path().join("user").join(".cubic");
-        migrate_legacy_home_from(&exe_dir, &home);
+        migrate_legacy_data(&home, &[legacy.clone()]);
         assert!(home.join("settings").join("settings.cub").is_file());
         assert!(!legacy.exists());
 
         let other = root.path().join("other").join(".cubic");
-        std::fs::create_dir_all(other.join("settings")).unwrap();
+        write_settings(&other);
         std::fs::write(
             other.join("settings").join("settings.cub"),
             r#"{"keep":true}"#,
         )
         .unwrap();
         let stale = exe_dir.join(".cubic");
-        std::fs::create_dir_all(stale.join("settings")).unwrap();
-        std::fs::write(stale.join("settings").join("settings.cub"), "{}").unwrap();
-        migrate_legacy_home_from(&exe_dir, &other);
+        write_settings(&stale);
+        migrate_legacy_data(&other, &[stale.clone()]);
         assert_eq!(
             std::fs::read_to_string(other.join("settings").join("settings.cub")).unwrap(),
             r#"{"keep":true}"#
         );
         assert!(stale.exists());
+    }
+
+    #[test]
+    fn migrate_rescues_instances_when_home_already_has_settings() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("install").join(".cubic");
+        let home = root.path().join("user").join(".cubic");
+        write_settings(&legacy);
+        write_settings(&home);
+        std::fs::create_dir_all(legacy.join("instances").join("inst-1")).unwrap();
+        std::fs::write(
+            legacy.join("instances").join("inst-1").join("instance.cub"),
+            "{}",
+        )
+        .unwrap();
+        migrate_legacy_data(&home, &[legacy.clone()]);
+        assert!(
+            home.join("instances")
+                .join("inst-1")
+                .join("instance.cub")
+                .is_file()
+        );
+        assert!(!legacy.join("instances").exists());
+    }
+
+    #[test]
+    fn migrate_noops_when_home_is_complete() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("install").join(".cubic");
+        let home = root.path().join("user").join(".cubic");
+        write_settings(&legacy);
+        write_settings(&home);
+        std::fs::create_dir_all(legacy.join("instances")).unwrap();
+        std::fs::create_dir_all(home.join("instances").join("inst-home")).unwrap();
+        migrate_legacy_data(&home, &[legacy.clone()]);
+        assert!(legacy.join("instances").is_dir());
+        assert!(home.join("instances").join("inst-home").is_dir());
     }
 }

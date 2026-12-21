@@ -90,10 +90,16 @@ Section "Uninstall"
   SetShellVarContext current
 
   ; Rescate: versiones con el home mal resuelto dejaron los datos en
-  ; $INSTDIR\.cubic. Si la home real no tiene datos, se mueven antes del RMDir.
-  IfFileExists "$PROFILE\.cubic\settings\settings.cub" done_rescue
+  ; $INSTDIR\.cubic. Sin datos en la home se mueve todo; con settings pero
+  ; sin instancias, se rescata solo la carpeta de instancias.
+  IfFileExists "$PROFILE\.cubic\settings\settings.cub" rescue_instances
   IfFileExists "$INSTDIR\.cubic\settings\settings.cub" 0 done_rescue
   Rename "$INSTDIR\.cubic" "$PROFILE\.cubic"
+  Goto done_rescue
+  rescue_instances:
+  IfFileExists "$PROFILE\.cubic\instances\*.*" done_rescue
+  IfFileExists "$INSTDIR\.cubic\instances\*.*" 0 done_rescue
+  Rename "$INSTDIR\.cubic\instances" "$PROFILE\.cubic\instances"
   done_rescue:
 
   Delete "$DESKTOP\${PRODUCT_NAME}.lnk"

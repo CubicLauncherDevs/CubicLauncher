@@ -296,8 +296,10 @@ fn java_candidates() -> Vec<PathBuf> {
     candidates.push(PathBuf::from("/usr/bin/java"));
     candidates.push(PathBuf::from("/usr/local/bin/java"));
     candidates.push(PathBuf::from("/run/current-system/sw/bin/java"));
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = PathBuf::from(home);
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir);
+    if let Some(home) = home {
         push_subdirectory_bins(&home.join(".jdks"), &mut candidates);
         push_subdirectory_bins(&home.join(".sdkman/candidates/java"), &mut candidates);
     }
