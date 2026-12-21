@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -7,11 +8,12 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     Anchor, AnyElement, AppContext, Bounds, ClipboardItem, Context, Focusable, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render, ScrollStrategy,
-    SharedString, Styled, StyledText, TextRun, Window, anchored, deferred, div, point, px, svg,
-    uniform_list,
+    SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, Window, anchored,
+    deferred, div, point, px, svg, uniform_list,
 };
 
 use crate::components::input::TextInput;
+use crate::services::crash_analysis::{CrashAnalysis, CrashFinding, CrashSeverity};
 use crate::services::logs::{LogLevel, LogLine};
 use crate::theme::Tokens;
 
@@ -61,7 +63,11 @@ pub struct LogWindowView {
     tokens: Tokens,
     instance_id: String,
     instance_name: String,
+    instance_dir: PathBuf,
     crash_mode: bool,
+    crash_analysis: Option<CrashAnalysis>,
+    analyzing: bool,
+    crash_collapsed: bool,
     lines: Vec<LogLine>,
     pending: Vec<LogLine>,
     flushing: bool,
@@ -85,6 +91,7 @@ impl LogWindowView {
         tokens: Tokens,
         instance_id: String,
         instance_name: String,
+        instance_dir: PathBuf,
         crash_mode: bool,
     ) -> Self {
         let show_level_tags = crate::services::tasks::settings_document()
@@ -111,11 +118,15 @@ impl LogWindowView {
                 });
             })
         });
-        Self {
+        let mut view = Self {
             tokens,
             instance_id,
             instance_name,
+            instance_dir,
             crash_mode,
+            crash_analysis: None,
+            analyzing: false,
+            crash_collapsed: false,
             lines: Vec::new(),
             pending: Vec::new(),
             flushing: false,
@@ -131,7 +142,59 @@ impl LogWindowView {
             levels_bounds: Rc::new(RefCell::new(None)),
             uploading: false,
             upload_error: None,
+        };
+        if view.crash_mode {
+            view.start_analysis(cx);
         }
+        view
+    }
+
+    fn start_analysis(&mut self, cx: &mut Context<Self>) {
+        if self.analyzing {
+            return;
+        }
+        self.analyzing = true;
+        let instance_id = self.instance_id.clone();
+        let instance_dir = self.instance_dir.clone();
+        let task = crate::services::tasks::spawn_blocking(move || {
+            crate::services::crash_analysis::analyze(&instance_id, &instance_dir)
+        });
+        cx.spawn(async move |this, cx| {
+            let analysis = task.await.ok();
+            let _ = this.update(cx, |view, cx| {
+                view.analyzing = false;
+                if let Some(analysis) = analysis {
+                    view.crash_analysis = Some(analysis);
+                    view.crash_collapsed = false;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn jump_to_evidence(&mut self, text: &str, cx: &mut Context<Self>) {
+        let snippet: String = text.chars().take(60).collect::<String>().trim().to_string();
+        if snippet.is_empty() {
+            return;
+        }
+        self.query = snippet.clone();
+        self.match_cursor = 0;
+        let input = self.query_input.clone();
+        input.update(cx, |input, cx| input.set_value(snippet.clone(), cx));
+        let filtered: Vec<LogLine> = self
+            .filtered_indices()
+            .iter()
+            .map(|index| self.lines[*index].clone())
+            .collect();
+        let matches = self.match_positions(&filtered);
+        if let Some(first) = matches.first() {
+            self.stick_bottom = false;
+            self.scroll_handle
+                .scroll_to_item(*first, ScrollStrategy::Center);
+        }
+        cx.notify();
     }
 
     pub fn set_lines(&mut self, history: Vec<LogLine>, cx: &mut Context<Self>) {
@@ -343,6 +406,61 @@ impl LogWindowView {
         let handle = self.query_input.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
     }
+}
+
+fn sorted_findings(analysis: &CrashAnalysis) -> Vec<CrashFinding> {
+    let mut findings = analysis.findings.clone();
+    findings.sort_by(|a, b| {
+        (a.code == "unknown")
+            .cmp(&(b.code == "unknown"))
+            .then(a.severity.rank().cmp(&b.severity.rank()))
+    });
+    findings
+}
+
+fn finding_title(finding: &CrashFinding) -> String {
+    let key = format!("diagnostics.crash.findings.{}", finding.code);
+    let params: Vec<(&str, &str)> = finding
+        .params
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let label = crate::services::i18n::t_params(&key, &params);
+    if label == key {
+        crate::services::i18n::t_params(
+            "diagnostics.crash.unknownCode",
+            &[("code", finding.code.as_str())],
+        )
+    } else {
+        label
+    }
+}
+
+fn format_analysis(analysis: &CrashAnalysis) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    let exit = analysis.exit_code.or(analysis.context.exit_code);
+    if let Some(name) = &analysis.report_name {
+        lines.push(format!("# {name}"));
+    }
+    if let Some(description) = &analysis.context.description {
+        lines.push(format!("Description: {description}"));
+    }
+    if let Some(version) = &analysis.context.minecraft_version {
+        lines.push(format!("Minecraft: {version}"));
+    }
+    if let Some(java) = &analysis.context.java_version {
+        lines.push(format!("Java: {java}"));
+    }
+    if let Some(exit) = exit {
+        lines.push(format!("Exit code: {exit}"));
+    }
+    for finding in sorted_findings(analysis) {
+        lines.push(format!("- {} ({})", finding.code, finding.severity.name()));
+        for evidence in &finding.evidence {
+            lines.push(format!("  L{}: {}", evidence.line, evidence.text));
+        }
+    }
+    lines.join("\n")
 }
 
 fn level_color(tokens: &Tokens, level: LogLevel) -> gpui::Hsla {
@@ -749,16 +867,502 @@ impl Render for LogWindowView {
         );
 
         if self.crash_mode {
+            let analysis = self.crash_analysis.clone();
+            let findings = analysis.as_ref().map(sorted_findings).unwrap_or_default();
+            let lead = findings
+                .iter()
+                .find(|finding| finding.code != "unknown")
+                .or_else(|| findings.first())
+                .cloned();
+            let tone = match lead.as_ref().map(|finding| finding.severity) {
+                Some(CrashSeverity::Error) => tokens.error,
+                Some(CrashSeverity::Warning) => tokens.warning,
+                _ => tokens.info,
+            };
+            let expandable = analysis.is_some() && !self.analyzing;
+            let collapsed = self.crash_collapsed && expandable;
+            let headline = if self.analyzing && analysis.is_none() {
+                crate::services::i18n::t("diagnostics.crash.analyzing")
+            } else if let Some(lead) = &lead {
+                if lead.code == "unknown" {
+                    crate::services::i18n::t("diagnostics.crash.noKnownCause")
+                } else {
+                    finding_title(lead)
+                }
+            } else {
+                crate::services::i18n::t("diagnostics.crash.idle")
+            };
+            let exit_code = analysis
+                .as_ref()
+                .and_then(|a| a.exit_code.or(a.context.exit_code));
+            let has_meta = analysis.as_ref().is_some_and(|a| {
+                a.context.minecraft_version.is_some()
+                    || a.context.java_version.is_some()
+                    || a.context.loader.is_some()
+                    || exit_code.is_some()
+            });
+            let ghost_button = |id: &'static str,
+                                label: Option<String>,
+                                icon: Option<&'static str>,
+                                disabled: bool,
+                                analyze: bool,
+                                cx: &mut Context<Self>| {
+                let mut button = div()
+                    .id(SharedString::from(format!("log-crash-{id}")))
+                    .h(px(26.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(5.0))
+                    .rounded(tokens.radius_sm)
+                    .border_1()
+                    .border_color(tokens.border)
+                    .text_size(px(base_size * 0.72))
+                    .text_color(tokens.text_secondary)
+                    .when(label.is_some(), |this| this.px(px(9.0)))
+                    .when(label.is_none(), |this| this.w(px(26.0)).px(px(0.0)))
+                    .when(disabled, |this| this.opacity(0.45).cursor_not_allowed())
+                    .when(!disabled, |this| {
+                        this.cursor_pointer().hover(|style| {
+                            style
+                                .text_color(tokens.text_primary)
+                                .border_color(tokens.border_hover)
+                        })
+                    });
+                if !disabled {
+                    button = button.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _e, _w, cx| {
+                            if analyze {
+                                this.start_analysis(cx);
+                            } else if let Some(analysis) = &this.crash_analysis {
+                                let text = format_analysis(analysis);
+                                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            }
+                        }),
+                    );
+                }
+                button = button.when_some(icon, |this, icon| {
+                    this.child(svg().path(icon.to_string()).size(px(13.0)))
+                });
+                button
+                    .when_some(label, |this, label| this.child(label))
+                    .into_any_element()
+            };
+
+            let mut section = div()
+                .id("log-crash-panel")
+                .relative()
+                .flex()
+                .flex_col()
+                .rounded(tokens.radius)
+                .border_1()
+                .border_color(tokens.border)
+                .bg(tokens.bg_card)
+                .overflow_hidden()
+                .text_size(px(base_size * 0.8))
+                .text_color(tokens.text_primary)
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(0.0))
+                        .bottom(px(0.0))
+                        .left(px(0.0))
+                        .w(px(2.0))
+                        .bg(tone),
+                );
+            let mut heading = div()
+                .id("log-crash-heading")
+                .flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .items_center()
+                .gap(px(10.0))
+                .when(expandable, |this| {
+                    this.cursor_pointer().on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _e, _w, cx| {
+                            if this.crash_analysis.is_some() && !this.analyzing {
+                                this.crash_collapsed = !this.crash_collapsed;
+                                cx.notify();
+                            }
+                        }),
+                    )
+                })
+                .child(
+                    div()
+                        .size(px(26.0))
+                        .flex_shrink_0()
+                        .rounded(tokens.radius_sm)
+                        .bg(tone.alpha(0.12))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            svg()
+                                .path("icons/instance/terminal.svg")
+                                .size(px(15.0))
+                                .text_color(tone),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .min_w(px(0.0))
+                        .child(
+                            div()
+                                .text_size(px(base_size * 0.66))
+                                .font(tokens.font(gpui::FontWeight(600.0)))
+                                .text_color(tokens.text_tertiary)
+                                .child(
+                                    crate::services::i18n::t("diagnostics.crash.title")
+                                        .to_uppercase(),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .font(tokens.font(gpui::FontWeight(600.0)))
+                                .text_color(tokens.text_primary)
+                                .line_height(px(base_size * 0.8 * 1.35))
+                                .child(headline.clone()),
+                        ),
+                );
+            if expandable {
+                heading = heading.child(
+                    div()
+                        .ml_auto()
+                        .flex_shrink_0()
+                        .text_color(tokens.text_tertiary)
+                        .when(!collapsed, |this| {
+                            this.child(
+                                svg()
+                                    .path("icons/log/chevron-down.svg")
+                                    .size(px(16.0))
+                                    .with_transformation(gpui::Transformation::rotate(
+                                        gpui::percentage(0.5),
+                                    )),
+                            )
+                        })
+                        .when(collapsed, |this| {
+                            this.child(svg().path("icons/log/chevron-down.svg").size(px(16.0)))
+                        }),
+                );
+            }
+            section = section.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.0))
+                    .pl(px(14.0))
+                    .pr(px(12.0))
+                    .py(px(10.0))
+                    .border_b_1()
+                    .border_color(tokens.border)
+                    .child(heading)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .flex_shrink_0()
+                            .child(ghost_button(
+                                "analyze",
+                                Some(crate::services::i18n::t("diagnostics.crash.analyzeAgain")),
+                                None,
+                                self.analyzing,
+                                true,
+                                cx,
+                            ))
+                            .child(ghost_button(
+                                "copy",
+                                None,
+                                Some("icons/log/copy.svg"),
+                                analysis.is_none(),
+                                false,
+                                cx,
+                            )),
+                    ),
+            );
+
+            if !collapsed && let Some(analysis) = &analysis {
+                if has_meta {
+                    let meta_item = |label: String, value: String, mono: bool| {
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(px(6.0))
+                            .child(div().child(label))
+                            .child(
+                                div()
+                                    .font(if mono {
+                                        tokens.mono_font()
+                                    } else {
+                                        tokens.font(tokens.font_weight_medium)
+                                    })
+                                    .text_color(tokens.text_secondary)
+                                    .child(value),
+                            )
+                            .into_any_element()
+                    };
+                    let mut meta = div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x(px(14.0))
+                        .gap_y(px(4.0))
+                        .px(px(14.0))
+                        .py(px(9.0))
+                        .border_b_1()
+                        .border_color(tokens.border)
+                        .text_size(px(base_size * 0.72))
+                        .text_color(tokens.text_tertiary)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(div().size(px(6.0)).rounded_full().bg(
+                                    if analysis.report_name.is_some() {
+                                        tokens.success
+                                    } else {
+                                        tokens.text_tertiary
+                                    },
+                                ))
+                                .child(crate::services::i18n::t(analysis.source.label_key())),
+                        );
+                    if let Some(version) = &analysis.context.minecraft_version {
+                        meta = meta.child(meta_item(
+                            crate::services::i18n::t("diagnostics.crash.minecraft"),
+                            version.clone(),
+                            false,
+                        ));
+                    }
+                    if let Some(java) = &analysis.context.java_version {
+                        meta = meta.child(meta_item(
+                            crate::services::i18n::t("diagnostics.crash.java"),
+                            java.clone(),
+                            false,
+                        ));
+                    }
+                    if let Some(loader) = &analysis.context.loader {
+                        meta = meta.child(meta_item(
+                            crate::services::i18n::t("diagnostics.crash.loader"),
+                            loader.clone(),
+                            false,
+                        ));
+                    }
+                    if let Some(exit) = exit_code {
+                        meta = meta.child(meta_item(
+                            crate::services::i18n::t("diagnostics.crash.exitCode"),
+                            exit.to_string(),
+                            true,
+                        ));
+                    }
+                    section = section.child(meta);
+                }
+                if let Some(description) = &analysis.context.description {
+                    section = section.child(
+                        div()
+                            .px(px(14.0))
+                            .py(px(10.0))
+                            .border_b_1()
+                            .border_color(tokens.border)
+                            .bg(tokens.surface_subtle)
+                            .text_size(px(base_size * 0.8))
+                            .line_height(px(base_size * 0.8 * 1.45))
+                            .child(
+                                div()
+                                    .mb(px(2.0))
+                                    .text_size(px(base_size * 0.66))
+                                    .font(tokens.font(gpui::FontWeight(600.0)))
+                                    .text_color(tokens.text_tertiary)
+                                    .child(
+                                        crate::services::i18n::t("diagnostics.crash.description")
+                                            .to_uppercase(),
+                                    ),
+                            )
+                            .child(description.clone()),
+                    );
+                }
+                if !findings.is_empty() {
+                    let mut list = div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .px(px(12.0))
+                        .py(px(10.0));
+                    for finding in &findings {
+                        let is_lead = lead.as_ref().is_some_and(|lead| lead.code == finding.code);
+                        let dot = match finding.severity {
+                            CrashSeverity::Error => tokens.error,
+                            CrashSeverity::Warning => tokens.warning,
+                            CrashSeverity::Info => tokens.text_tertiary,
+                        };
+                        let mut card = div()
+                            .flex()
+                            .flex_col()
+                            .rounded(tokens.radius_sm)
+                            .border_1()
+                            .border_color(if is_lead {
+                                tone.alpha(0.35)
+                            } else {
+                                tokens.border
+                            })
+                            .bg(if is_lead {
+                                tone.alpha(0.06)
+                            } else {
+                                tokens.bg_surface
+                            })
+                            .px(px(11.0))
+                            .py(px(9.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div().size(px(6.0)).flex_shrink_0().rounded_full().bg(dot),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .when(is_lead, |this| {
+                                                this.child(
+                                                    div()
+                                                        .text_size(px(base_size * 0.64))
+                                                        .font(tokens.font(gpui::FontWeight(600.0)))
+                                                        .text_color(tone)
+                                                        .child(
+                                                            crate::services::i18n::t(
+                                                                "diagnostics.crash.lead",
+                                                            )
+                                                            .to_uppercase(),
+                                                        ),
+                                                )
+                                            })
+                                            .child(
+                                                div()
+                                                    .font(tokens.font(gpui::FontWeight(600.0)))
+                                                    .text_color(tokens.text_primary)
+                                                    .line_height(px(base_size * 0.8 * 1.35))
+                                                    .child(finding_title(finding)),
+                                            ),
+                                    ),
+                            );
+                        if !finding.evidence.is_empty() {
+                            let mut evidence_list =
+                                div().flex().flex_col().gap(px(2.0)).mt(px(8.0));
+                            for evidence in &finding.evidence {
+                                let text = evidence.text.clone();
+                                evidence_list = evidence_list.child(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "log-crash-evidence-{}-{}",
+                                            finding.code, evidence.line
+                                        )))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(10.0))
+                                        .w_full()
+                                        .px(px(8.0))
+                                        .py(px(4.0))
+                                        .rounded(tokens.radius_sm)
+                                        .border_1()
+                                        .border_color(gpui::hsla(0.0, 0.0, 0.0, 0.0))
+                                        .bg(tokens.bg_input)
+                                        .text_color(tokens.text_secondary)
+                                        .cursor_pointer()
+                                        .hover(|style| {
+                                            style
+                                                .border_color(tokens.border_hover)
+                                                .text_color(tokens.text_primary)
+                                        })
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener({
+                                                let text = text.clone();
+                                                move |this, _e, _w, cx| {
+                                                    this.jump_to_evidence(&text, cx)
+                                                }
+                                            }),
+                                        )
+                                        .child(
+                                            div()
+                                                .w(px(28.0))
+                                                .flex_shrink_0()
+                                                .pr(px(8.0))
+                                                .border_r_1()
+                                                .border_color(tokens.border)
+                                                .text_size(px(base_size * 0.68))
+                                                .font(tokens.mono_font())
+                                                .text_color(tokens.text_muted)
+                                                .child(format!("L{}", evidence.line)),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .text_size(px(base_size * 0.71))
+                                                .font(tokens.mono_font())
+                                                .line_height(px(base_size * 0.71 * 1.45))
+                                                .child(text),
+                                        )
+                                        .child(
+                                            svg()
+                                                .path("icons/instance/external-link.svg")
+                                                .size(px(11.0))
+                                                .flex_shrink_0()
+                                                .text_color(tokens.text_muted),
+                                        ),
+                                );
+                            }
+                            card = card.child(evidence_list);
+                        }
+                        list = list.child(card);
+                    }
+                    section = section.child(list);
+                }
+                if analysis.truncated || analysis.report_name.is_some() {
+                    let mut foot = div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_between()
+                        .gap_x(px(12.0))
+                        .gap_y(px(4.0))
+                        .px(px(14.0))
+                        .pb(px(10.0))
+                        .text_size(px(base_size * 0.7))
+                        .text_color(tokens.text_tertiary);
+                    if analysis.truncated {
+                        foot = foot.child(
+                            div().child(crate::services::i18n::t("diagnostics.crash.truncated")),
+                        );
+                    }
+                    if let Some(name) = &analysis.report_name {
+                        foot = foot.child(div().font(tokens.mono_font()).child(name.clone()));
+                    }
+                    section = section.child(foot);
+                }
+            }
+
             root = root.child(
                 div()
+                    .id("log-crash-scroll")
                     .flex_shrink_0()
                     .px(px(12.0))
                     .py(px(10.0))
                     .border_b_1()
                     .border_color(tokens.border)
-                    .text_size(px(log_size))
-                    .text_color(tokens.error)
-                    .child(crate::services::i18n::t("errors.title")),
+                    .max_h(px(f32::from(viewport.height) * 0.5))
+                    .overflow_y_scroll()
+                    .child(section),
             );
         }
         if let Some(error) = self.upload_error.clone() {
@@ -832,12 +1436,18 @@ impl Render for LogWindowView {
                     .collect()
             }),
         )
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
         .track_scroll(&self.scroll_handle);
 
         root = root.child(
             div()
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_h(px(0.0))
+                .overflow_hidden()
                 .bg(tokens.bg_input)
                 .py(tokens.space_xs)
                 .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _w, _cx| {

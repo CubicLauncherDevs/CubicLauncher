@@ -29,13 +29,20 @@ impl CubicApp {
         else {
             return;
         };
-        self.open_log_window_for(uuid, instance.name.clone(), false, cx);
+        self.open_log_window_for(
+            uuid,
+            instance.name.clone(),
+            std::path::PathBuf::from(instance.path.clone()),
+            false,
+            cx,
+        );
     }
 
     pub(super) fn open_log_window_for(
         &mut self,
         uuid: String,
         name: String,
+        instance_dir: std::path::PathBuf,
         crash: bool,
         cx: &mut Context<Self>,
     ) {
@@ -63,6 +70,7 @@ impl CubicApp {
         let tokens = self.tokens;
         let view_uuid = uuid.clone();
         let view_name = name.clone();
+        let view_dir = instance_dir.clone();
         let title: gpui::SharedString = format!(
             "{} — {}",
             crate::services::i18n::t("instanceView.options.logs"),
@@ -82,7 +90,14 @@ impl CubicApp {
             },
             move |_window, cx| {
                 cx.new(|cx| {
-                    LogWindowView::new(cx, tokens, view_uuid.clone(), view_name.clone(), crash)
+                    LogWindowView::new(
+                        cx,
+                        tokens,
+                        view_uuid.clone(),
+                        view_name.clone(),
+                        view_dir.clone(),
+                        crash,
+                    )
                 })
             },
         );

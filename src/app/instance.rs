@@ -863,6 +863,9 @@ impl CubicApp {
             }
             LaunchEvent::Failed(message) => {
                 eprintln!("[launch error] {message}");
+                // Se captura antes de cerrar la sesión: finish_playtime_session
+                // borra session_uuid y sin eso no hay ventana de crash.
+                let crashed_uuid = self.session_uuid.clone();
                 self.finish_playtime_session(cx);
                 self.launch_state = LaunchStatus::Error(message);
                 self.kill_tx = None;
@@ -870,14 +873,20 @@ impl CubicApp {
                 self.launch_server = None;
                 self.stop_launch_presence();
                 self.restore_launcher_window(cx);
-                if let Some(uuid) = self.session_uuid.clone()
+                if let Some(uuid) = crashed_uuid
                     && let Some(instance) = self
                         .instances
                         .iter()
                         .find(|instance| instance.uuid == uuid)
                         .cloned()
                 {
-                    self.open_log_window_for(uuid, instance.name.clone(), true, cx);
+                    self.open_log_window_for(
+                        uuid,
+                        instance.name.clone(),
+                        std::path::PathBuf::from(instance.path.clone()),
+                        true,
+                        cx,
+                    );
                 }
             }
             LaunchEvent::JavaMissing { version } => {

@@ -37,7 +37,7 @@ rustPlatform.buildRustPackage rec {
   src = lib.cleanSource ./../..;
 
   # Actualizar con el hash que informe `nix build` al cambiar Cargo.lock.
-  cargoHash = "sha256-qt38fJPV8u3N/kjDwzKXShEb0w96pTahITADfnq2aVM=";
+  cargoHash = "sha256-uuAu+9v1/6fNftnWBDlkjD5eLhgCrZCPVTbB9JBftyk=";
 
   cargoBuildFlags = [ "--package" "cubiclauncher" "--bin" "cubiclauncher" ];
   doCheck = false;
