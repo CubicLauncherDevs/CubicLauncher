@@ -62,6 +62,8 @@ pub struct TextArea {
     selection_start: usize,
     selection_end: usize,
     marked_range: Option<Range<usize>>,
+    last_lines: Vec<gpui::WrappedLine>,
+    last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
     height: f32,
     scroll_y: Pixels,
@@ -92,6 +94,8 @@ impl TextArea {
             selection_start: end,
             selection_end: end,
             marked_range: None,
+            last_lines: Vec::new(),
+            last_bounds: None,
             is_selecting: false,
             height: 60.0,
             scroll_y: px(0.0),
@@ -167,6 +171,39 @@ impl TextArea {
         self.selection_end = offset;
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify();
+    }
+
+    fn index_for_mouse_position(&self, position: Point<Pixels>, line_height: Pixels) -> usize {
+        let (Some(bounds), lines) = (&self.last_bounds, &self.last_lines) else {
+            return self.content.len();
+        };
+        if lines.is_empty() {
+            return 0;
+        }
+        let local_y = f32::from(position.y - bounds.top() + self.scroll_y);
+        let local_x = f32::from((position.x - bounds.left()).max(px(0.0)));
+        let mut y = 0.0f32;
+        let mut offset = 0;
+        for (index, line) in lines.iter().enumerate() {
+            let height = f32::from(line.size(line_height).height);
+            if local_y < y + height || index + 1 == lines.len() {
+                let mut best = line.len();
+                let mut best_distance = f32::MAX;
+                for boundary in 0..=line.len() {
+                    if let Some(point) = line.position_for_index(boundary, line_height) {
+                        let distance = (f32::from(point.x) - local_x).abs();
+                        if distance < best_distance {
+                            best_distance = distance;
+                            best = boundary;
+                        }
+                    }
+                }
+                return offset + best;
+            }
+            offset += line.len() + 1;
+            y += height;
+        }
+        self.content.len()
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
@@ -479,11 +516,12 @@ impl EntityInputHandler for TextArea {
 
     fn character_index_for_point(
         &mut self,
-        _point: Point<Pixels>,
-        _window: &mut Window,
+        point: Point<Pixels>,
+        window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        Some(0)
+        let index = self.index_for_mouse_position(point, window.line_height());
+        Some(self.offset_to_utf16(index))
     }
 }
 
@@ -689,11 +727,23 @@ impl Element for TextAreaElement {
             ElementInputHandler::new(bounds, self.area.clone()),
             cx,
         );
+        // Click afuera del área: soltar el foco (el caret solo se pinta enfocado).
+        if focus_handle.is_focused(window) {
+            let input_bounds = bounds;
+            window.on_mouse_event(move |event: &MouseDownEvent, _phase, window, cx| {
+                if !input_bounds.contains(&event.position) {
+                    window.blur(cx);
+                }
+            });
+        }
+        self.area.update(cx, |area, _cx| {
+            area.last_bounds = Some(bounds);
+        });
         let line_height = window.line_height();
         let scroll_y = prepaint.scroll_y;
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             let mut y = bounds.top() - scroll_y;
-            for line in prepaint.lines.drain(..) {
+            for line in &prepaint.lines {
                 let height = line.size(line_height).height;
                 let _ = line.paint(
                     point(bounds.left(), y),
@@ -713,6 +763,9 @@ impl Element for TextAreaElement {
             {
                 window.paint_quad(cursor);
             }
+        });
+        self.area.update(cx, |area, _cx| {
+            area.last_lines = std::mem::take(&mut prepaint.lines);
         });
     }
 }
@@ -773,21 +826,29 @@ impl Render for TextArea {
             .on_action(cx.listener(Self::copy))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     this.resizing = false;
                     this.is_selecting = true;
                     window.focus(&this.focus_handle, cx);
-                    let end = this.content.len();
-                    this.set_cursor(end, window, cx);
+                    let index = this.index_for_mouse_position(event.position, window.line_height());
+                    if event.modifiers.shift {
+                        this.select_to(index, window, cx);
+                    } else {
+                        this.set_cursor(index, window, cx);
+                    }
                 }),
             )
             .on_mouse_move(
-                cx.listener(|this, event: &gpui::MouseMoveEvent, _window, cx| {
+                cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
                     if this.resizing {
                         let delta = f32::from(event.position.y - this.resize_start_y);
                         this.height = (this.resize_start_height + delta).clamp(60.0, 400.0);
                         cx.notify();
+                    } else if this.is_selecting {
+                        let index =
+                            this.index_for_mouse_position(event.position, window.line_height());
+                        this.select_to(index, window, cx);
                     }
                 }),
             )
