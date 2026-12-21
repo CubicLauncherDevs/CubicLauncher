@@ -375,7 +375,7 @@ async fn load_source(source: &TextureSource) -> Result<Arc<Texture>, String> {
         }
         TextureSource::Image(image) => Texture::from_render_image(image)
             .map(Arc::new)
-            .ok_or_else(|| "No se pudo leer la textura".to_string()),
+            .ok_or_else(|| crate::services::i18n::t("userMenu.skinCape.textureUnreadable")),
     }
 }
 

@@ -950,7 +950,7 @@ fn render_image(tokens: &Tokens, url: &str, alt: &str, media: &MarkdownMedia) ->
             let label = if !alt.trim().is_empty() {
                 alt.trim().to_string()
             } else {
-                "No se pudo cargar la imagen".to_string()
+                crate::services::i18n::t("markdown.imageError")
             };
             return div()
                 .max_w(px(media.max_image_width.max(80.0)))
@@ -991,7 +991,7 @@ fn render_image(tokens: &Tokens, url: &str, alt: &str, media: &MarkdownMedia) ->
     let label = if !alt.trim().is_empty() {
         alt.trim().to_string()
     } else {
-        "Video".to_string()
+        crate::services::i18n::t("markdown.video")
     };
     div()
         .max_w(px(media.max_image_width.max(80.0)))
@@ -1286,7 +1286,10 @@ pub fn html_to_markdown(source: &str) -> String {
             } else if name == "iframe"
                 && let Some(src) = html_attr(&tag, "src")
             {
-                out.push_str(&format!("\n[Video]({src})\n"));
+                out.push_str(&format!(
+                    "\n[{}]({src})\n",
+                    crate::services::i18n::t("markdown.video")
+                ));
             }
             index = end + 1;
         } else {

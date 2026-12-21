@@ -14,6 +14,7 @@ use gpui::{
 use crate::callbacks::*;
 use crate::components::input::TextInput;
 use crate::components::select::Select;
+use crate::services::i18n;
 use crate::services::market_types::{
     ContentType, LocalOperationReport, LocalSort, LocalSourceFilter, LocalStatusFilter,
     MarketFilters, MarketProject, MarketSort, MarketSource, ModDto, ModOwnership, ModUpdateReport,
@@ -1685,7 +1686,7 @@ fn installed_badge(tokens: &Tokens) -> AnyElement {
         .text_color(tokens.success)
         .whitespace_nowrap()
         .child(svg_icon("icons/ui/check.svg", 12.0, tokens.success))
-        .child("INSTALADO")
+        .child(i18n::t("market.item.installed").to_uppercase())
         .into_any_element()
 }
 
@@ -1777,9 +1778,12 @@ fn market_item(
         .child(icon_el);
 
     let author = if project.author.trim().is_empty() {
-        "por Autor desconocido".to_string()
+        i18n::t_params(
+            "market.item.byAuthor",
+            &[("author", &i18n::t("market.detail.unknownAuthor"))],
+        )
     } else {
-        format!("por {}", project.author)
+        i18n::t_params("market.item.byAuthor", &[("author", &project.author)])
     };
     let header = div()
         .flex()

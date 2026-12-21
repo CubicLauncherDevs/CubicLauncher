@@ -266,7 +266,10 @@ impl CubicApp {
         }
         let handle = crate::services::tasks::spawn_blocking(move || {
             rfd::FileDialog::new()
-                .add_filter("Modpack", &["mrpack", "zip"])
+                .add_filter(
+                    crate::services::i18n::t("createInstance.localModpackTab"),
+                    &["mrpack", "zip"],
+                )
                 .pick_file()
                 .map(|path| path.to_string_lossy().to_string())
         });

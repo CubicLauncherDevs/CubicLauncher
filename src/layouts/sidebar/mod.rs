@@ -16,6 +16,7 @@ use gpui::{
 use super::View;
 use crate::callbacks::*;
 use crate::services::downloads::DownloadItem;
+use crate::services::i18n;
 use crate::services::instances::{ActiveUser, Instance, SidebarPrefs};
 use crate::theme::Tokens;
 
@@ -577,11 +578,15 @@ fn render_normal(props: SidebarRender<'_>) -> AnyElement {
         .filter(|item| item.done && item.error.is_none())
         .count();
     let downloads_label = if active_downloads > 0 {
-        "DESCARGANDO".to_string()
+        i18n::t("sidebar.downloading").to_uppercase()
     } else if done_downloads > 0 {
-        format!("{done_downloads} COMPLETADAS")
+        i18n::t_params(
+            "sidebar.completedCount",
+            &[("count", &done_downloads.to_string())],
+        )
+        .to_uppercase()
     } else {
-        "SIN DESCARGAS".to_string()
+        i18n::t("sidebar.noDownloads").to_uppercase()
     };
 
     let downloads_header = div()
@@ -781,7 +786,7 @@ fn render_normal(props: SidebarRender<'_>) -> AnyElement {
                                 .text_size(px(12.0))
                                 .font(tokens.font(tokens.font_weight_bold))
                                 .text_color(tokens.text_primary)
-                                .child("HERRAMIENTAS"),
+                                .child(i18n::t("sidebar.tools").to_uppercase()),
                         ),
                 )
                 .child(
@@ -856,7 +861,7 @@ fn render_normal(props: SidebarRender<'_>) -> AnyElement {
                         .text_size(px(10.4))
                         .font(tokens.font(tokens.font_weight_bold))
                         .text_color(tokens.text_secondary)
-                        .child("TUS INSTANCIAS"),
+                        .child(i18n::t("sidebar.yourInstances").to_uppercase()),
                 )
                 .child(instances_list),
         )

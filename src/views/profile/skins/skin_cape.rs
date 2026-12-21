@@ -381,7 +381,10 @@ impl SkinCapeManager {
         }
         let handle = tasks::spawn_blocking(|| {
             rfd::FileDialog::new()
-                .add_filter("Minecraft Skin", &["png"])
+                .add_filter(
+                    crate::services::i18n::t("filePicker.minecraftSkin"),
+                    &["png"],
+                )
                 .pick_file()
         });
         cx.spawn(async move |this, cx| {
@@ -682,7 +685,9 @@ impl Render for SkinCapeManager {
                             .text_size(px(10.5))
                             .font(tokens.font(tokens.font_weight_bold))
                             .text_color(tokens.text_primary)
-                            .child("SKIN Y CAPA"),
+                            .child(
+                                crate::services::i18n::t("userMenu.skinCape.title").to_uppercase(),
+                            ),
                     )
                     .child(refresh),
             );

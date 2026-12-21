@@ -276,7 +276,7 @@ pub(super) fn render_account_item(
                 .text_size(px(8.4))
                 .font(tokens.font(tokens.font_weight_bold))
                 .text_color(tokens.accent_text)
-                .child("ACTIVO"),
+                .child(crate::services::i18n::t("userMenu.active").to_uppercase()),
         )
     } else {
         item

@@ -9,6 +9,7 @@ use gpui::{
 
 use super::View;
 use crate::components::cubic_bezier;
+use crate::services::i18n;
 use crate::theme::Tokens;
 
 pub struct MainLayoutProps<'a> {
@@ -251,7 +252,7 @@ fn view_content(
 
     let (title, subtitle) = match view {
         View::Home => unreachable!(),
-        View::Settings => ("Configuración", "Acá van las preferencias del launcher"),
+        View::Settings => (i18n::t("settings.title"), i18n::t("main.settingsSubtitle")),
     };
 
     div()
@@ -337,7 +338,7 @@ fn home(tokens: &Tokens) -> AnyElement {
                 .text_size(tokens.font_size_sm)
                 .font(tokens.font(tokens.font_weight_medium))
                 .text_color(tokens.text_secondary)
-                .child("ELIGE UNA INSTANCIA DE LA BARRA LATERAL PARA COMENZAR"),
+                .child(i18n::t("main.noInstanceDesc").to_uppercase()),
         )
         .into_any_element()
 }

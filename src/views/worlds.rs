@@ -15,6 +15,7 @@ use crate::components::Modal;
 use crate::components::input::TextInput;
 use crate::components::modal::PixelsOrPercent;
 use crate::components::select::{Select, SelectOption};
+use crate::services::i18n;
 use crate::services::tasks;
 use crate::services::worlds::{self, WorldAction, WorldDto, WorldProgress};
 use crate::theme::Tokens;
@@ -385,7 +386,7 @@ impl WorldsView {
                 Work::Dialog(dialog) => match dialog {
                     DialogKind::ImportZip => {
                         let picked = rfd::FileDialog::new()
-                            .set_title("Importar ZIP")
+                            .set_title(i18n::t("worlds.importZip"))
                             .add_filter("ZIP", &["zip"])
                             .pick_file()?;
                         WorldAction::Import {
@@ -394,7 +395,7 @@ impl WorldsView {
                     }
                     DialogKind::ImportFolder => {
                         let picked = rfd::FileDialog::new()
-                            .set_title("Importar carpeta")
+                            .set_title(i18n::t("worlds.importFolder"))
                             .pick_folder()?;
                         WorldAction::Import {
                             path: picked.to_string_lossy().into_owned(),
@@ -402,7 +403,7 @@ impl WorldsView {
                     }
                     DialogKind::Export(folder) => {
                         let picked = rfd::FileDialog::new()
-                            .set_title("Exportar ZIP")
+                            .set_title(i18n::t("worlds.export"))
                             .set_file_name(format!("{folder}.zip"))
                             .add_filter("ZIP", &["zip"])
                             .save_file()?;
@@ -859,7 +860,10 @@ impl Render for WorldsView {
 
         let mut root = div()
             .id(SharedString::from(format!("worlds-view-{uuid}")))
-            .aria_label(format!("Mundos · {}", self.instance_name))
+            .aria_label(i18n::t_params(
+                "worlds.ariaLabel",
+                &[("name", &self.instance_name)],
+            ))
             .relative()
             .flex()
             .flex_col()
@@ -920,10 +924,13 @@ impl Render for WorldsView {
                             ),
                     )
                     .child(format!(
-                        "{} · {} · {} archivos",
+                        "{} · {} · {}",
                         operation,
                         format_bytes(self.progress.bytes),
-                        self.progress.files
+                        i18n::t_params(
+                            "worlds.files",
+                            &[("count", &self.progress.files.to_string())]
+                        )
                     )),
             );
         } else if !self.notice.is_empty() {
@@ -1493,7 +1500,7 @@ impl Render for WorldsView {
                         cx.listener(move |this, _event: &MouseDownEvent, _window, cx| {
                             cx.stop_propagation();
                             this.perform(
-                                "Abriendo datapacks…",
+                                &i18n::t("worlds.openingDatapacks"),
                                 OpKind::OpenDatapacks,
                                 WorldAction::OpenDatapacks {
                                     folder: folder.clone(),

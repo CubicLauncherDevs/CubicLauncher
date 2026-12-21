@@ -118,9 +118,9 @@ pub(super) fn render(
         .text_color(tokens.text_primary)
         .shadow(vec![tokens.shadow_sm.to_box_shadow()])
         .child(if state.version_installed {
-            "Repair"
+            crate::services::i18n::t("instanceEditor.repair")
         } else {
-            "Descargar"
+            crate::services::i18n::t("versionDownloader.downloadBtn")
         });
     let repair_button = if repair_disabled {
         repair_base
@@ -315,7 +315,10 @@ fn jar_section(
                     .mt(px(8.0))
                     .text_size(px(11.9))
                     .text_color(tokens.text_secondary)
-                    .child(format!("Mods ({})", cfg.mods.len())),
+                    .child(crate::services::i18n::t_params(
+                        "minecraftJar.modsCount",
+                        &[("count", &cfg.mods.len().to_string())],
+                    )),
             );
             let rows = cfg
                 .mods

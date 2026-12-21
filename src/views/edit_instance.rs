@@ -8,6 +8,7 @@ use crate::callbacks::*;
 use crate::components::Modal;
 use crate::components::input::TextInput;
 use crate::components::modal::PixelsOrPercent;
+use crate::services::i18n;
 use crate::theme::Tokens;
 
 pub const INSTANCE_LOGOS: [&str; 7] = [
@@ -130,7 +131,7 @@ pub fn render(
                         .text_size(px(11.2))
                         .font(tokens.font(gpui::FontWeight(600.0)))
                         .text_color(tokens.text_secondary)
-                        .child("NOMBRE DE LA INSTANCIA"),
+                        .child(i18n::t("createInstance.nameLabel").to_uppercase()),
                 )
                 .child(state.name.clone())
                 .child(
@@ -138,7 +139,11 @@ pub fn render(
                         .mt(px(6.0))
                         .text_size(px(11.2))
                         .text_color(tokens.text_muted)
-                        .child(format!("Versión: {}", state.version)),
+                        .child(format!(
+                            "{}: {}",
+                            i18n::t("sidebar.modals.versionLabel"),
+                            state.version
+                        )),
                 ),
         );
 
@@ -151,7 +156,7 @@ pub fn render(
                 upload_handler(window, cx);
             })
         })
-        .child("Subir icono");
+        .child(i18n::t("createInstance.uploadIconBtn"));
 
     let logo_buttons = INSTANCE_LOGOS.into_iter().map(|file| {
         let value = format!("/images/instances/{file}");
@@ -204,7 +209,7 @@ pub fn render(
                 .text_size(px(11.2))
                 .font(tokens.font(gpui::FontWeight(600.0)))
                 .text_color(tokens.text_secondary)
-                .child("LOGO DE LA INSTANCIA"),
+                .child(i18n::t("createInstance.iconLabel").to_uppercase()),
         )
         .child(div().flex().flex_wrap().gap(px(6.0)).children(logo_buttons))
         .child(upload_button);
@@ -322,9 +327,9 @@ pub fn render(
             })
         })
         .child(if busy {
-            "Guardando..."
+            "Guardando...".to_string()
         } else {
-            "Guardar Cambios"
+            i18n::t("optionsProfiles.save")
         });
 
     let footer = div()

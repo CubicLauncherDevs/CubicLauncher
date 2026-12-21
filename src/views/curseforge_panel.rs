@@ -11,6 +11,7 @@ use crate::callbacks::*;
 use crate::components::input::TextInput;
 use crate::components::select::Select;
 use crate::services::curseforge::{CurseForgeFile, CurseForgeProject};
+use crate::services::i18n;
 use crate::theme::Tokens;
 
 pub struct CurseForgePanelState<'a> {
@@ -193,7 +194,10 @@ fn detail_view(
             div()
                 .text_size(px(9.8))
                 .text_color(tokens.text_muted)
-                .child(format!("{} descargas", format_downloads(downloads))),
+                .child(i18n::t_params(
+                    "common.downloadsCount",
+                    &[("count", &format_downloads(downloads))],
+                )),
         );
     }
 
@@ -252,7 +256,7 @@ fn detail_view(
                     .text_size(px(8.4))
                     .font(tokens.font(gpui::FontWeight(600.0)))
                     .text_color(tokens.text_muted)
-                    .child("NOMBRE DE LA INSTANCIA"),
+                    .child(i18n::t("createInstance.nameLabel").to_uppercase()),
             )
             .child(
                 div()
@@ -286,7 +290,7 @@ fn detail_view(
                     .text_size(px(8.4))
                     .font(tokens.font(gpui::FontWeight(600.0)))
                     .text_color(tokens.text_muted)
-                    .child("VERSIÓN"),
+                    .child(i18n::t("createInstance.versionLabel").to_uppercase()),
             )
             .child(state.version_select.clone())
     };
@@ -410,7 +414,7 @@ fn detail_view(
         div()
             .text_size(px(11.0))
             .text_color(tokens.text_muted)
-            .child("Cargando descripción...")
+            .child(i18n::t("createInstance.loadingDescription"))
             .into_any_element()
     } else if let Some(body) = state.description.filter(|body| !body.trim().is_empty()) {
         crate::components::markdown::render_markdown_with_images(
@@ -494,7 +498,8 @@ pub fn render(
                         })
                     })
                     .when(state.loading, |this| {
-                        this.child(spinner(tokens.accent_text)).child("Buscando...")
+                        this.child(spinner(tokens.accent_text))
+                            .child(i18n::t("createInstance.searching"))
                     })
                     .when(!state.loading, |this| {
                         this.child(
@@ -643,9 +648,9 @@ pub fn render(
                                         .size(px(11.0))
                                         .text_color(tokens.text_muted),
                                 )
-                                .child(format!(
-                                    "{} descargas",
-                                    format_downloads(project.downloads)
+                                .child(i18n::t_params(
+                                    "common.downloadsCount",
+                                    &[("count", &format_downloads(project.downloads))],
                                 )),
                         ),
                 )

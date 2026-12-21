@@ -454,9 +454,9 @@ pub(super) fn render_microsoft_modal(
                             tokens.text_secondary
                         })
                         .child(if copied {
-                            "¡Código copiado!"
+                            crate::services::i18n::t("userMenu.authModal.codeCopied")
                         } else {
-                            "Haz clic para copiar el código"
+                            crate::services::i18n::t("userMenu.authModal.copyCodeHint")
                         }),
                 );
             container = container.child(code_box);

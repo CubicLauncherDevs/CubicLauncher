@@ -617,7 +617,10 @@ impl Render for CubicApp {
                     Rc::new(move |_window, cx| {
                         let handle = crate::services::tasks::spawn_blocking(move || {
                             rfd::FileDialog::new()
-                                .add_filter("Imagen", &["png", "jpg", "jpeg", "webp", "gif"])
+                                .add_filter(
+                                    crate::services::i18n::t("filePicker.image"),
+                                    &["png", "jpg", "jpeg", "webp", "gif"],
+                                )
                                 .pick_file()
                                 .map(|path| path.to_string_lossy().to_string())
                         });

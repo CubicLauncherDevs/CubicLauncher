@@ -393,7 +393,10 @@ pub(super) fn render_yggdrasil_modal(
                                 .text_size(px(9.8))
                                 .font(tokens.font(tokens.font_weight_bold))
                                 .text_color(tokens.text_secondary)
-                                .child("SERVIDOR"),
+                                .child(
+                                    crate::services::i18n::t("userMenu.server")
+                                        .to_uppercase(),
+                                ),
                         )
                         .child(
                             div()

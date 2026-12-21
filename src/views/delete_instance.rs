@@ -102,7 +102,11 @@ pub fn render(
                     on_confirm(window, cx);
                 })
         })
-        .child(if busy { "Eliminando..." } else { "Eliminar" });
+        .child(if busy {
+            crate::services::i18n::t("common.deleting")
+        } else {
+            "Eliminar".to_string()
+        });
 
     let footer = div()
         .flex()

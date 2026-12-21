@@ -207,7 +207,10 @@ impl CubicAuthSkinManager {
         }
         let handle = tasks::spawn_blocking(|| {
             rfd::FileDialog::new()
-                .add_filter("Minecraft Skin", &["png"])
+                .add_filter(
+                    crate::services::i18n::t("filePicker.minecraftSkin"),
+                    &["png"],
+                )
                 .pick_file()
         });
         cx.spawn(async move |this, cx| {
