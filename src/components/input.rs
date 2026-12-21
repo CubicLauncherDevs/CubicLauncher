@@ -334,7 +334,21 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        if line.text != self.display_text() {
+            return self.cursor_offset();
+        }
+        // Mismo origen que el paint: texto alineado y scrolleado. Sin esto el
+        // caret caía corrido en inputs con scroll o alineados al centro/derecha.
+        let align_offset = if line.width() > bounds.size.width {
+            px(0.0)
+        } else {
+            match self.align {
+                InputAlign::Left => px(0.0),
+                InputAlign::Center => ((bounds.size.width - line.width()) / 2.0).max(px(0.0)),
+                InputAlign::Right => (bounds.size.width - line.width()).max(px(0.0)),
+            }
+        };
+        line.closest_index_for_x(position.x - bounds.left() - align_offset + self.scroll_x)
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -777,6 +791,16 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
+        // Click afuera del input: soltar el foco (el caret solo se pinta
+        // enfocado). GPUI no blurea al clickear zona no-focuseable.
+        if focus_handle.is_focused(window) {
+            let input_bounds = bounds;
+            window.on_mouse_event(move |event: &MouseDownEvent, _phase, window, cx| {
+                if !input_bounds.contains(&event.position) {
+                    window.blur(cx);
+                }
+            });
+        }
         let line = prepaint.line.take().unwrap();
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             if let Some(selection) = prepaint.selection.take() {
