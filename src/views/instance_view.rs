@@ -50,6 +50,7 @@ pub struct InstanceViewHandlers {
     pub on_play_hover: BoolHandler,
     pub on_play_pressed: BoolHandler,
     pub on_play: ClickHandler,
+    pub on_open_logs: Callback,
     pub on_open_dir: Callback1<Option<&'static str>>,
     pub on_section: Callback1<String>,
 }
@@ -784,6 +785,34 @@ fn measure_button_text(tokens: &Tokens, window: &Window, text: &str) -> f32 {
     f32::from(line.width())
 }
 
+fn logs_button(tokens: &Tokens, handlers: &InstanceViewHandlers) -> AnyElement {
+    let handler = handlers.on_open_logs.clone();
+    div()
+        .id("instance-open-logs")
+        .flex_shrink_0()
+        .size(px(38.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .mr(px(8.0))
+        .rounded(tokens.radius_sm)
+        .border_1()
+        .border_color(tokens.border)
+        .bg(tokens.bg_input)
+        .cursor_pointer()
+        .hover(|style| style.border_color(tokens.accent))
+        .on_click(move |_event, window, cx| {
+            handler(window, cx);
+        })
+        .child(
+            svg()
+                .path("icons/log/logs.svg")
+                .size(px(16.0))
+                .text_color(tokens.text_secondary),
+        )
+        .into_any_element()
+}
+
 fn launch_button(
     tokens: &Tokens,
     state: &InstanceViewState,
@@ -1246,6 +1275,9 @@ fn header(
         .child(
             div()
                 .flex_shrink_0()
+                .flex()
+                .items_center()
+                .child(logs_button(tokens, handlers))
                 .child(launch_button(tokens, state, handlers, "full", window)),
         );
 
@@ -1432,6 +1464,7 @@ fn header(
         .child(compact_icon)
         .child(compact_title)
         .child(div().flex_1().min_w(px(8.0)))
+        .child(logs_button(tokens, handlers))
         .child(launch_button(tokens, state, handlers, "compact", window))
         .with_spring(
             ElementId::Name(SharedString::from("instance-header-compact-slide")),

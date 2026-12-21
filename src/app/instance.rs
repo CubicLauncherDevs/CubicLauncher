@@ -870,6 +870,15 @@ impl CubicApp {
                 self.launch_server = None;
                 self.stop_launch_presence();
                 self.restore_launcher_window(cx);
+                if let Some(uuid) = self.session_uuid.clone()
+                    && let Some(instance) = self
+                        .instances
+                        .iter()
+                        .find(|instance| instance.uuid == uuid)
+                        .cloned()
+                {
+                    self.open_log_window_for(uuid, instance.name.clone(), true, cx);
+                }
             }
             LaunchEvent::JavaMissing { version } => {
                 let instance_uuid = self
@@ -894,6 +903,7 @@ impl CubicApp {
                 );
             }
             LaunchEvent::Log { line } => {
+                self.record_log_line(&line, cx);
                 if self.launch_hide_on_launch
                     && !self.launch_hidden
                     && line.to_ascii_lowercase().contains("setting user")

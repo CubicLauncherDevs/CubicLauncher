@@ -8,6 +8,7 @@ pub mod instances;
 pub mod interface;
 pub mod java;
 pub mod launch;
+pub mod logs;
 pub mod market_api;
 pub mod market_deps;
 pub mod market_flow;

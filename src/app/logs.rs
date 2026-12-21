@@ -1,0 +1,102 @@
+use gpui::{AppContext, Bounds, Context, WindowBounds, WindowOptions, px, size};
+
+use super::CubicApp;
+use crate::views::log_window::LogWindowView;
+
+impl CubicApp {
+    pub(super) fn record_log_line(&mut self, line: &str, cx: &mut Context<Self>) {
+        let Some(uuid) = self.session_uuid.clone() else {
+            return;
+        };
+        let username = self.user.username.clone();
+        let entry = crate::services::logs::push_line(&uuid, line, Some(&username));
+        if let Some(handle) = self.log_windows.get(&uuid).cloned() {
+            handle
+                .update(cx, |view, _window, cx| view.append_lines(vec![entry], cx))
+                .ok();
+        }
+    }
+
+    pub(super) fn open_log_window(&mut self, cx: &mut Context<Self>) {
+        let Some(uuid) = self.selected_instance.clone() else {
+            return;
+        };
+        let Some(instance) = self
+            .instances
+            .iter()
+            .find(|instance| instance.uuid == uuid)
+            .cloned()
+        else {
+            return;
+        };
+        self.open_log_window_for(uuid, instance.name.clone(), false, cx);
+    }
+
+    pub(super) fn open_log_window_for(
+        &mut self,
+        uuid: String,
+        name: String,
+        crash: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(handle) = self.log_windows.get(&uuid).cloned()
+            && handle.update(cx, |_view, _window, cx| cx.notify()).is_ok()
+        {
+            return;
+        }
+        self.log_windows.remove(&uuid);
+        let history_handle = crate::services::tasks::spawn_blocking({
+            let uuid = uuid.clone();
+            let name = name.clone();
+            move || {
+                let ring = crate::services::logs::snapshot(&uuid);
+                if ring.is_empty() {
+                    crate::services::logs::history_from_disk(
+                        &name,
+                        crate::services::logs::history_limit(),
+                    )
+                } else {
+                    ring
+                }
+            }
+        });
+        let tokens = self.tokens;
+        let view_uuid = uuid.clone();
+        let view_name = name.clone();
+        let title: gpui::SharedString = name.clone().into();
+        let bounds = Bounds::centered(None, size(px(780.0), px(560.0)), cx);
+        let open = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some(title),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            move |_window, cx| {
+                cx.new(|cx| {
+                    LogWindowView::new(cx, tokens, view_uuid.clone(), view_name.clone(), crash)
+                })
+            },
+        );
+        cx.spawn(async move |this, cx| {
+            let handle = match open.await {
+                Ok(handle) => handle,
+                Err(error) => {
+                    tracing::warn!("no se pudo abrir la ventana de logs: {error}");
+                    return;
+                }
+            };
+            let history = history_handle.await.unwrap_or_default();
+            this.update(cx, |app, _cx| {
+                app.log_windows.insert(uuid.clone(), handle);
+            })
+            .ok();
+            handle
+                .update(cx, |view, _window, cx| view.set_lines(history, cx))
+                .ok();
+        })
+        .detach();
+    }
+}

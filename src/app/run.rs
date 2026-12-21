@@ -589,6 +589,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         launch_state: LaunchStatus::Idle,
                         kill_tx: None,
                         last_log: None,
+                        log_windows: std::collections::HashMap::new(),
                         launch_server: None,
                         launch_presence: None,
                         launch_hide_on_launch: false,

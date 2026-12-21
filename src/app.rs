@@ -101,6 +101,10 @@ pub struct CubicApp {
     launch_state: LaunchStatus,
     kill_tx: Option<tokio::sync::oneshot::Sender<()>>,
     last_log: Option<String>,
+    log_windows: std::collections::HashMap<
+        String,
+        gpui::WindowHandle<crate::views::log_window::LogWindowView>,
+    >,
     launch_server: Option<String>,
     launch_presence: Option<crate::services::discord_presence::InstancePresence>,
     launch_hide_on_launch: bool,
@@ -240,6 +244,7 @@ pub struct CubicApp {
 mod create;
 mod instance;
 mod instance_editor;
+mod logs;
 mod market;
 mod modpack;
 mod profile;

@@ -243,6 +243,12 @@ impl Render for CubicApp {
                 entity.update(cx, |app, cx| app.select_instance_section(section, cx));
             })
         };
+        let on_open_logs: Callback = {
+            let entity = entity.clone();
+            Rc::new(move |_window, cx| {
+                entity.update(cx, |app, cx| app.open_log_window(cx));
+            })
+        };
         let on_open_dir: Callback1<Option<&'static str>> = {
             let path = self
                 .selected_instance
@@ -318,6 +324,7 @@ impl Render for CubicApp {
             on_play_hover,
             on_play_pressed,
             on_play,
+            on_open_logs,
             on_open_dir,
             on_section,
         };

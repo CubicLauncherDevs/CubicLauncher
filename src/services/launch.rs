@@ -565,7 +565,7 @@ async fn launch_async(
             let Some((stream, line)) = next else {
                 continue;
             };
-            let line = strip_ansi(&line);
+            let line = crate::services::logs::sanitize_line(&line);
             if line.trim().is_empty() {
                 continue;
             }
@@ -609,26 +609,6 @@ async fn launch_async(
             Err(error.to_string())
         }
     }
-}
-
-fn strip_ansi(input: &str) -> String {
-    let mut output = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\u{1b}' {
-            if chars.peek() == Some(&'[') {
-                chars.next();
-                for next in chars.by_ref() {
-                    if next.is_ascii_alphabetic() {
-                        break;
-                    }
-                }
-            }
-        } else {
-            output.push(ch);
-        }
-    }
-    output
 }
 
 fn resolve_java_major(shared: &Path, manifest: &VersionManifest, override_major: Option<u8>) -> u8 {

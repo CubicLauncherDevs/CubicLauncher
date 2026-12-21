@@ -1436,6 +1436,7 @@ dependencies = [
  "notify",
  "open",
  "pulldown-cmark",
+ "regex",
  "reqwest",
  "rfd",
  "rkyv",
