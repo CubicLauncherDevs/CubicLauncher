@@ -37,7 +37,7 @@ use gpui::{
 
 use crate::callbacks::*;
 use crate::components::input::{Checkbox, TextInput};
-use crate::components::select::{Select, SelectOption};
+use crate::components::select::{Select, SelectOption, SelectStatus};
 use crate::components::textarea::TextArea;
 use crate::components::{Collapsible, SegmentedControl, SegmentedOption};
 use crate::theme::Tokens;
@@ -74,6 +74,7 @@ pub struct SettingsState {
     pub section_heights: Vec<f32>,
     pub bools: HashMap<String, bool>,
     pub language: Entity<Select>,
+    pub language_downloading: Option<String>,
     pub theme: Entity<Select>,
     pub provider: Entity<Select>,
     pub memory_min: Entity<TextInput>,
@@ -140,6 +141,7 @@ impl SettingsState {
             section_heights: vec![0.0; SECTION_COUNT],
             bools,
             language,
+            language_downloading: None,
             theme,
             provider,
             memory_min,
@@ -555,6 +557,24 @@ fn checkbox_row(
                 .render(tokens),
         )
         .into_any_element()
+}
+
+fn language_select_options(downloading: Option<&str>) -> Vec<SelectOption> {
+    i18n::language_options()
+        .into_iter()
+        .map(|option| {
+            let mut select_option = SelectOption::new(option.code.clone(), option.label);
+            if let Some(percentage) = option.percentage {
+                select_option = select_option.badge(i18n::format_percentage(percentage));
+            }
+            if downloading == Some(option.code.as_str()) {
+                select_option = select_option.status(SelectStatus::Loading);
+            } else if !option.downloaded {
+                select_option = select_option.status(SelectStatus::Download);
+            }
+            select_option
+        })
+        .collect()
 }
 
 fn select_control(entity: Entity<Select>) -> AnyElement {
@@ -2310,10 +2330,7 @@ impl SettingsView {
                     tokens,
                     "settings-language",
                     language_value,
-                    i18n::language_options()
-                        .into_iter()
-                        .map(|(value, label)| SelectOption::new(value, label))
-                        .collect(),
+                    language_select_options(None),
                 )
                 .label(i18n::t("settings.launcher.language"))
                 .on_change(move |value, window, cx| {
@@ -2686,7 +2703,7 @@ impl SettingsView {
             update_check_callback.clone(),
             update_install_callback.clone(),
         );
-        Self {
+        let view = Self {
             tokens,
             state,
             version,
@@ -2698,7 +2715,15 @@ impl SettingsView {
             on_update_check: update_check_callback,
             on_update_install: update_install_callback,
             handlers,
-        }
+        };
+        let handle = tasks::spawn(async { i18n::fetch_locale_progress().await });
+        cx.spawn(async move |this, cx| {
+            if handle.await.unwrap_or(false) {
+                let _ = this.update(cx, |view, cx| view.refresh_language_options(cx));
+            }
+        })
+        .detach();
+        view
     }
 
     pub fn set_on_close(&mut self, handler: Callback) {
@@ -2750,11 +2775,13 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub fn set_language_downloading(&mut self, code: Option<String>, cx: &mut gpui::Context<Self>) {
+        self.state.language_downloading = code;
+        self.refresh_language_options(cx);
+    }
+
     pub fn refresh_language_options(&mut self, cx: &mut gpui::Context<Self>) {
-        let language_options = i18n::language_options()
-            .into_iter()
-            .map(|(value, label)| SelectOption::new(value, label))
-            .collect();
+        let language_options = language_select_options(self.state.language_downloading.as_deref());
         let current = i18n::current_language();
         self.state.language.update(cx, |select, cx| {
             select.set_label(i18n::t("settings.launcher.language"), cx);

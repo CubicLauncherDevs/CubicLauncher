@@ -11,6 +11,17 @@ const ES_JSON: &str = include_str!("../../assets/i18n/es-ES.json");
 const EN_JSON: &str = include_str!("../../assets/i18n/en-US.json");
 pub const LANGUAGE_CODES: [&str; 7] = ["es", "en", "fr", "de", "uk", "ja", "ru"];
 
+pub struct LanguageOption {
+    pub code: String,
+    pub label: String,
+    pub percentage: Option<f32>,
+    pub downloaded: bool,
+}
+
+static REMOTE_CODES: LazyLock<RwLock<Vec<String>>> = LazyLock::new(|| RwLock::new(Vec::new()));
+static PERCENTAGES: LazyLock<RwLock<HashMap<String, f32>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
 struct Catalog {
     es: HashMap<String, String>,
     en: HashMap<String, String>,
@@ -226,14 +237,45 @@ pub fn t_params(key: &str, params: &[(&str, &str)]) -> String {
     text
 }
 
-pub fn language_options() -> Vec<(String, String)> {
-    LANGUAGE_CODES
+pub fn is_downloaded(code: &str) -> bool {
+    let code = normalize_code(code);
+    matches!(code.as_str(), "es" | "en") || read_cached_locale(&code).is_some()
+}
+
+pub fn format_percentage(percentage: f32) -> String {
+    let mut text = format!("{percentage:.1}");
+    if let Some(stripped) = text.strip_suffix(".0") {
+        text = stripped.to_string();
+    }
+    if current_language() == "es" {
+        text = text.replace('.', ",");
+    }
+    format!("{text} %")
+}
+
+pub fn language_options() -> Vec<LanguageOption> {
+    let mut codes: Vec<String> = LANGUAGE_CODES.iter().map(|code| code.to_string()).collect();
+    {
+        let remote = REMOTE_CODES
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
+        for code in remote.iter() {
+            if !codes.contains(code) {
+                codes.push(code.clone());
+            }
+        }
+    }
+    let percentages = PERCENTAGES
+        .read()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    codes
         .into_iter()
         .map(|code| {
             let key = format!("languages.{code}");
             let label = t(&key);
             let label = if label == key {
-                match code {
+                match code.as_str() {
                     "es" => "Español".to_string(),
                     "en" => "English".to_string(),
                     "fr" => "Français".to_string(),
@@ -241,14 +283,80 @@ pub fn language_options() -> Vec<(String, String)> {
                     "uk" => "Українська".to_string(),
                     "ja" => "日本語".to_string(),
                     "ru" => "Русский".to_string(),
-                    _ => code.to_string(),
+                    "zh" => "中文".to_string(),
+                    _ => code.clone(),
                 }
             } else {
                 label
             };
-            (code.to_string(), label)
+            LanguageOption {
+                percentage: percentages.get(&code).copied(),
+                downloaded: is_downloaded(&code),
+                code,
+                label,
+            }
         })
         .collect()
+}
+
+fn http_client() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent("CubicLauncher/27.0.1")
+        .timeout(Duration::from_secs(10))
+        .build()
+        .ok()
+}
+
+fn parse_locale_progress(text: &str) -> Vec<(String, f32)> {
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let code = normalize_code(item.get("code").and_then(Value::as_str)?);
+            if code.is_empty() {
+                return None;
+            }
+            let percentage = item.get("percentage").and_then(Value::as_f64)? as f32;
+            Some((code, percentage))
+        })
+        .collect()
+}
+
+pub async fn fetch_locale_progress() -> bool {
+    if !PERCENTAGES
+        .read()
+        .unwrap_or_else(|error| error.into_inner())
+        .is_empty()
+    {
+        return true;
+    }
+    let Some(client) = http_client() else {
+        return false;
+    };
+    let Ok(response) = client.get(format!("{API_BASE}/locales")).send().await else {
+        return false;
+    };
+    let Ok(response) = response.error_for_status() else {
+        return false;
+    };
+    let Ok(text) = response.text().await else {
+        return false;
+    };
+    let parsed = parse_locale_progress(&text);
+    if parsed.is_empty() {
+        return false;
+    }
+    let mut codes = REMOTE_CODES
+        .write()
+        .unwrap_or_else(|error| error.into_inner());
+    *codes = parsed.iter().map(|(code, _)| code.clone()).collect();
+    let mut percentages = PERCENTAGES
+        .write()
+        .unwrap_or_else(|error| error.into_inner());
+    *percentages = parsed.into_iter().collect();
+    true
 }
 
 pub async fn download_language(code: &str) -> bool {
@@ -256,13 +364,8 @@ pub async fn download_language(code: &str) -> bool {
     if matches!(code.as_str(), "es" | "en") {
         return true;
     }
-    let client = match reqwest::Client::builder()
-        .user_agent("CubicLauncher/27.0.1")
-        .timeout(Duration::from_secs(10))
-        .build()
-    {
-        Ok(client) => client,
-        Err(_) => return false,
+    let Some(client) = http_client() else {
+        return false;
     };
     let Ok(response) = client.get(format!("{API_BASE}/{code}")).send().await else {
         return false;
@@ -387,4 +490,42 @@ pub fn translate_text(text: &str) -> Option<String> {
         return Some(fill_template(translated, &template.placeholders, &captures));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_locale_progress_and_skips_incomplete_items() {
+        let text = r#"[
+            {"code":"fr","id":"fr-FR","percentage":94.3},
+            {"code":"zh","percentage":100},
+            {"code":"de"},
+            {"percentage":50}
+        ]"#;
+        assert_eq!(
+            parse_locale_progress(text),
+            vec![("fr".to_string(), 94.3), ("zh".to_string(), 100.0)]
+        );
+        assert!(parse_locale_progress("no json").is_empty());
+    }
+
+    #[test]
+    fn formats_percentage_per_active_language() {
+        set_language("es");
+        assert_eq!(format_percentage(94.3), "94,3 %");
+        assert_eq!(format_percentage(100.0), "100 %");
+        set_language("en");
+        assert_eq!(format_percentage(94.3), "94.3 %");
+        assert_eq!(format_percentage(100.0), "100 %");
+        set_language("es");
+    }
+
+    #[test]
+    fn bundled_languages_count_as_downloaded() {
+        assert!(is_downloaded("es"));
+        assert!(is_downloaded("en"));
+        assert!(!is_downloaded("xx"));
+    }
 }

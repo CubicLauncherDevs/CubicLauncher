@@ -443,21 +443,25 @@ impl CubicApp {
         let code = code.to_string();
         let loaded = crate::services::i18n::set_language(&code);
         if !loaded && !matches!(code.as_str(), "es" | "en") {
+            self.settings_view.update(cx, |view, cx| {
+                view.set_language_downloading(Some(code.clone()), cx)
+            });
             let download_code = code.clone();
             let handle = crate::services::tasks::spawn(async move {
                 crate::services::i18n::download_language(&download_code).await
             });
             cx.spawn(async move |this, cx| {
-                if handle.await.unwrap_or(false) {
-                    this.update(cx, |app, cx| {
+                let downloaded = handle.await.unwrap_or(false);
+                this.update(cx, |app, cx| {
+                    if downloaded {
                         crate::services::i18n::set_language(&code);
-                        app.settings_view
-                            .update(cx, |view, cx| view.refresh_language_options(cx));
                         crate::services::discord_presence::refresh_activity();
                         app.refresh_appearance(cx);
-                    })
-                    .ok();
-                }
+                    }
+                    app.settings_view
+                        .update(cx, |view, cx| view.set_language_downloading(None, cx));
+                })
+                .ok();
             })
             .detach();
         }

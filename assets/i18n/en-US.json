@@ -262,7 +262,8 @@
 		"de": "German",
 		"uk": "Ukrainian",
 		"ja": "Japanese",
-		"ru": "Russian"
+		"ru": "Russian",
+		"zh": "Chinese"
 	},
 	"settings": {
 		"title": "Settings",

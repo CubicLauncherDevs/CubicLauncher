@@ -1118,6 +1118,8 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                                 let code = boot_language.clone();
                                 app.update(cx, |app, cx| {
                                     crate::services::i18n::set_language(&code);
+                                    app.settings_view
+                                        .update(cx, |view, cx| view.refresh_language_options(cx));
                                     app.refresh_appearance(cx);
                                 });
                             }
