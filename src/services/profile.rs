@@ -13,7 +13,7 @@ use launchwerk::auth::{
 use reqwest::{StatusCode, header::CONTENT_TYPE};
 use serde::Deserialize;
 
-use super::accounts;
+use super::{accounts, i18n};
 
 const USER_AGENT: &str = "CubicLauncher/27.0.1";
 const MSA_SKIN_URL: &str = "https://api.minecraftservices.com/minecraft/profile/skins";
@@ -24,6 +24,8 @@ const MAX_SKIN_DIMENSION: u32 = 1024;
 const MAX_SKIN_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SKIN_DECODE_BYTES: u64 = 16 * 1024 * 1024;
 const SKIN_URL_MAX_BYTES: usize = 1024 * 1024;
+const MAX_CAPE_BYTES: usize = 1024 * 1024;
+const MAX_CAPE_WIDTH: u32 = 1024;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct ProfileSkin {
@@ -41,7 +43,14 @@ pub struct ProfileCape {
     pub url: String,
     #[serde(default)]
     pub alias: String,
+    #[serde(default)]
     pub state: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct CubicAuthCapes {
+    pub capes: Vec<ProfileCape>,
+    pub selected: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -656,13 +665,13 @@ async fn ygg_download(url: &str, limit: usize) -> Result<Vec<u8>, String> {
     match download_bounded(http_client(), url, limit).await {
         Ok((_, Some(bytes))) => Ok(bytes),
         Ok((status, None)) => Err(format!(
-            "El servidor respondió HTTP {status} al pedir la skin"
+            "El servidor respondió HTTP {status} al pedir la textura"
         )),
         Err(DownloadFailure::Request(e)) => Err(format!("Error de conexión con el servidor: {e}")),
         Err(DownloadFailure::Status(status)) => Err(format!(
-            "El servidor respondió HTTP {status} al pedir la skin"
+            "El servidor respondió HTTP {status} al pedir la textura"
         )),
-        Err(DownloadFailure::TooLarge) => Err("La skin supera el tamaño permitido".to_string()),
+        Err(DownloadFailure::TooLarge) => Err("La textura supera el tamaño permitido".to_string()),
         Err(DownloadFailure::Read(e)) => Err(e.to_string()),
     }
 }
@@ -886,7 +895,7 @@ async fn send_profile_request(
     method: reqwest::Method,
     form: Option<(String, Vec<u8>)>,
     path: &str,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let mut user = load_yggdrasil_user(uuid)?;
     user.load_tokens()
         .map_err(|e| format!("No se pudieron cargar los tokens de la cuenta: {e}"))?;
@@ -911,7 +920,10 @@ async fn send_profile_request(
             .map_err(|e| format!("Error de red: {e}"))?;
         let status = response.status();
         if status.is_success() {
-            return Ok(());
+            return response
+                .text()
+                .await
+                .map_err(|e| format!("Error de red: {e}"));
         }
         let body = response.text().await.unwrap_or_default();
         if status == StatusCode::UNAUTHORIZED {
@@ -955,6 +967,7 @@ async fn put_skin(uuid: &str, bytes: Vec<u8>, model: &str) -> Result<(), String>
         "skin",
     )
     .await
+    .map(|_| ())
 }
 
 pub async fn upload_yggdrasil_skin(uuid: &str, file_path: &str, model: &str) -> Result<(), String> {
@@ -982,7 +995,85 @@ pub async fn upload_yggdrasil_skin_url(
 }
 
 pub async fn delete_yggdrasil_skin(uuid: &str) -> Result<(), String> {
-    send_profile_request(uuid, reqwest::Method::DELETE, None, "skin").await
+    send_profile_request(uuid, reqwest::Method::DELETE, None, "skin")
+        .await
+        .map(|_| ())
+}
+
+pub async fn cubic_auth_capes(uuid: &str) -> Result<CubicAuthCapes, String> {
+    let body = send_profile_request(uuid, reqwest::Method::GET, None, "capes").await?;
+    serde_json::from_str(&body).map_err(|e| format!("Respuesta de capas inválida: {e}"))
+}
+
+pub async fn select_cubic_auth_cape(uuid: &str, cape_id: Option<&str>) -> Result<(), String> {
+    let body = serde_json::json!({ "capeId": cape_id }).to_string();
+    send_profile_request(
+        uuid,
+        reqwest::Method::PUT,
+        Some(("application/json".to_string(), body.into_bytes())),
+        "cape",
+    )
+    .await
+    .map(|_| ())
+}
+
+pub async fn delete_cubic_auth_cape(uuid: &str, cape_id: &str) -> Result<(), String> {
+    send_profile_request(
+        uuid,
+        reqwest::Method::DELETE,
+        None,
+        &format!("capes/{cape_id}"),
+    )
+    .await
+    .map(|_| ())
+}
+
+fn is_cape_size(width: u32, height: u32) -> bool {
+    width > 0 && width <= MAX_CAPE_WIDTH && width.is_multiple_of(64) && height * 2 == width
+}
+
+fn validate_cape_png(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() > MAX_CAPE_BYTES {
+        return Err(i18n::t("userMenu.skinCape.capeTooLarge"));
+    }
+    let decoder = image::codecs::png::PngDecoder::new(Cursor::new(bytes)).map_err(|e| {
+        i18n::t_params(
+            "userMenu.skinCape.imageDecodeError",
+            &[("error", &e.to_string())],
+        )
+    })?;
+    let (width, height) = decoder.dimensions();
+    if !is_cape_size(width, height) {
+        return Err(i18n::t("userMenu.skinCape.capeSize"));
+    }
+    Ok(())
+}
+
+/// CubicAuth deja activa la capa recién subida, no hace falta seleccionarla después.
+async fn post_cape(uuid: &str, bytes: Vec<u8>) -> Result<(), String> {
+    validate_cape_png(&bytes)?;
+    let mut form = MultipartBody::new();
+    form.file("file", "cape.png", "image/png", &bytes);
+    send_profile_request(uuid, reqwest::Method::POST, Some(form.finish()), "capes")
+        .await
+        .map(|_| ())
+}
+
+pub async fn upload_cubic_auth_cape(uuid: &str, file_path: &str) -> Result<(), String> {
+    let bytes = tokio::fs::read(file_path).await.map_err(|e| {
+        i18n::t_params(
+            "userMenu.skinCape.fileReadError",
+            &[("error", &e.to_string())],
+        )
+    })?;
+    post_cape(uuid, bytes).await
+}
+
+pub async fn upload_cubic_auth_cape_url(uuid: &str, cape_url: &str) -> Result<(), String> {
+    if !is_catalog_url(cape_url) {
+        return Err(i18n::t("userMenu.skinCape.capeNotFromCatalog"));
+    }
+    post_cape(uuid, ygg_download(cape_url, MAX_CAPE_BYTES).await?).await
 }
 
 pub async fn avatar_image(uuid: &str) -> Option<Arc<RenderImage>> {
@@ -1005,5 +1096,28 @@ pub async fn avatar_image(uuid: &str) -> Option<Arc<RenderImage>> {
             render_head_image(&skin_url).await.ok()
         }
         AccountType::Cracked => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn acepta_solo_capas_multiplo_de_64x32() {
+        assert!(is_cape_size(64, 32));
+        assert!(is_cape_size(1024, 512));
+        assert!(!is_cape_size(0, 0));
+        assert!(!is_cape_size(64, 64));
+        assert!(!is_cape_size(46, 22));
+        assert!(!is_cape_size(2048, 1024));
+    }
+
+    #[test]
+    fn lee_las_capas_de_cubic_auth() {
+        let body = r#"{"capes":[{"id":"a","url":"https://auth.cubiclauncher.org/textures/1","createdAt":"2026-12-18T00:00:00.000Z"}],"selected":"a"}"#;
+        let capes: CubicAuthCapes = serde_json::from_str(body).unwrap();
+        assert_eq!(capes.capes[0].id, "a");
+        assert_eq!(capes.selected.as_deref(), Some("a"));
     }
 }

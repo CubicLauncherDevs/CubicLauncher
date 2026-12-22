@@ -40,72 +40,7 @@ pub fn render_skin_preview(props: SkinPreviewProps) -> AnyElement {
         .overflow_hidden()
         .child(props.viewer.clone());
     if props.motion_allowed {
-        let motion_button = |id: &'static str,
-                             active: bool,
-                             icon: &'static str,
-                             label: &'static str,
-                             toggle: Callback|
-         -> AnyElement {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(28.0))
-                .bg(if active {
-                    tokens.accent
-                } else {
-                    tokens.bg_overlay
-                })
-                .border_1()
-                .border_color(if active { tokens.accent } else { tokens.border })
-                .rounded(tokens.radius_sm)
-                .text_color(if active {
-                    tokens.accent_text
-                } else {
-                    tokens.text_primary
-                })
-                .cursor_pointer()
-                .hover(move |style| {
-                    if active {
-                        style.bg(tokens.accent_hover)
-                    } else {
-                        style
-                            .bg(tokens.surface_hover)
-                            .text_color(tokens.text_primary)
-                    }
-                })
-                .aria_label(label)
-                .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-                    cx.stop_propagation();
-                    toggle(window, cx);
-                })
-                .child(svg_icon(
-                    icon,
-                    14.0,
-                    if active {
-                        tokens.accent_text
-                    } else {
-                        tokens.text_primary
-                    },
-                ))
-                .into_any_element()
-        };
-        let controls = div()
-            .absolute()
-            .top(px(8.0))
-            .left(px(8.0))
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(motion_button(
-                "skin-preview-rotate",
-                props.rotate,
-                "icons/ui/refresh.svg",
-                "Girar",
-                props.on_toggle_rotate,
-            ));
-        root = root.child(controls);
+        root = root.child(rotate_button(tokens, props.rotate, props.on_toggle_rotate));
     }
     if props.dragging_png && props.drop_target_active {
         root = root.child(
@@ -128,4 +63,40 @@ pub fn render_skin_preview(props: SkinPreviewProps) -> AnyElement {
         );
     }
     root.into_any_element()
+}
+
+/// Botón que para o reanuda el giro del visor.
+pub fn rotate_button(tokens: &Tokens, active: bool, on_toggle: Callback) -> AnyElement {
+    let (bg, border, color) = if active {
+        (tokens.accent, tokens.accent, tokens.accent_text)
+    } else {
+        (tokens.bg_overlay, tokens.border, tokens.text_primary)
+    };
+    let hover = if active {
+        tokens.accent_hover
+    } else {
+        tokens.surface_hover
+    };
+    div()
+        .id("skin-preview-rotate")
+        .absolute()
+        .top(px(8.0))
+        .left(px(8.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(28.0))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .rounded(tokens.radius_sm)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .aria_label("Girar")
+        .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+            cx.stop_propagation();
+            on_toggle(window, cx);
+        })
+        .child(svg_icon("icons/ui/refresh.svg", 14.0, color))
+        .into_any_element()
 }

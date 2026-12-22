@@ -1,3 +1,4 @@
+pub mod account_capes;
 pub mod cape_list;
 pub mod catalog;
 pub mod cubic_auth;
@@ -58,7 +59,7 @@ impl Notice {
 }
 
 #[derive(Clone)]
-pub(super) struct PendingSkin {
+pub(super) struct PendingTexture {
     pub file_path: Option<String>,
     pub source_url: Option<String>,
     pub preview: TextureSource,

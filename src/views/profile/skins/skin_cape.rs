@@ -6,20 +6,21 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, AppContext, Context, DragMoveEvent, Entity, ExternalPaths, FileDropEvent,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Render,
-    RenderImage, StatefulInteractiveElement, Styled, Window, div, px,
+    RenderImage, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use super::cape_list::{self, render_cape_list};
+use super::account_capes::{AccountCapesProps, render_account_capes};
+use super::cape_list::{self, CapeListProps, render_cape_list};
 use super::catalog::SkinCatalogModal;
 use super::cubview::{CubView, CubViewProps};
 use super::skin_preview::{SkinPreviewProps, render_skin_preview};
 use super::texture::{self, SkinModel, TextureSource};
 use super::{
-    Notice, NoticeKind, PendingSkin, model_locked_notice, model_selector, preview_cta,
+    Notice, NoticeKind, PendingTexture, model_locked_notice, model_selector, preview_cta,
     render_notice, round_icon_button, spinner, svg_icon,
 };
 use crate::callbacks::*;
-use crate::services::mosaicary::{self, CatalogSkin};
+use crate::services::mosaicary::{self, CatalogKind, CatalogSkin};
 use crate::services::profile::{self, MinecraftProfile, ProfileSkin};
 use crate::services::tasks;
 use crate::theme::Tokens;
@@ -37,7 +38,7 @@ pub struct SkinCapeManager {
     pending_detected_model: Option<SkinModel>,
     original_cape_id: Option<String>,
     selected_cape_id: Option<String>,
-    pending_skin: Option<PendingSkin>,
+    pending_skin: Option<PendingTexture>,
     motion_rotate: bool,
     cape_images: HashMap<String, Option<Arc<RenderImage>>>,
     dragging_png: bool,
@@ -49,12 +50,16 @@ pub struct SkinCapeManager {
     pending_generation: u64,
     detection_generation: u64,
     cape_images_epoch: u64,
+    cape_scroll: ScrollHandle,
+    account_capes_open: bool,
+    account_capes_loading: bool,
+    account_capes_epoch: u64,
 }
 
 impl SkinCapeManager {
     pub fn new(cx: &mut Context<Self>, tokens: Tokens, uuid: String) -> Self {
         let viewer = cx.new(|cx| CubView::new(cx, tokens));
-        let catalog = cx.new(|cx| SkinCatalogModal::new(cx, tokens));
+        let catalog = cx.new(|cx| SkinCatalogModal::new(cx, tokens, CatalogKind::Skins));
         {
             let weak = cx.weak_entity();
             catalog.update(cx, |modal, _cx| {
@@ -89,6 +94,10 @@ impl SkinCapeManager {
             pending_generation: 0,
             detection_generation: 0,
             cape_images_epoch: 0,
+            cape_scroll: ScrollHandle::new(),
+            account_capes_open: false,
+            account_capes_loading: false,
+            account_capes_epoch: 0,
         };
         if !uuid.is_empty() {
             view.set_uuid(uuid, cx);
@@ -120,6 +129,8 @@ impl SkinCapeManager {
         self.motion_rotate = true;
         self.dragging_png = false;
         self.drop_target_active = false;
+        self.account_capes_open = false;
+        self.account_capes_loading = false;
         self.cape_images.clear();
         self.cape_images.shrink_to_fit();
         self.viewer.update(cx, |viewer, cx| viewer.clear(cx));
@@ -152,9 +163,7 @@ impl SkinCapeManager {
     }
 
     fn has_pending(&self) -> bool {
-        self.pending_skin.is_some()
-            || self.selected_cape_id != self.original_cape_id
-            || self.skin_model != self.original_variant
+        self.pending_skin.is_some() || self.skin_model != self.original_variant
     }
 
     fn has_skin(&self) -> bool {
@@ -205,16 +214,10 @@ impl SkinCapeManager {
             .as_ref()
             .map(|skin| SkinModel::from_variant(&skin.variant))
             .unwrap_or(SkinModel::Classic);
-        let active_cape_id = profile
-            .capes
-            .iter()
-            .find(|cape| cape.state == "ACTIVE")
-            .map(|cape| cape.id.clone());
+        self.apply_active_cape(&profile);
         self.profile = Some(profile);
         self.skin_model = variant;
         self.original_variant = variant;
-        self.original_cape_id = active_cape_id.clone();
-        self.selected_cape_id = active_cape_id;
         self.pending_skin = None;
         self.pending_detected_model = None;
         self.pending_generation = self.pending_generation.wrapping_add(1);
@@ -249,6 +252,62 @@ impl SkinCapeManager {
         }
         self.fetch_cape_images(cx);
         self.sync_viewer(true, cx);
+    }
+
+    fn apply_active_cape(&mut self, profile: &MinecraftProfile) {
+        self.original_cape_id = profile
+            .capes
+            .iter()
+            .find(|cape| cape.state == "ACTIVE")
+            .map(|cape| cape.id.clone());
+        self.selected_cape_id = self.original_cape_id.clone();
+    }
+
+    fn open_account_capes(&mut self, cx: &mut Context<Self>) {
+        self.account_capes_open = true;
+        self.reload_capes(cx);
+        cx.notify();
+    }
+
+    /// Pide de nuevo las capas de la cuenta sin tocar la skin que esté sin guardar.
+    fn reload_capes(&mut self, cx: &mut Context<Self>) {
+        if self.account_capes_loading || self.processing {
+            return;
+        }
+        self.account_capes_loading = true;
+        let account_token = self.generation;
+        let token = self.account_capes_epoch;
+        let uuid = self.uuid.clone();
+        let handle = tasks::spawn(async move { profile::minecraft_profile(&uuid).await });
+        cx.spawn(async move |this, cx| {
+            let result = match handle.await {
+                Ok(result) => result,
+                Err(error) => Err(error.to_string()),
+            };
+            this.update(cx, |view, cx| {
+                if view.generation != account_token || view.account_capes_epoch != token {
+                    return;
+                }
+                view.account_capes_loading = false;
+                match result {
+                    Ok(next) => {
+                        view.apply_active_cape(&next);
+                        if let Some(profile) = view.profile.as_mut() {
+                            profile.capes = next.capes;
+                        }
+                        view.fetch_cape_images(cx);
+                        view.sync_viewer(false, cx);
+                    }
+                    Err(error) => {
+                        view.account_capes_open = false;
+                        view.notice = Some(Notice::error(error));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn fetch_cape_images(&mut self, cx: &mut Context<Self>) {
@@ -335,13 +394,53 @@ impl SkinCapeManager {
         cx.notify();
     }
 
+    /// La capa se aplica al momento; la skin sí espera a que se guarde.
     fn select_cape(&mut self, cape_id: Option<String>, cx: &mut Context<Self>) {
-        if self.processing {
+        self.account_capes_open = false;
+        if self.processing || self.selected_cape_id == cape_id {
+            cx.notify();
             return;
         }
-        self.selected_cape_id = cape_id;
+        // Una lista pedida antes de este cambio ya no vale.
+        self.account_capes_epoch = self.account_capes_epoch.wrapping_add(1);
+        self.account_capes_loading = false;
+        self.processing = true;
+        self.notice = None;
+        self.selected_cape_id = cape_id.clone();
+        self.viewer.update(cx, |viewer, _cx| viewer.face_back());
         self.sync_viewer(false, cx);
         cx.notify();
+        let account_token = self.generation;
+        let uuid = self.uuid.clone();
+        let handle = tasks::spawn(async move {
+            match cape_id.as_deref() {
+                None => profile::unequip_cape(&uuid).await,
+                Some(id) => profile::equip_cape(&uuid, id).await,
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = match handle.await {
+                Ok(result) => result,
+                Err(error) => Err(error.to_string()),
+            };
+            this.update(cx, |view, cx| {
+                if view.generation != account_token {
+                    return;
+                }
+                view.processing = false;
+                match result {
+                    Ok(()) => view.original_cape_id = view.selected_cape_id.clone(),
+                    Err(error) => {
+                        view.selected_cape_id = view.original_cape_id.clone();
+                        view.notice = Some(save_error_notice(error));
+                        view.sync_viewer(false, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn handle_model_change(&mut self, model: SkinModel, cx: &mut Context<Self>) {
@@ -360,7 +459,6 @@ impl SkinCapeManager {
         self.pending_generation = self.pending_generation.wrapping_add(1);
         self.pending_skin = None;
         self.pending_detected_model = None;
-        self.selected_cape_id = self.original_cape_id.clone();
         self.skin_model = self.original_variant;
         self.sync_viewer(false, cx);
         cx.notify();
@@ -429,7 +527,7 @@ impl SkinCapeManager {
                             view.skin_model = model;
                         }
                         view.pending_detected_model = detected;
-                        view.pending_skin = Some(PendingSkin {
+                        view.pending_skin = Some(PendingTexture {
                             file_path: Some(path.clone()),
                             source_url: None,
                             preview: TextureSource::File(path),
@@ -490,7 +588,7 @@ impl SkinCapeManager {
                     SkinModel::from_model(&catalog_model)
                 };
                 view.pending_detected_model = detected;
-                view.pending_skin = Some(PendingSkin {
+                view.pending_skin = Some(PendingTexture {
                     file_path: None,
                     source_url: Some(source_url),
                     preview: TextureSource::Url(view_url),
@@ -522,8 +620,6 @@ impl SkinCapeManager {
         let pending = self.pending_skin.clone();
         let original_variant = self.original_variant;
         let current_model = self.skin_model;
-        let original_cape = self.original_cape_id.clone();
-        let selected_cape = self.selected_cape_id.clone();
         let active_skin_url = self
             .active_skin()
             .map(|skin| skin.url.clone())
@@ -545,13 +641,7 @@ impl SkinCapeManager {
                 profile::upload_skin_url(&uuid, url, current_model.as_str()).await?;
                 skin_changed = true;
             }
-            if selected_cape != original_cape {
-                match selected_cape.as_deref() {
-                    None => profile::unequip_cape(&uuid).await?,
-                    Some(id) => profile::equip_cape(&uuid, id).await?,
-                }
-            }
-            Ok::<bool, String>(skin_changed || selected_cape != original_cape)
+            Ok::<bool, String>(skin_changed)
         });
         cx.spawn(async move |this, cx| {
             let result = match handle.await {
@@ -577,15 +667,7 @@ impl SkinCapeManager {
                         cx.notify();
                     }
                     Err(error) => {
-                        if is_rate_limit_error(&error) {
-                            view.notice = Some(Notice::titled(
-                                NoticeKind::Error,
-                                "Demasiados cambios",
-                                "Estás haciendo cambios muy rápido. Esperá unos segundos antes de volver a intentarlo.",
-                            ));
-                        } else {
-                            view.notice = Some(Notice::error(error));
-                        }
+                        view.notice = Some(save_error_notice(error));
                         cx.notify();
                     }
                 }
@@ -593,6 +675,18 @@ impl SkinCapeManager {
             .ok();
         })
         .detach();
+    }
+}
+
+fn save_error_notice(error: String) -> Notice {
+    if is_rate_limit_error(&error) {
+        Notice::titled(
+            NoticeKind::Error,
+            "Demasiados cambios",
+            "Estás haciendo cambios muy rápido. Esperá unos segundos antes de volver a intentarlo.",
+        )
+    } else {
+        Notice::error(error)
     }
 }
 
@@ -604,7 +698,7 @@ fn is_rate_limit_error(error: &str) -> bool {
 }
 
 impl Render for SkinCapeManager {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens;
         let loading = self.loading;
         let processing = self.processing;
@@ -709,16 +803,12 @@ impl Render for SkinCapeManager {
                     .child("Cargando perfil de Minecraft..."),
             );
         } else if let Some(profile) = profile {
-            let active_cape = profile
-                .capes
-                .iter()
-                .find(|cape| cape.state == "ACTIVE")
-                .cloned();
             let entity_rotate = cx.entity();
             let entity_model = cx.entity();
             let entity_pick = cx.entity();
             let entity_catalog = cx.entity();
             let entity_cape = cx.entity();
+            let entity_account_capes = cx.entity();
             let entity_discard = cx.entity();
             let entity_save = cx.entity();
             let rotate_handler: Callback = Rc::new(move |_window, cx| {
@@ -902,12 +992,51 @@ impl Render for SkinCapeManager {
             if !profile.capes.is_empty() {
                 root = root.child(render_cape_list(
                     &tokens,
-                    &profile.capes,
-                    selected_cape_id.as_deref(),
-                    active_cape.as_ref().map(|cape| cape.id.as_str()),
-                    processing,
-                    &cape_images,
-                    cape_handler,
+                    CapeListProps {
+                        capes: &profile.capes,
+                        selected_cape_id: selected_cape_id.as_deref(),
+                        active_cape_id: self.original_cape_id.as_deref(),
+                        processing,
+                        images: &cape_images,
+                        scroll: &self.cape_scroll,
+                        on_select: cape_handler,
+                        on_delete: None,
+                    },
+                    window,
+                ));
+            }
+            root = root.child(div().flex().child(preview_cta(
+                &tokens,
+                "account-capes-open",
+                "icons/ui/search.svg",
+                crate::services::i18n::t("userMenu.skinCape.catalog.capesTitle"),
+                false,
+                processing,
+                Rc::new(move |_window, cx| {
+                    entity_account_capes.update(cx, |view, cx| view.open_account_capes(cx));
+                }),
+            )));
+            if self.account_capes_open {
+                let entity_pick = cx.entity();
+                let entity_close = cx.entity();
+                root = root.child(render_account_capes(
+                    AccountCapesProps {
+                        tokens: &tokens,
+                        capes: &profile.capes,
+                        active_cape_id: self.original_cape_id.as_deref(),
+                        images: &cape_images,
+                        loading: self.account_capes_loading,
+                        on_pick: Rc::new(move |cape_id, _window, cx| {
+                            entity_pick.update(cx, |view, cx| view.select_cape(Some(cape_id), cx));
+                        }),
+                        on_close: Rc::new(move |_window, cx| {
+                            entity_close.update(cx, |view, cx| {
+                                view.account_capes_open = false;
+                                cx.notify();
+                            });
+                        }),
+                    },
+                    window,
                 ));
             }
         }

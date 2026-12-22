@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use launchwerk::auth::MinecraftUser;
 use launchwerk::auth::microsoft::MicrosoftAuth;
-use launchwerk::auth::yggdrasil::YggdrasilAuth;
+use launchwerk::auth::yggdrasil::{self, YggdrasilAuth};
 use launchwerk::models::VersionManifest;
 use launchwerk::{LaunchConfig, Launchwerk};
 use serde::Deserialize;
@@ -122,6 +122,33 @@ struct LaunchAccount {
     access_token: String,
     user_type: &'static str,
     cracked: bool,
+    yggdrasil_server_url: Option<String>,
+}
+
+struct AuthlibInjector {
+    jar: PathBuf,
+    agent: String,
+    metadata: Option<String>,
+}
+
+/// Sin el agente, el juego consulta a Mojang y no ve skins, capas ni sesión de la cuenta.
+async fn resolve_authlib_injector(
+    shared_dir: &Path,
+    server_url: &str,
+) -> Result<AuthlibInjector, String> {
+    let api_root = YggdrasilAuth::new()?.resolve_api_url(server_url).await?;
+    let jar = yggdrasil::download_authlib_injector(shared_dir).await?;
+    let metadata = yggdrasil::fetch_metadata_prefetch(&api_root)
+        .await
+        .inspect_err(|error| {
+            tracing::warn!("No se pudieron precargar los metadatos de Yggdrasil: {error}")
+        })
+        .ok();
+    Ok(AuthlibInjector {
+        agent: format!("-javaagent:{}={api_root}", jar.display()),
+        jar,
+        metadata,
+    })
 }
 
 async fn resolve_launch_account(settings: &RawSettings) -> Result<LaunchAccount, String> {
@@ -171,6 +198,7 @@ async fn resolve_launch_account(settings: &RawSettings) -> Result<LaunchAccount,
                 access_token: account.access_token,
                 user_type: "msa",
                 cracked: false,
+                yggdrasil_server_url: None,
             })
         }
         "Yggdrasil" => {
@@ -223,6 +251,7 @@ async fn resolve_launch_account(settings: &RawSettings) -> Result<LaunchAccount,
                 access_token: account.access_token,
                 user_type: "mojang",
                 cracked: false,
+                yggdrasil_server_url: Some(server_url).filter(|url| !url.trim().is_empty()),
             })
         }
         _ => Ok(LaunchAccount {
@@ -231,6 +260,7 @@ async fn resolve_launch_account(settings: &RawSettings) -> Result<LaunchAccount,
             access_token: String::new(),
             user_type: "msa",
             cracked: true,
+            yggdrasil_server_url: None,
         }),
     }
 }
@@ -431,6 +461,23 @@ async fn launch_async(
                 .map(|arg| arg.trim().to_string())
                 .filter(|arg| !arg.is_empty()),
         );
+    }
+    if let Some(server_url) = account.yggdrasil_server_url {
+        match resolve_authlib_injector(&shared_dir, &server_url).await {
+            Ok(injector) => {
+                extra_args.push(injector.agent);
+                builder = builder.authlib_injector_path(injector.jar);
+                if let Some(metadata) = injector.metadata {
+                    builder = builder.yggdrasil_metadata_b64(metadata);
+                }
+            }
+            Err(error) => {
+                tracing::warn!("Se inicia sin authlib-injector: {error}");
+                let _ = event_tx.send(LaunchEvent::Log {
+                    line: format!("Se inicia sin authlib-injector: {error}"),
+                });
+            }
+        }
     }
     builder = builder.extra_jvm_args(extra_args);
     if let Some(address) = server_address {

@@ -147,6 +147,10 @@ impl CubView {
         cx.notify();
     }
 
+    pub fn face_back(&mut self) {
+        self.yaw = std::f32::consts::PI;
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.source_generation = self.source_generation.wrapping_add(1);
         self.render_generation = self.render_generation.wrapping_add(1);

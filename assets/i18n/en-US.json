@@ -249,7 +249,8 @@
 	"filePicker": {
 		"image": "Image",
 		"instanceZip": "Instance ZIP",
-		"minecraftSkin": "Minecraft Skin"
+		"minecraftSkin": "Minecraft Skin",
+		"minecraftCape": "Minecraft cape"
 	},
 	"markdown": {
 		"imageError": "Could not load the image",
@@ -777,6 +778,8 @@
 			"none": "None",
 			"skinUpdated": "Skin updated",
 			"skinUpdatedDesc": "Your skin was applied successfully.",
+			"accountCapes": "Capes Mojang gave your account. Pick one to wear it.",
+			"deleteCape": "Delete cape",
 			"capeUpdated": "Cape updated",
 			"capeUpdatedDesc": "Your cape was applied successfully.",
 			"saveChanges": "Save changes",
@@ -821,6 +824,7 @@
 				"sortNew": "Newest",
 				"sortPopular": "Popular",
 				"sortDownloads": "Downloads",
+				"sortQuality": "Best quality",
 				"eyes": "Eyes",
 				"eyesAny": "All",
 				"eyesAlive": "Alive",
@@ -832,7 +836,19 @@
 					"boys": "Boys",
 					"characters": "Characters",
 					"creatures": "Creatures"
-				}
+				},
+				"capesTitle": "Cape catalog",
+				"capesBy": "Capes from Mosaicary:",
+				"grouped": "Same capes",
+				"groupedYes": "In one group",
+				"groupedNo": "Separately",
+				"groupTitle": "Capes in the group",
+				"variants": "{count} variants",
+				"capesEmpty": "No capes match.",
+				"capesMoreFailed": "Could not load more capes.",
+				"source": "Source",
+				"sourceFound": "From players",
+				"sourcePublished": "Published"
 			},
 			"imageEmpty": "The image is empty",
 			"imageTooLarge": "The image is too large",
@@ -843,7 +859,11 @@
 			"fileNotExists": "The file '{name}' does not exist",
 			"fileNotImage": "The file '{name}' is not an image",
 			"fileReadError": "Error reading file: {error}",
-			"textureUnreadable": "Could not read the texture"
+			"textureUnreadable": "Could not read the texture",
+			"uploadCape": "Upload cape (.png)",
+			"capeSize": "The cape must be 64×32 or a multiple of it, up to 1024×512",
+			"capeTooLarge": "The cape is over the 1 MiB limit",
+			"capeNotFromCatalog": "The catalog cape is not valid"
 		},
 		"authModal": {
 			"title": "Microsoft Login",
