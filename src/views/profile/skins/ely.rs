@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
@@ -5,6 +7,7 @@ use gpui::{
 };
 
 use super::cubview::{CubView, CubViewProps};
+use super::skin_preview::rotate_button;
 use super::svg_icon;
 use super::texture::{SkinModel, TextureSource};
 use crate::services::profile::{self, ElySkinProfile};
@@ -20,6 +23,7 @@ pub struct ElySkinManager {
     loading: bool,
     error: bool,
     viewer: Entity<CubView>,
+    motion_rotate: bool,
     generation: u64,
     profile_generation: u64,
 }
@@ -34,6 +38,7 @@ impl ElySkinManager {
             loading: false,
             error: false,
             viewer,
+            motion_rotate: true,
             generation: 0,
             profile_generation: 0,
         };
@@ -53,6 +58,7 @@ impl ElySkinManager {
         self.profile = None;
         self.loading = false;
         self.error = false;
+        self.motion_rotate = true;
         self.viewer.update(cx, |viewer, cx| viewer.clear(cx));
         if !self.uuid.is_empty() {
             self.refresh(cx);
@@ -129,10 +135,16 @@ impl ElySkinManager {
             animated,
             interactive: true,
             quality,
-            rotate: true,
+            rotate: self.motion_rotate,
         };
         self.viewer
             .update(cx, |viewer, cx| viewer.set_props(props, reload, cx));
+    }
+
+    fn toggle_motion_rotate(&mut self, cx: &mut Context<Self>) {
+        self.motion_rotate = !self.motion_rotate;
+        self.sync_viewer(false, cx);
+        cx.notify();
     }
 
     fn has_skin(&self) -> bool {
@@ -236,6 +248,16 @@ impl Render for ElySkinManager {
                 .rounded(tokens.radius)
                 .overflow_hidden()
                 .child(self.viewer.clone())
+                .when(super::cubview::viewer_prefs().0, |this| {
+                    let entity = cx.entity();
+                    this.child(rotate_button(
+                        &tokens,
+                        self.motion_rotate,
+                        Rc::new(move |_window, cx| {
+                            entity.update(cx, |view, cx| view.toggle_motion_rotate(cx));
+                        }),
+                    ))
+                })
         } else {
             div()
                 .flex()

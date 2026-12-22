@@ -12,6 +12,7 @@ use gpui::{
 use super::cape_list::{self, CapeListProps, render_cape_list};
 use super::catalog::SkinCatalogModal;
 use super::cubview::{CubView, CubViewProps};
+use super::skin_preview::rotate_button;
 use super::texture::{self, SkinModel, Texture, TextureSource};
 use super::{
     Notice, NoticeKind, PendingTexture, model_locked_notice, model_selector, preview_cta,
@@ -42,6 +43,7 @@ pub struct CubicAuthSkinManager {
     selected_cape_id: Option<String>,
     cape_images: HashMap<String, Option<Arc<RenderImage>>>,
     viewer: Entity<CubView>,
+    motion_rotate: bool,
     catalog: Entity<SkinCatalogModal>,
     cape_catalog: Entity<SkinCatalogModal>,
     cape_scroll: ScrollHandle,
@@ -91,6 +93,7 @@ impl CubicAuthSkinManager {
             selected_cape_id: None,
             cape_images: HashMap::new(),
             viewer,
+            motion_rotate: true,
             catalog,
             cape_catalog,
             cape_scroll: ScrollHandle::new(),
@@ -126,6 +129,7 @@ impl CubicAuthSkinManager {
         self.original_cape_id = None;
         self.selected_cape_id = None;
         self.cape_images.clear();
+        self.motion_rotate = true;
         self.viewer.update(cx, |viewer, cx| viewer.clear(cx));
         self.catalog.update(cx, |modal, cx| modal.reset(cx));
         self.cape_catalog.update(cx, |modal, cx| modal.reset(cx));
@@ -371,10 +375,16 @@ impl CubicAuthSkinManager {
             animated,
             interactive: true,
             quality,
-            rotate: true,
+            rotate: self.motion_rotate,
         };
         let viewer = self.viewer.clone();
         viewer.update(cx, |viewer, cx| viewer.set_props(props, reload, cx));
+    }
+
+    fn toggle_motion_rotate(&mut self, cx: &mut Context<Self>) {
+        self.motion_rotate = !self.motion_rotate;
+        self.sync_viewer(false, cx);
+        cx.notify();
     }
 
     fn pick_file_dialog(
@@ -763,7 +773,19 @@ impl Render for CubicAuthSkinManager {
             .rounded(tokens.radius)
             .overflow_hidden();
         if has_preview {
-            preview = preview.child(self.viewer.clone());
+            preview =
+                preview
+                    .child(self.viewer.clone())
+                    .when(super::cubview::viewer_prefs().0, |this| {
+                        let entity = cx.entity();
+                        this.child(rotate_button(
+                            &tokens,
+                            self.motion_rotate,
+                            Rc::new(move |_window, cx| {
+                                entity.update(cx, |view, cx| view.toggle_motion_rotate(cx));
+                            }),
+                        ))
+                    });
             preview = preview.child(div().absolute().top(px(12.0)).right(px(12.0)).child(
                 model_selector(
                     &tokens,
