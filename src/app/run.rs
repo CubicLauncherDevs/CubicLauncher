@@ -45,11 +45,16 @@ fn tune_allocator() {}
 pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
     tune_allocator();
     crate::services::instances::migrate_legacy_home();
-    // Sin subscriber, todos los tracing::info! del proceso se descartan.
+    let crash_test = crate::services::crash_report::dev_crash_trigger();
+    // Sin subscriber, todos los tracing::info! del proceso se descartan. El anillo
+    // guarda las últimas líneas para el reporte si el proceso muere.
+    let ring = crate::services::crash_report::log_ring();
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
+        .with_writer(move || crate::services::crash_report::TeeWriter::new(ring.clone()))
         .init();
     let boot_settings = crate::services::instances::load_settings_document();
+    crate::services::crash_report::set_stage("settings");
     let boot_language = boot_settings
         .get("language")
         .and_then(serde_json::Value::as_str)
@@ -63,10 +68,15 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
         .get("theme")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("dark");
+    crate::services::crash_report::set_stage("theme");
+    if crash_test.as_deref() == Some("theme") {
+        panic!("cubic crash test: theme panic");
+    }
     let background_image = crate::services::theme::apply_theme(theme_id)
         .or_else(|| crate::services::theme::apply_theme("dark"))
         .flatten();
     let tokens = Tokens;
+    crate::services::crash_report::set_stage("gpui");
 
     application()
         .with_assets(Assets::new(static_dir))
@@ -123,6 +133,19 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                     ..Default::default()
                 },
                 move |window, cx| {
+                    crate::services::crash_report::set_stage("main-window");
+                    match crash_test.as_deref() {
+                        Some("after-gpui") => panic!("cubic crash test: after gpui panic"),
+                        Some("recovered") => {
+                            let _ = std::panic::catch_unwind(|| {
+                                panic!("cubic crash test: recovered panic")
+                            });
+                        }
+                        Some("worker") => {
+                            std::thread::spawn(|| panic!("cubic crash test: worker panic"));
+                        }
+                        _ => {}
+                    }
                     window.set_zoom_factor(interface_prefs.scale as f32 / 100.0);
                     tracing::info!(
                         "━━━━━━━━━━━━━━━━ CubicLauncher {} ━━━━━━━━━━━━━━━━",
@@ -137,6 +160,10 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                     );
                     match window.gpu_specs() {
                         Some(gpu) => {
+                            crate::services::crash_report::set_gpu_info(format!(
+                                "{} · driver {}",
+                                gpu.device_name, gpu.driver_name
+                            ));
                             tracing::info!(
                                 "  GPU: {} · driver {}",
                                 gpu.device_name,
@@ -1127,6 +1154,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         .detach();
                     }
                     view.update(cx, |app, cx| {
+                        crate::services::crash_report::set_stage("running");
                         app.refresh_active_user(cx);
                         app.check_for_updates(false, cx);
                         cx.observe_window_bounds(window, |_, _, cx| cx.notify())
@@ -1157,10 +1185,16 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                     view
                 },
             );
-            cx.spawn(async move |cx| {
+            cx.spawn(async move |_cx| {
                 if let Err(error) = open_window.await {
                     eprintln!("No se pudo abrir la ventana: {error:#}");
-                    cx.update(|cx| cx.quit());
+                    crate::services::crash_report::write_manual_incident(
+                        crate::services::crash_report::CrashKind::Gpu,
+                        format!("no se pudo abrir la ventana principal: {error:#}"),
+                    );
+                    // Salir con código != 0: un quit limpio haría que el supervisor
+                    // descartara el reporte recién escrito.
+                    std::process::exit(1);
                 }
             })
             .detach();

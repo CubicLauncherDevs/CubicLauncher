@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod crash_analysis;
+pub mod crash_report;
 pub mod curseforge;
 pub mod curseforge_modpack;
 pub mod discord_presence;

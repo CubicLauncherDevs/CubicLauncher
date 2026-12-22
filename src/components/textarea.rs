@@ -69,6 +69,7 @@ pub struct TextArea {
     resizing: bool,
     resize_start_y: Pixels,
     resize_start_height: f32,
+    read_only: bool,
     tokens: Tokens,
     on_change: Option<BoxRefCallback<str>>,
 }
@@ -99,6 +100,7 @@ impl TextArea {
             resizing: false,
             resize_start_y: px(0.0),
             resize_start_height: 60.0,
+            read_only: false,
             tokens,
             on_change: None,
         }
@@ -108,6 +110,11 @@ impl TextArea {
         let height = height.clamp(60.0, 400.0);
         self.height = height;
         self.resize_start_height = height;
+        self
+    }
+
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
         self
     }
 
@@ -403,6 +410,9 @@ impl EntityInputHandler for TextArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|range| self.range_from_utf16(range))
@@ -436,6 +446,9 @@ impl EntityInputHandler for TextArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|range| self.range_from_utf16(range))

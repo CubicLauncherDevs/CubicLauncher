@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
 
 use crate::callbacks::*;
@@ -20,6 +20,7 @@ pub enum ButtonVariant {
 pub struct Button {
     id: SharedString,
     label: SharedString,
+    icon: Option<SharedString>,
     variant: ButtonVariant,
     disabled: bool,
     full_width: bool,
@@ -31,11 +32,17 @@ impl Button {
         Self {
             id: id.into(),
             label: label.into(),
+            icon: None,
             variant: ButtonVariant::Secondary,
             disabled: false,
             full_width: false,
             on_click: None,
         }
+    }
+
+    pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.icon = Some(icon.into());
+        self
     }
 
     pub fn variant(mut self, variant: ButtonVariant) -> Self {
@@ -152,6 +159,10 @@ impl Button {
                 .hover(move |style| style.bg(hover).text_color(hover_text))
                 .when_some(self.on_click, |this, handler| this.on_click(handler))
         };
+
+        let button = button.when_some(self.icon.clone(), |this, icon| {
+            this.child(svg().path(icon.to_string()).size(px(14.0)).text_color(text))
+        });
 
         button.child(self.label).into_any_element()
     }

@@ -192,6 +192,34 @@ activarse al salir del juego.
 - [ ] Volver a una página reciente: reutilizar estados durante 30 segundos e iconos durante 5 minutos. Renombrar/reordenar/cambiar paquetes de recursos conserva resultados; cambiar dirección invalida el icono. Actualizar fuerza las consultas.
 - [ ] Escribir rápidamente en el buscador, cambiar de página y ocultar/cerrar la ventana: cancelar consultas antiguas sin respuestas tardías ni acumulación. Las cachés tienen un límite de 100 entradas y 512 KiB estimados de texto cada una, además de los recursos de hasta 51 filas activas; cerrar la pestaña libera ambos.
 
+### CrashHandler del launcher
+
+```bash
+cargo test -p cubiclauncher --lib services::crash_report
+# Disparadores solo en builds de desarrollo (en release se ignoran):
+CUBIC_CRASH_TEST=early cargo run --bin cubiclauncher
+CUBIC_CRASH_TEST=theme cargo run --bin cubiclauncher
+CUBIC_CRASH_TEST=after-gpui cargo run --bin cubiclauncher
+CUBIC_CRASH_TEST=worker cargo run --bin cubiclauncher
+CUBIC_CRASH_TEST=recovered cargo run --bin cubiclauncher
+CUBIC_CRASH_TEST=handler-fail cargo run --bin cubiclauncher -- --crash-handler
+```
+
+- [ ] `early`, `theme` y `after-gpui` abren el CrashHandler con el motivo y la etapa correctos, y dejan `crash-*.txt/.json` en `~/.cubic/crash-reports/launcher/` sin tokens ni rutas personales (buscar `token=`, correos y `$HOME`).
+- [ ] `recovered` (panic capturado) y `worker` (panic en un hilo secundario) **no** abren el CrashHandler en desarrollo y la app sigue funcionando; al cerrar normalmente no queda reporte accionable.
+- [ ] En release, un panic es fatal (`panic = "abort"`): el handler abre igual. Los disparadores `CUBIC_CRASH_TEST` no hacen nada en release.
+- [ ] Señales: `kill -SEGV <pid>` y `kill -9 <pid>` abren el handler con motivo de terminación nativa; `kill -TERM`/`-INT` no. Sin `DISPLAY` ni `WAYLAND_DISPLAY` el launcher no abre su ventana y aparece el CrashHandler o, si GPUI también falla ahí, el diálogo del sistema con la ruta del reporte.
+- [ ] `CUBIC_CRASH_TEST=handler-fail` con `--crash-handler` muestra el diálogo nativo básico y no entra en bucle ni abre una segunda ventana.
+- [ ] Tema corrupto: crear un tema de usuario inválido y seleccionarlo en ajustes; ante un crash la ventana usa el tema oscuro integrado, no el corrupto.
+- [ ] Con `~/.cubic/crash-reports/launcher` de solo lectura, el handler avisa que no pudo escribir el reporte pero copiar/guardar siguen funcionando.
+- [ ] Cierre normal de la ventana, «Ocultar al jugar» y la actualización (AppImage) no generan reportes ni abren el handler.
+- [ ] Con Minecraft abierto, matar el launcher (`kill -SEGV`): el juego sigue vivo; **Reiniciar CubicLauncher** abre una instancia nueva y cerrar el handler no mata el juego (la sesión de juego queda huérfana, limitación conocida).
+- [ ] Tres crashes seguidos al arrancar: el handler muestra el aviso de bucle; el supervisor nunca reinicia solo. Lanzar el handler dos veces para el mismo reporte no duplica la ventana.
+- [ ] Copiar error pega el `.txt` sanitizado completo. Guardar `.txt` y `.zip` escriben donde elige el diálogo; el zip contiene `crash.txt`, `incident.json` y `launcher-log.txt` sin datos de instancias ni credenciales.
+- [ ] **Reportar problema en GitHub** muestra la vista previa (título, cuerpo, aviso del .zip) antes de abrir; el formulario llega prellenado con título y secciones. Con un mensaje larguísimo el enlace se recorta y el cuerpo completo queda en el portapapeles. Si no hay navegador, copiar enlace y contenido funciona.
+- [ ] Un crash de Minecraft (exit code de Java, mods incompatibles) sigue apareciendo en la consola/diagnóstico de la instancia y **no** abre el CrashHandler.
+- [ ] En el AppImage y en Windows/macOS: el supervisor reejecuta el mismo binario sin errores de ruta (montaje AppImage, `.app`, instalador NSIS) y **Reiniciar** vuelve a abrir el launcher.
+
 ### Consola y errores de lanzamiento
 
 - [ ] Con "Abrir la consola al iniciar instancias" desactivado, lanzar sin el Java requerido: debe aparecer el modal de Java, sin iniciar el juego ni mostrar un error de crash.

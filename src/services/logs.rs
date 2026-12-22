@@ -171,6 +171,10 @@ pub fn sanitize_line(line: &str) -> String {
     redact_log_line(&strip_ansi(line)).into_owned()
 }
 
+pub fn sanitize_text(text: &str, username: Option<&str>) -> String {
+    redact_username(&redact_log_line(text), username).into_owned()
+}
+
 static USER_FILTER: LazyLock<Mutex<Option<(String, Regex)>>> = LazyLock::new(|| Mutex::new(None));
 
 fn redact_username<'a>(text: &'a str, username: Option<&str>) -> Cow<'a, str> {

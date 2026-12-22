@@ -242,6 +242,7 @@ pub struct CubicApp {
     modpack_update_error: Option<String>,
 }
 
+mod crash_handler;
 mod create;
 mod instance;
 mod instance_editor;
@@ -253,6 +254,7 @@ mod render;
 mod run;
 mod update;
 
+pub use crash_handler::run_crash_handler;
 pub use run::run;
 
 use instance_editor::InstanceEditorState;

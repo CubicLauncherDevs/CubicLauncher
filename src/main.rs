@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use cubiclauncher::{app, assets};
+use cubiclauncher::{app, assets, services::crash_report};
 
 fn assets_dir() -> PathBuf {
     if let Some(path) = std::env::var_os("CUBIC_ASSETS_DIR") {
@@ -31,6 +31,33 @@ fn assets_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets")
 }
 
+fn flag_value(args: &[String], flag: &str) -> Option<String> {
+    args.windows(2)
+        .find(|pair| pair[0] == flag)
+        .map(|pair| pair[1].clone())
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--crash-handler") {
+        let report = flag_value(&args, "--report").map(PathBuf::from);
+        let loop_count = flag_value(&args, "--loop-count")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        app::run_crash_handler(assets_dir(), assets::load_fonts, report, loop_count);
+        return;
+    }
+    let supervised = args.iter().any(|arg| arg == "--crash-supervised");
+    if supervised {
+        crash_report::install_panic_hook(true);
+    } else if let Some(code) = crash_report::run_supervisor() {
+        std::process::exit(code);
+    } else {
+        crash_report::install_panic_hook(false);
+    }
+    crash_report::write_session(None);
+    if crash_report::dev_crash_trigger().as_deref() == Some("early") {
+        panic!("cubic crash test: early panic");
+    }
     app::run(assets_dir(), assets::load_fonts);
 }

@@ -1,3 +1,4 @@
+pub mod crash_handler;
 pub mod create_instance;
 pub mod curseforge_panel;
 pub mod delete_instance;
