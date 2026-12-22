@@ -38,11 +38,11 @@ pub struct CatalogFilters {
     pub tags_all: bool,
 }
 
-/// Las capas empiezan por las de mayor resolución.
+/// Las capas empiezan por las mejor dibujadas; Mosaicary las puntúa.
 pub fn default_sort(kind: CatalogKind) -> &'static str {
     match kind {
         CatalogKind::Skins => "new",
-        CatalogKind::Capes => "hd",
+        CatalogKind::Capes => "quality",
     }
 }
 
@@ -454,7 +454,7 @@ mod tests {
         filters.query = " blue ".to_string();
         assert_eq!(
             catalog_url(&filters, 2),
-            "https://mosaicary.com/api/capes?source=found&sort=hd&per=24&page=2&q=blue"
+            "https://mosaicary.com/api/capes?source=found&sort=quality&per=24&page=2&q=blue"
         );
     }
 

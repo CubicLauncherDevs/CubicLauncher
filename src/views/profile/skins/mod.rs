@@ -1,3 +1,4 @@
+pub mod account_capes;
 pub mod cape_list;
 pub mod catalog;
 pub mod cubic_auth;

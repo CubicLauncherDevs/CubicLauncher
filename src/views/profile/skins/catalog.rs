@@ -5,10 +5,11 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement,
+    Anchor, AnyElement, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ParentElement, Pixels, Render,
-    RenderImage, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled,
-    StyledImage, Window, anchored, deferred, div, img, point, px,
+    RenderImage, ScrollDelta, ScrollEvent, SharedString, Size, Stateful,
+    StatefulInteractiveElement, Styled, StyledImage, Window, anchored, deferred, div, img, point,
+    px,
 };
 
 use super::cape_list;
@@ -123,7 +124,7 @@ impl SkinCatalogModal {
                         ],
                         CatalogKind::Capes => vec![
                             SelectOption::new(
-                                "hd",
+                                "quality",
                                 i18n::t("userMenu.skinCape.catalog.sortQuality"),
                             ),
                             SelectOption::new("new", i18n::t("userMenu.skinCape.catalog.sortNew")),
@@ -937,99 +938,19 @@ impl Render for SkinCatalogModal {
                 .skins
                 .iter()
                 .map(|skin| {
-                    let image = self
-                        .images
-                        .get(&skin.id)
-                        .and_then(|entry| entry.as_ref().cloned());
-                    let image_el: AnyElement = match image {
-                        Some(image) => img(image)
-                            .size_full()
-                            .object_fit(ObjectFit::Contain)
-                            .into_any_element(),
-                        None if self.images.contains_key(&skin.id) => div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size_full()
-                            .child(svg_icon(
-                                "icons/instance/image.svg",
-                                22.0,
-                                tokens.text_muted,
-                            ))
-                            .into_any_element(),
-                        None => div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size_full()
-                            .child(spinner(tokens.text_muted, 16.0))
-                            .into_any_element(),
-                    };
-                    let pick_skin = skin.clone();
-                    let page_url = skin.page.clone();
-                    let group = SharedString::from(format!("catalog-card-{}", skin.id));
-                    let mut pick = div()
-                        .id(SharedString::from(format!("catalog-pick-{}", skin.id)))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(2.0))
-                        .w_full()
-                        .min_w(px(0.0))
-                        .px(px(8.0))
-                        .pt(px(6.0))
-                        .pb(px(8.0))
-                        .text_color(tokens.text_primary)
-                        .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
-                                cx.stop_propagation();
-                                this.pick(pick_skin.clone(), window, cx);
-                            }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w_full()
-                                .max_w(px(160.0))
-                                .aspect_square()
-                                .child(image_el),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w(px(0.0))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_center()
-                                .text_size(px(10.08))
-                                .font(tokens.font(tokens.font_weight_medium))
-                                .text_color(tokens.text_primary)
-                                .child(skin.name.clone()),
-                        );
-                    if let Some(credit) = skin.credit.as_ref() {
-                        let label = if skin.worn {
+                    let note = skin.credit.as_ref().map(|credit| {
+                        if skin.worn {
                             format!("La usa {credit}")
                         } else {
                             credit.clone()
-                        };
-                        pick = pick.child(
-                            div()
-                                .w_full()
-                                .min_w(px(0.0))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_center()
-                                .text_size(px(9.1))
-                                .text_color(tokens.text_muted)
-                                .child(label),
-                        );
-                    }
+                        }
+                    });
+                    let entity = cx.entity();
+                    let picked = skin.clone();
+                    let on_pick: Callback = Rc::new(move |window, cx| {
+                        entity.update(cx, |view, cx| view.pick(picked.clone(), window, cx));
+                    });
+                    let page_url = skin.page.clone();
                     let page_button = div()
                         .id(SharedString::from(format!("catalog-page-{}", skin.id)))
                         .absolute()
@@ -1046,7 +967,7 @@ impl Render for SkinCatalogModal {
                         .text_color(tokens.text_primary)
                         .cursor_pointer()
                         .opacity(0.0)
-                        .group_hover(group.clone(), |style| style.opacity(1.0))
+                        .group_hover(card_group(&skin.id), |style| style.opacity(1.0))
                         .hover(|style| style.bg(tokens.surface_hover))
                         .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
                             cx.stop_propagation();
@@ -1057,21 +978,17 @@ impl Render for SkinCatalogModal {
                             12.0,
                             tokens.text_primary,
                         ));
-                    div()
-                        .id(group.clone())
-                        .group(group)
-                        .flex()
-                        .flex_col()
-                        .relative()
-                        .min_w(px(0.0))
-                        .bg(tokens.bg_card)
-                        .border_1()
-                        .border_color(tokens.border)
-                        .rounded(tokens.radius_sm)
-                        .hover(|style| style.border_color(tokens.accent))
-                        .child(pick)
-                        .child(page_button)
-                        .into_any_element()
+                    catalog_card(
+                        &tokens,
+                        &skin.id,
+                        self.images.get(&skin.id),
+                        &skin.name,
+                        note,
+                        false,
+                        on_pick,
+                    )
+                    .child(page_button)
+                    .into_any_element()
                 })
                 .collect();
             let grid = div()
@@ -1135,17 +1052,104 @@ impl Render for SkinCatalogModal {
         .placement(TooltipPlacement::Bottom)
         .render(&tokens, window, app);
         div()
-            .child(
-                deferred(
-                    anchored()
-                        .anchor(Anchor::TopLeft)
-                        .position(point(px(0.0), px(0.0)))
-                        .snap_to_window()
-                        .child(div().w(viewport.width).h(viewport.height).child(overlay)),
-                )
-                .with_priority(400),
-            )
+            .child(over_window(viewport, overlay))
             .child(tooltip)
             .into_any_element()
     }
+}
+
+fn card_group(id: &str) -> SharedString {
+    SharedString::from(format!("catalog-card-{id}"))
+}
+
+/// Tarjeta de los catálogos: imagen (`None` mientras carga, `Some(None)` si falló), nombre y nota.
+pub(super) fn catalog_card(
+    tokens: &Tokens,
+    id: &str,
+    image: Option<&Option<Arc<RenderImage>>>,
+    name: &str,
+    note: Option<String>,
+    selected: bool,
+    on_pick: Callback,
+) -> Stateful<Div> {
+    let picture: AnyElement = match image {
+        Some(Some(image)) => img(image.clone())
+            .size_full()
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+        Some(None) => svg_icon("icons/instance/image.svg", 22.0, tokens.text_muted),
+        None => spinner(tokens.text_muted, 16.0),
+    };
+    let line = |size: f32, color, text: String| {
+        div()
+            .w_full()
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_center()
+            .text_size(px(size))
+            .text_color(color)
+            .child(text)
+    };
+    let pick = div()
+        .id(SharedString::from(format!("catalog-pick-{id}")))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(2.0))
+        .w_full()
+        .min_w(px(0.0))
+        .px(px(8.0))
+        .pt(px(6.0))
+        .pb(px(8.0))
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+            cx.stop_propagation();
+            on_pick(window, cx);
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w_full()
+                .max_w(px(160.0))
+                .aspect_square()
+                .child(picture),
+        )
+        .child(
+            line(10.08, tokens.text_primary, name.to_string())
+                .font(tokens.font(tokens.font_weight_medium)),
+        )
+        .children(note.map(|note| line(9.1, tokens.text_muted, note)));
+    div()
+        .id(card_group(id))
+        .group(card_group(id))
+        .flex()
+        .flex_col()
+        .relative()
+        .min_w(px(0.0))
+        .bg(tokens.bg_card)
+        .border_1()
+        .border_color(if selected {
+            tokens.accent
+        } else {
+            tokens.border
+        })
+        .rounded(tokens.radius_sm)
+        .hover(|style| style.border_color(tokens.accent))
+        .child(pick)
+}
+
+/// Coloca un modal por encima de toda la ventana, fuera del panel que lo abre.
+pub(super) fn over_window(viewport: Size<Pixels>, overlay: impl IntoElement) -> impl IntoElement {
+    deferred(
+        anchored()
+            .anchor(Anchor::TopLeft)
+            .position(point(px(0.0), px(0.0)))
+            .snap_to_window()
+            .child(div().w(viewport.width).h(viewport.height).child(overlay)),
+    )
+    .with_priority(400)
 }
