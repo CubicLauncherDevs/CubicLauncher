@@ -36,6 +36,10 @@ pub struct CatalogFilters {
     pub eyes: bool,
     pub tags: Vec<String>,
     pub tags_all: bool,
+    /// Las capas con el mismo dibujo en otros colores van en una sola tarjeta.
+    pub grouped: bool,
+    /// Muestra solo las capas de esa tarjeta.
+    pub design: Option<String>,
 }
 
 /// Las capas empiezan por las mejor dibujadas; Mosaicary las puntúa.
@@ -58,6 +62,8 @@ impl CatalogFilters {
             eyes: false,
             tags: Vec::new(),
             tags_all: false,
+            grouped: kind == CatalogKind::Capes,
+            design: None,
         }
     }
 }
@@ -79,6 +85,8 @@ pub struct CatalogSkin {
     pub page: String,
     pub credit: Option<String>,
     pub worn: bool,
+    /// Cuántas capas junta la tarjeta, contando la suya.
+    pub variants: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,6 +159,11 @@ fn capes_url(filters: &CatalogFilters, page: u32) -> String {
         pairs.append_pair("sort", &filters.sort);
         pairs.append_pair("per", &CATALOG_PAGE_SIZE.to_string());
         pairs.append_pair("page", &page.max(1).to_string());
+        if let Some(design) = &filters.design {
+            pairs.append_pair("design", design);
+        } else if filters.grouped {
+            pairs.append_pair("grouped", "1");
+        }
         let words: String = filters.query.trim().chars().take(64).collect();
         if !words.is_empty() {
             pairs.append_pair("q", &words);
@@ -316,6 +329,7 @@ pub fn parse_catalog_page(data: &Value) -> CatalogPage {
             page,
             credit,
             worn,
+            variants: 1,
         });
     }
     page_of(data, skins)
@@ -360,6 +374,7 @@ pub fn parse_cape_page(data: &Value) -> CatalogPage {
             live: None,
             page,
             credit,
+            variants: number_of(one.get("variants")).map_or(1, |count| count.max(1.0) as u32),
         });
     }
     page_of(data, capes)
@@ -454,7 +469,13 @@ mod tests {
         filters.query = " blue ".to_string();
         assert_eq!(
             catalog_url(&filters, 2),
-            "https://mosaicary.com/api/capes?source=found&sort=quality&per=24&page=2&q=blue"
+            "https://mosaicary.com/api/capes?source=found&sort=quality&per=24&page=2&grouped=1&q=blue"
+        );
+        filters.query.clear();
+        filters.design = Some("CapeRedDisc1".to_string());
+        assert_eq!(
+            catalog_url(&filters, 1),
+            "https://mosaicary.com/api/capes?source=found&sort=quality&per=24&page=1&design=CapeRedDisc1"
         );
     }
 

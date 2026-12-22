@@ -40,6 +40,9 @@ pub struct SkinCatalogModal {
     eyes_select: Entity<Select>,
     category_select: Entity<Select>,
     source_select: Entity<Select>,
+    grouped_select: Entity<Select>,
+    /// Las capas de la tarjeta abierta, encima de esta lista para no perder el lugar.
+    group: Option<Entity<SkinCatalogModal>>,
     per_row_select: Entity<Select>,
     per_row: usize,
     tag_picker: Entity<TagPicker>,
@@ -211,6 +214,30 @@ impl SkinCatalogModal {
                 })
             })
         };
+        let grouped_select = {
+            let weak = weak.clone();
+            cx.new(|cx| {
+                Select::new(
+                    cx,
+                    tokens,
+                    "catalog-grouped",
+                    "grouped",
+                    vec![
+                        SelectOption::new(
+                            "grouped",
+                            i18n::t("userMenu.skinCape.catalog.groupedYes"),
+                        ),
+                        SelectOption::new("all", i18n::t("userMenu.skinCape.catalog.groupedNo")),
+                    ],
+                )
+                .compact(true)
+                .on_change(move |value, _window, cx| {
+                    let grouped = value == "grouped";
+                    weak.update(cx, |view, cx| view.set_grouped(grouped, cx))
+                        .ok();
+                })
+            })
+        };
         let per_row_select = {
             let weak = weak.clone();
             cx.new(|cx| {
@@ -268,6 +295,8 @@ impl SkinCatalogModal {
             eyes_select,
             category_select,
             source_select,
+            grouped_select,
+            group: None,
             per_row_select,
             per_row: 4,
             tag_picker,
@@ -313,6 +342,7 @@ impl SkinCatalogModal {
             }
         } else {
             self.open = false;
+            self.group = None;
             self.clear_images();
             self.searching = false;
             self.loading_more = false;
@@ -325,6 +355,7 @@ impl SkinCatalogModal {
         self.typing_generation = self.typing_generation.wrapping_add(1);
         self.reset_epoch = self.reset_epoch.wrapping_add(1);
         self.open = false;
+        self.group = None;
         self.filters = CatalogFilters::new(self.filters.kind);
         self.skins.clear();
         self.page = 0;
@@ -350,6 +381,8 @@ impl SkinCatalogModal {
             .update(cx, |select, cx| select.set_value("any", cx));
         self.source_select
             .update(cx, |select, cx| select.set_value("found", cx));
+        self.grouped_select
+            .update(cx, |select, cx| select.set_value("grouped", cx));
         self.per_row_select
             .update(cx, |select, cx| select.set_value("4", cx));
         self.tag_picker.update(cx, |picker, cx| picker.clear(cx));
@@ -433,6 +466,37 @@ impl SkinCatalogModal {
         }
         self.filters.source = value;
         self.search(cx);
+    }
+
+    fn set_grouped(&mut self, grouped: bool, cx: &mut Context<Self>) {
+        if self.filters.grouped == grouped {
+            return;
+        }
+        self.filters.grouped = grouped;
+        self.search(cx);
+    }
+
+    fn open_group(&mut self, card: &CatalogSkin, cx: &mut Context<Self>) {
+        let tokens = self.tokens;
+        let weak = cx.weak_entity();
+        let filters = CatalogFilters {
+            design: Some(card.id.clone()),
+            query: String::new(),
+            ..self.filters.clone()
+        };
+        let per_row = self.per_row;
+        let group = cx.new(|cx| {
+            let mut group = SkinCatalogModal::new(cx, tokens, filters.kind);
+            group.filters = filters;
+            group.per_row = per_row;
+            group.set_on_pick(Rc::new(move |cape, window, cx| {
+                weak.update(cx, |view, cx| view.pick(cape, window, cx)).ok();
+            }));
+            group.set_open(true, cx);
+            group
+        });
+        self.group = Some(group);
+        cx.notify();
     }
 
     fn set_per_row(&mut self, value: String, cx: &mut Context<Self>) {
@@ -673,7 +737,11 @@ impl Render for SkinCatalogModal {
         let viewport = window.viewport_size();
         let weak_close = cx.weak_entity();
         let modal = Modal::new("skin-catalog-modal")
-            .title(text("title", "capesTitle"))
+            .title(if self.filters.design.is_some() {
+                i18n::t("userMenu.skinCape.catalog.groupTitle")
+            } else {
+                text("title", "capesTitle")
+            })
             .width(PixelsOrPercent::Pixels(px(760.0)))
             .scroll_body(true)
             .on_body_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
@@ -848,6 +916,13 @@ impl Render for SkinCatalogModal {
             .min_w(px(0.0))
             .child(filter_label(&i18n::t("userMenu.skinCape.catalog.source")))
             .child(self.source_select.clone());
+        let grouped_group = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .min_w(px(0.0))
+            .child(filter_label(&i18n::t("userMenu.skinCape.catalog.grouped")))
+            .child(self.grouped_select.clone());
         let filter_bar = div()
             .grid()
             .grid_cols(4)
@@ -864,6 +939,7 @@ impl Render for SkinCatalogModal {
                     .child(category_group)
                     .child(tags_group)
             })
+            .when(capes, |this| this.child(grouped_group))
             .child(per_row_group);
 
         let has_more = self.page < self.pages;
@@ -875,8 +951,9 @@ impl Render for SkinCatalogModal {
             .gap(px(12.0))
             .w_full()
             .min_w(px(0.0))
-            .child(credit)
-            .child(filter_bar);
+            .when(self.filters.design.is_none(), |this| {
+                this.child(credit).child(filter_bar)
+            });
 
         if self.searching && self.skins.is_empty() {
             body = body.child(
@@ -938,17 +1015,32 @@ impl Render for SkinCatalogModal {
                 .skins
                 .iter()
                 .map(|skin| {
-                    let note = skin.credit.as_ref().map(|credit| {
+                    let group = skin.variants > 1;
+                    let note = skin.credit.as_ref().filter(|_| !group).map(|credit| {
                         if skin.worn {
                             format!("La usa {credit}")
                         } else {
                             credit.clone()
                         }
                     });
+                    let note = if group {
+                        Some(
+                            i18n::t("userMenu.skinCape.catalog.variants")
+                                .replace("{count}", &skin.variants.to_string()),
+                        )
+                    } else {
+                        note
+                    };
                     let entity = cx.entity();
                     let picked = skin.clone();
                     let on_pick: Callback = Rc::new(move |window, cx| {
-                        entity.update(cx, |view, cx| view.pick(picked.clone(), window, cx));
+                        entity.update(cx, |view, cx| {
+                            if group {
+                                view.open_group(&picked, cx);
+                            } else {
+                                view.pick(picked.clone(), window, cx);
+                            }
+                        });
                     });
                     let page_url = skin.page.clone();
                     let page_button = div()
@@ -988,6 +1080,9 @@ impl Render for SkinCatalogModal {
                         on_pick,
                     )
                     .child(page_button)
+                    .when(group, |this| {
+                        this.child(group_badge(&tokens, skin.variants))
+                    })
                     .into_any_element()
                 })
                 .collect();
@@ -1054,6 +1149,7 @@ impl Render for SkinCatalogModal {
         div()
             .child(over_window(viewport, overlay))
             .child(tooltip)
+            .children(self.group.clone())
             .into_any_element()
     }
 }
@@ -1140,6 +1236,27 @@ pub(super) fn catalog_card(
         .rounded(tokens.radius_sm)
         .hover(|style| style.border_color(tokens.accent))
         .child(pick)
+}
+
+fn group_badge(tokens: &Tokens, count: u32) -> Div {
+    div()
+        .absolute()
+        .top(px(6.0))
+        .left(px(6.0))
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .h(px(22.0))
+        .px(px(6.0))
+        .bg(tokens.bg_overlay)
+        .border_1()
+        .border_color(tokens.border)
+        .rounded(tokens.radius_sm)
+        .text_size(px(9.1))
+        .font(tokens.font(tokens.font_weight_bold))
+        .text_color(tokens.text_primary)
+        .child(svg_icon("icons/ui/layers.svg", 12.0, tokens.text_primary))
+        .child(count.to_string())
 }
 
 /// Coloca un modal por encima de toda la ventana, fuera del panel que lo abre.

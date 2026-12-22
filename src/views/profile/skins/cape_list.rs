@@ -73,15 +73,14 @@ pub fn render_cape_list(
     if capes.is_empty() {
         return div().into_any_element();
     }
-    let mut scroll = div()
-        .id("cape-strip-scroll")
+    // En filas: una tira con desplazamiento lateral esconde las últimas y no se mueve con la rueda.
+    let mut rows = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(10.0))
         .min_w(px(0.0))
-        .flex_1()
-        .overflow_x_scroll()
-        .pb(px(4.0));
+        .flex_1();
     for (index, cape) in capes.iter().enumerate() {
         let selected = selected_cape_id == Some(cape.id.as_str());
         let active = active_cape_id == Some(cape.id.as_str());
@@ -204,7 +203,7 @@ pub fn render_cape_list(
                     handler(Some(cape_id.clone()), window, cx);
                 })
         };
-        scroll = scroll.child(button);
+        rows = rows.child(button);
     }
     let selected_none = selected_cape_id.is_none();
     let active_none = active_cape_id.is_none();
@@ -269,11 +268,11 @@ pub fn render_cape_list(
                 handler(None, window, cx);
             })
     };
-    scroll = scroll.child(unequip);
+    rows = rows.child(unequip);
     div()
         .id("cape-strip")
         .flex()
-        .items_center()
+        .items_start()
         .gap(px(12.0))
         .w_full()
         .min_w(px(0.0))
@@ -287,6 +286,6 @@ pub fn render_cape_list(
                 .whitespace_nowrap()
                 .child(crate::services::i18n::t("userMenu.skinCape.capes").to_uppercase()),
         )
-        .child(scroll)
+        .child(rows)
         .into_any_element()
 }
