@@ -5,10 +5,11 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Render, RenderImage, StatefulInteractiveElement, Styled, Window, div, px,
+    ParentElement, Render, RenderImage, ScrollHandle, StatefulInteractiveElement, Styled, Window,
+    div, px,
 };
 
-use super::cape_list::{self, CapeActions, render_cape_list};
+use super::cape_list::{self, CapeListProps, render_cape_list};
 use super::catalog::SkinCatalogModal;
 use super::cubview::{CubView, CubViewProps};
 use super::texture::{self, SkinModel, Texture, TextureSource};
@@ -43,6 +44,7 @@ pub struct CubicAuthSkinManager {
     viewer: Entity<CubView>,
     catalog: Entity<SkinCatalogModal>,
     cape_catalog: Entity<SkinCatalogModal>,
+    cape_scroll: ScrollHandle,
     generation: u64,
     profile_generation: u64,
     pending_generation: u64,
@@ -91,6 +93,7 @@ impl CubicAuthSkinManager {
             viewer,
             catalog,
             cape_catalog,
+            cape_scroll: ScrollHandle::new(),
             generation: 0,
             profile_generation: 0,
             pending_generation: 0,
@@ -228,6 +231,13 @@ impl CubicAuthSkinManager {
                     Ok((loaded, images)) => {
                         view.capes = loaded.capes;
                         view.original_cape_id = loaded.selected.clone();
+                        if let Some(index) = view
+                            .capes
+                            .iter()
+                            .position(|cape| Some(&cape.id) == loaded.selected.as_ref())
+                        {
+                            view.cape_scroll.scroll_to_item(index);
+                        }
                         view.selected_cape_id = loaded.selected;
                         view.cape_images = images.into_iter().collect();
                         view.sync_viewer(false, cx);
@@ -561,7 +571,7 @@ impl CubicAuthSkinManager {
 }
 
 impl CubicAuthSkinManager {
-    fn render_capes(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_capes(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens;
         let entity_select = cx.entity();
         let entity_delete = cx.entity();
@@ -575,12 +585,13 @@ impl CubicAuthSkinManager {
             .min_w(px(0.0))
             .child(render_cape_list(
                 &tokens,
-                &self.capes,
-                self.selected_cape_id.as_deref(),
-                self.original_cape_id.as_deref(),
-                self.processing,
-                &self.cape_images,
-                CapeActions {
+                CapeListProps {
+                    capes: &self.capes,
+                    selected_cape_id: self.selected_cape_id.as_deref(),
+                    active_cape_id: self.original_cape_id.as_deref(),
+                    processing: self.processing,
+                    images: &self.cape_images,
+                    scroll: &self.cape_scroll,
                     on_select: Rc::new(move |cape_id, _window, cx| {
                         entity_select.update(cx, |view, cx| view.select_cape(cape_id, cx));
                     }),
@@ -588,6 +599,7 @@ impl CubicAuthSkinManager {
                         entity_delete.update(cx, |view, cx| view.delete_cape(cape_id, cx));
                     })),
                 },
+                window,
             ))
             .child(
                 div()
@@ -636,7 +648,7 @@ fn detect_profile_model(profile: &YggdrasilSkinProfile) -> Option<SkinModel> {
 }
 
 impl Render for CubicAuthSkinManager {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens;
         let loading = self.loading;
         let error = self.error;
@@ -843,7 +855,7 @@ impl Render for CubicAuthSkinManager {
         if classic_locked {
             root = root.child(model_locked_notice(&tokens));
         }
-        root = root.child(self.render_capes(cx));
+        root = root.child(self.render_capes(window, cx));
         root = root
             .child(
                 div()

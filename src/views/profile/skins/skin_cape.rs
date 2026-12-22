@@ -6,11 +6,11 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, AppContext, Context, DragMoveEvent, Entity, ExternalPaths, FileDropEvent,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Render,
-    RenderImage, StatefulInteractiveElement, Styled, Window, div, px,
+    RenderImage, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use super::account_capes::{AccountCapesProps, render_account_capes};
-use super::cape_list::{self, CapeActions, render_cape_list};
+use super::cape_list::{self, CapeListProps, render_cape_list};
 use super::catalog::SkinCatalogModal;
 use super::cubview::{CubView, CubViewProps};
 use super::skin_preview::{SkinPreviewProps, render_skin_preview};
@@ -50,6 +50,7 @@ pub struct SkinCapeManager {
     pending_generation: u64,
     detection_generation: u64,
     cape_images_epoch: u64,
+    cape_scroll: ScrollHandle,
     account_capes_open: bool,
     account_capes_loading: bool,
     account_capes_epoch: u64,
@@ -93,6 +94,7 @@ impl SkinCapeManager {
             pending_generation: 0,
             detection_generation: 0,
             cape_images_epoch: 0,
+            cape_scroll: ScrollHandle::new(),
             account_capes_open: false,
             account_capes_loading: false,
             account_capes_epoch: 0,
@@ -990,15 +992,17 @@ impl Render for SkinCapeManager {
             if !profile.capes.is_empty() {
                 root = root.child(render_cape_list(
                     &tokens,
-                    &profile.capes,
-                    selected_cape_id.as_deref(),
-                    self.original_cape_id.as_deref(),
-                    processing,
-                    &cape_images,
-                    CapeActions {
+                    CapeListProps {
+                        capes: &profile.capes,
+                        selected_cape_id: selected_cape_id.as_deref(),
+                        active_cape_id: self.original_cape_id.as_deref(),
+                        processing,
+                        images: &cape_images,
+                        scroll: &self.cape_scroll,
                         on_select: cape_handler,
                         on_delete: None,
                     },
+                    window,
                 ));
             }
             root = root.child(div().flex().child(preview_cta(
