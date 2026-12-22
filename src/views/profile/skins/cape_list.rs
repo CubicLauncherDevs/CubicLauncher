@@ -7,12 +7,17 @@ use gpui::{
     RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage, div, img, px,
 };
 
+use super::svg_icon;
 use crate::callbacks::*;
 use crate::services::profile::ProfileCape;
 use crate::theme::Tokens;
 
 pub async fn fetch_cape_thumb(url: &str) -> Option<Arc<RenderImage>> {
     let image = crate::services::modpack_icons::fetch_image(url).await?;
+    cape_thumb(image)
+}
+
+pub fn cape_thumb(image: Arc<RenderImage>) -> Option<Arc<RenderImage>> {
     let size = image.size(0);
     let width = size.width.0.max(0) as usize;
     let height = size.height.0.max(0) as usize;
@@ -29,8 +34,8 @@ pub async fn fetch_cape_thumb(url: &str) -> Option<Arc<RenderImage>> {
     if crop_x + crop_w > width as f32 || crop_y + crop_h > height as f32 {
         return Some(image);
     }
-    let out_width = 50usize;
-    let out_height = 80usize;
+    let out_width = 100usize;
+    let out_height = 160usize;
     let mut out = vec![0u8; out_width * out_height * 4];
     for y in 0..out_height {
         let src_y = (crop_y + (y as f32 + 0.5) / out_height as f32 * crop_h).floor() as usize;
@@ -47,6 +52,11 @@ pub async fn fetch_cape_thumb(url: &str) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
 
+pub struct CapeActions {
+    pub on_select: Callback1<Option<String>>,
+    pub on_delete: Option<Callback1<String>>,
+}
+
 pub fn render_cape_list(
     tokens: &Tokens,
     capes: &[ProfileCape],
@@ -54,8 +64,12 @@ pub fn render_cape_list(
     active_cape_id: Option<&str>,
     processing: bool,
     images: &HashMap<String, Option<Arc<RenderImage>>>,
-    on_select: Callback1<Option<String>>,
+    actions: CapeActions,
 ) -> AnyElement {
+    let CapeActions {
+        on_select,
+        on_delete,
+    } = actions;
     if capes.is_empty() {
         return div().into_any_element();
     }
@@ -105,6 +119,7 @@ pub fn render_cape_list(
             .child(thumb_el);
         let mut button = div()
             .id(SharedString::from(format!("cape-btn-{index}")))
+            .group("cape-btn")
             .relative()
             .flex_shrink_0()
             .w(px(56.0))
@@ -141,6 +156,34 @@ pub fn render_cape_list(
                     .bg(tokens.accent)
                     .border_1()
                     .border_color(tokens.bg_input),
+            );
+        }
+        if let Some(handler) = on_delete.clone().filter(|_| !processing) {
+            let cape_id = cape.id.clone();
+            button = button.child(
+                div()
+                    .id(SharedString::from(format!("cape-delete-{index}")))
+                    .absolute()
+                    .top(px(4.0))
+                    .right(px(4.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(20.0))
+                    .rounded(tokens.radius_sm)
+                    .bg(tokens.bg_card)
+                    .border_1()
+                    .border_color(tokens.border)
+                    .opacity(0.75)
+                    .cursor_pointer()
+                    .group_hover("cape-btn", |style| style.opacity(1.0))
+                    .hover(|style| style.border_color(tokens.error))
+                    .aria_label(crate::services::i18n::t("userMenu.skinCape.deleteCape"))
+                    .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                        cx.stop_propagation();
+                        handler(cape_id.clone(), window, cx);
+                    })
+                    .child(svg_icon("icons/ui/trash.svg", 12.0, tokens.error)),
             );
         }
         let label = if cape.alias.is_empty() {

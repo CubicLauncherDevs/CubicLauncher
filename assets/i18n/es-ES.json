@@ -249,7 +249,8 @@
 	"filePicker": {
 		"image": "Imagen",
 		"instanceZip": "Instancia ZIP",
-		"minecraftSkin": "Skin de Minecraft"
+		"minecraftSkin": "Skin de Minecraft",
+		"minecraftCape": "Capa de Minecraft"
 	},
 	"markdown": {
 		"imageError": "No se pudo cargar la imagen",
@@ -777,6 +778,7 @@
 			"none": "Ninguna",
 			"skinUpdated": "Skin actualizada",
 			"skinUpdatedDesc": "La skin se aplicó correctamente a tu cuenta.",
+			"deleteCape": "Eliminar capa",
 			"capeUpdated": "Capa actualizada",
 			"capeUpdatedDesc": "La capa se aplicó correctamente a tu cuenta.",
 			"saveChanges": "Guardar cambios",
@@ -821,6 +823,7 @@
 				"sortNew": "Nuevas",
 				"sortPopular": "Populares",
 				"sortDownloads": "Descargas",
+				"sortQuality": "Mejor calidad",
 				"eyes": "Ojos",
 				"eyesAny": "Todos",
 				"eyesAlive": "Vivos",
@@ -832,7 +835,14 @@
 					"boys": "Chicos",
 					"characters": "Personajes",
 					"creatures": "Criaturas"
-				}
+				},
+				"capesTitle": "Catálogo de capas",
+				"capesBy": "Capas de Mosaicary:",
+				"capesEmpty": "No hay capas que coincidan.",
+				"capesMoreFailed": "No se pudieron cargar más capas.",
+				"source": "Origen",
+				"sourceFound": "De jugadores",
+				"sourcePublished": "Publicadas"
 			},
 			"imageEmpty": "La imagen está vacía",
 			"imageTooLarge": "La imagen es demasiado grande",
@@ -843,7 +853,11 @@
 			"fileNotExists": "El archivo '{name}' no existe",
 			"fileNotImage": "El archivo '{name}' no es una imagen",
 			"fileReadError": "Error leyendo archivo: {error}",
-			"textureUnreadable": "No se pudo leer la textura"
+			"textureUnreadable": "No se pudo leer la textura",
+			"uploadCape": "Subir capa (.png)",
+			"capeSize": "La capa debe medir 64×32 o un múltiplo, hasta 1024×512",
+			"capeTooLarge": "La capa supera el límite de 1 MiB",
+			"capeNotFromCatalog": "La capa del catálogo no es válida"
 		},
 		"authModal": {
 			"title": "Inicio de Sesión Microsoft",

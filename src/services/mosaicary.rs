@@ -16,8 +16,19 @@ const KEPT_MS: Duration = Duration::from_secs(5 * 60);
 const KEPT_MOST: usize = 8;
 const USER_AGENT: &str = "CubicLauncher/27.0.1";
 
+// El visor y CubicAuth no admiten capas más anchas.
+const CAPE_MAX_WIDTH: f64 = 1024.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CatalogKind {
+    Skins,
+    Capes,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogFilters {
+    pub kind: CatalogKind,
+    pub source: String,
     pub query: String,
     pub arms: String,
     pub category: String,
@@ -27,13 +38,23 @@ pub struct CatalogFilters {
     pub tags_all: bool,
 }
 
-impl Default for CatalogFilters {
-    fn default() -> Self {
+/// Las capas empiezan por las de mayor resolución.
+pub fn default_sort(kind: CatalogKind) -> &'static str {
+    match kind {
+        CatalogKind::Skins => "new",
+        CatalogKind::Capes => "hd",
+    }
+}
+
+impl CatalogFilters {
+    pub fn new(kind: CatalogKind) -> Self {
         Self {
+            kind,
+            source: "found".to_string(),
             query: String::new(),
             arms: "any".to_string(),
             category: "any".to_string(),
-            sort: "new".to_string(),
+            sort: default_sort(kind).to_string(),
             eyes: false,
             tags: Vec::new(),
             tags_all: false,
@@ -121,7 +142,27 @@ pub fn catalog_view_url(png: &str) -> String {
     url.to_string()
 }
 
+fn capes_url(filters: &CatalogFilters, page: u32) -> String {
+    let mut url = url::Url::parse(&format!("{MOSAICARY_SITE}/api/capes"))
+        .expect("la URL base de Mosaicary es válida");
+    {
+        let mut pairs = url.query_pairs_mut();
+        pairs.append_pair("source", &filters.source);
+        pairs.append_pair("sort", &filters.sort);
+        pairs.append_pair("per", &CATALOG_PAGE_SIZE.to_string());
+        pairs.append_pair("page", &page.max(1).to_string());
+        let words: String = filters.query.trim().chars().take(64).collect();
+        if !words.is_empty() {
+            pairs.append_pair("q", &words);
+        }
+    }
+    url.to_string()
+}
+
 pub fn catalog_url(filters: &CatalogFilters, page: u32) -> String {
+    if filters.kind == CatalogKind::Capes {
+        return capes_url(filters, page);
+    }
     let mut url = url::Url::parse(&format!("{MOSAICARY_SITE}/api/skins"))
         .expect("la URL base de Mosaicary es válida");
     {
@@ -277,6 +318,54 @@ pub fn parse_catalog_page(data: &Value) -> CatalogPage {
             worn,
         });
     }
+    page_of(data, skins)
+}
+
+pub fn parse_cape_page(data: &Value) -> CatalogPage {
+    let list = data
+        .get("capes")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut capes = Vec::new();
+    for one in list {
+        let text = |key: &str| {
+            one.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_string)
+        };
+        if number_of(one.get("width")).is_none_or(|width| width > CAPE_MAX_WIDTH) {
+            continue;
+        }
+        let (Some(id), Some(png), Some(picture), Some(page)) = (
+            text("id"),
+            from_mosaicary(one.get("png")),
+            from_mosaicary(one.get("picture")),
+            from_mosaicary(one.get("page")),
+        ) else {
+            continue;
+        };
+        let name = text("name").unwrap_or_else(|| id.clone());
+        // Una capa encontrada suele llamarse como el jugador que la lleva.
+        let credit = text("by").filter(|by| *by != name);
+        capes.push(CatalogSkin {
+            id,
+            worn: credit.is_some() && text("source").as_deref() == Some("found"),
+            name,
+            model: String::new(),
+            png,
+            picture,
+            live: None,
+            page,
+            credit,
+        });
+    }
+    page_of(data, capes)
+}
+
+fn page_of(data: &Value, skins: Vec<CatalogSkin>) -> CatalogPage {
     let page_number = number_of(data.get("page"))
         .filter(|number| *number >= 1.0)
         .map(|number| number.floor() as u32)
@@ -349,5 +438,47 @@ pub async fn fetch_page(filters: &CatalogFilters, page: u32) -> Result<CatalogPa
         .json()
         .await
         .map_err(|error| format!("Mosaicary: respuesta inválida: {error}"))?;
-    Ok(parse_catalog_page(&data))
+    Ok(match filters.kind {
+        CatalogKind::Skins => parse_catalog_page(&data),
+        CatalogKind::Capes => parse_cape_page(&data),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pide_las_capas_a_su_ruta() {
+        let mut filters = CatalogFilters::new(CatalogKind::Capes);
+        filters.query = " blue ".to_string();
+        assert_eq!(
+            catalog_url(&filters, 2),
+            "https://mosaicary.com/api/capes?source=found&sort=hd&per=24&page=2&q=blue"
+        );
+    }
+
+    #[test]
+    fn descarta_capas_ajenas_o_demasiado_anchas() {
+        let cape = |id: &str, width: u32, host: &str| {
+            serde_json::json!({
+                "id": id, "name": "Qcf2", "by": "Qcf2", "source": "found", "width": width,
+                "png": format!("{host}/api/capes/{id}.png"),
+                "picture": format!("{host}/api/capes/{id}.png?for=view"),
+                "page": format!("{host}/models/{id}"),
+            })
+        };
+        let page = parse_cape_page(&serde_json::json!({
+            "page": 1, "pages": 3,
+            "capes": [
+                cape("a", 64, MOSAICARY_SITE),
+                cape("b", 2048, MOSAICARY_SITE),
+                cape("c", 64, "https://example.com"),
+            ],
+        }));
+        assert_eq!(page.pages, 3);
+        assert_eq!(page.skins.len(), 1);
+        assert_eq!(page.skins[0].id, "a");
+        assert_eq!(page.skins[0].credit, None);
+    }
 }

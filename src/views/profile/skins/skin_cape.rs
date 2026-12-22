@@ -9,17 +9,17 @@ use gpui::{
     RenderImage, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use super::cape_list::{self, render_cape_list};
+use super::cape_list::{self, CapeActions, render_cape_list};
 use super::catalog::SkinCatalogModal;
 use super::cubview::{CubView, CubViewProps};
 use super::skin_preview::{SkinPreviewProps, render_skin_preview};
 use super::texture::{self, SkinModel, TextureSource};
 use super::{
-    Notice, NoticeKind, PendingSkin, model_locked_notice, model_selector, preview_cta,
+    Notice, NoticeKind, PendingTexture, model_locked_notice, model_selector, preview_cta,
     render_notice, round_icon_button, spinner, svg_icon,
 };
 use crate::callbacks::*;
-use crate::services::mosaicary::{self, CatalogSkin};
+use crate::services::mosaicary::{self, CatalogKind, CatalogSkin};
 use crate::services::profile::{self, MinecraftProfile, ProfileSkin};
 use crate::services::tasks;
 use crate::theme::Tokens;
@@ -37,7 +37,7 @@ pub struct SkinCapeManager {
     pending_detected_model: Option<SkinModel>,
     original_cape_id: Option<String>,
     selected_cape_id: Option<String>,
-    pending_skin: Option<PendingSkin>,
+    pending_skin: Option<PendingTexture>,
     motion_rotate: bool,
     cape_images: HashMap<String, Option<Arc<RenderImage>>>,
     dragging_png: bool,
@@ -54,7 +54,7 @@ pub struct SkinCapeManager {
 impl SkinCapeManager {
     pub fn new(cx: &mut Context<Self>, tokens: Tokens, uuid: String) -> Self {
         let viewer = cx.new(|cx| CubView::new(cx, tokens));
-        let catalog = cx.new(|cx| SkinCatalogModal::new(cx, tokens));
+        let catalog = cx.new(|cx| SkinCatalogModal::new(cx, tokens, CatalogKind::Skins));
         {
             let weak = cx.weak_entity();
             catalog.update(cx, |modal, _cx| {
@@ -429,7 +429,7 @@ impl SkinCapeManager {
                             view.skin_model = model;
                         }
                         view.pending_detected_model = detected;
-                        view.pending_skin = Some(PendingSkin {
+                        view.pending_skin = Some(PendingTexture {
                             file_path: Some(path.clone()),
                             source_url: None,
                             preview: TextureSource::File(path),
@@ -490,7 +490,7 @@ impl SkinCapeManager {
                     SkinModel::from_model(&catalog_model)
                 };
                 view.pending_detected_model = detected;
-                view.pending_skin = Some(PendingSkin {
+                view.pending_skin = Some(PendingTexture {
                     file_path: None,
                     source_url: Some(source_url),
                     preview: TextureSource::Url(view_url),
@@ -907,7 +907,10 @@ impl Render for SkinCapeManager {
                     active_cape.as_ref().map(|cape| cape.id.as_str()),
                     processing,
                     &cape_images,
-                    cape_handler,
+                    CapeActions {
+                        on_select: cape_handler,
+                        on_delete: None,
+                    },
                 ));
             }
         }

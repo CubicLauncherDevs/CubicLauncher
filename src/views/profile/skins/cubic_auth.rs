@@ -1,22 +1,25 @@
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, px,
+    ParentElement, Render, RenderImage, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
+use super::cape_list::{self, CapeActions, render_cape_list};
 use super::catalog::SkinCatalogModal;
 use super::cubview::{CubView, CubViewProps};
 use super::texture::{self, SkinModel, Texture, TextureSource};
 use super::{
-    Notice, NoticeKind, PendingSkin, model_locked_notice, model_selector, preview_cta,
+    Notice, NoticeKind, PendingTexture, model_locked_notice, model_selector, preview_cta,
     render_notice, round_icon_button, svg_icon,
 };
 use crate::callbacks::*;
-use crate::services::mosaicary::{self, CatalogSkin};
-use crate::services::profile::{self, YggdrasilSkinProfile};
-use crate::services::tasks;
+use crate::services::mosaicary::{self, CatalogKind, CatalogSkin};
+use crate::services::profile::{self, ProfileCape, YggdrasilSkinProfile};
+use crate::services::{i18n, tasks};
 use crate::theme::Tokens;
 
 const CHANGE_URL: &str = "https://accounts.cubiclauncher.org/";
@@ -32,18 +35,34 @@ pub struct CubicAuthSkinManager {
     skin_model: SkinModel,
     original_variant: SkinModel,
     detected_model: Option<SkinModel>,
-    pending_skin: Option<PendingSkin>,
+    pending_skin: Option<PendingTexture>,
+    capes: Vec<ProfileCape>,
+    original_cape_id: Option<String>,
+    selected_cape_id: Option<String>,
+    cape_images: HashMap<String, Option<Arc<RenderImage>>>,
     viewer: Entity<CubView>,
     catalog: Entity<SkinCatalogModal>,
+    cape_catalog: Entity<SkinCatalogModal>,
     generation: u64,
     profile_generation: u64,
     pending_generation: u64,
+    capes_generation: u64,
 }
 
 impl CubicAuthSkinManager {
     pub fn new(cx: &mut Context<Self>, tokens: Tokens, uuid: String) -> Self {
         let viewer = cx.new(|cx| CubView::new(cx, tokens));
-        let catalog = cx.new(|cx| SkinCatalogModal::new(cx, tokens));
+        let catalog = cx.new(|cx| SkinCatalogModal::new(cx, tokens, CatalogKind::Skins));
+        let cape_catalog = cx.new(|cx| SkinCatalogModal::new(cx, tokens, CatalogKind::Capes));
+        {
+            let weak = cx.weak_entity();
+            cape_catalog.update(cx, |modal, _cx| {
+                modal.set_on_pick(Rc::new(move |cape, _window, cx| {
+                    weak.update(cx, |view, cx| view.handle_cape_pick(cape, cx))
+                        .ok();
+                }));
+            });
+        }
         {
             let weak = cx.weak_entity();
             catalog.update(cx, |modal, _cx| {
@@ -65,11 +84,17 @@ impl CubicAuthSkinManager {
             original_variant: SkinModel::Classic,
             detected_model: None,
             pending_skin: None,
+            capes: Vec::new(),
+            original_cape_id: None,
+            selected_cape_id: None,
+            cape_images: HashMap::new(),
             viewer,
             catalog,
+            cape_catalog,
             generation: 0,
             profile_generation: 0,
             pending_generation: 0,
+            capes_generation: 0,
         };
         if !uuid.is_empty() {
             view.set_uuid(uuid, cx);
@@ -94,8 +119,13 @@ impl CubicAuthSkinManager {
         self.original_variant = SkinModel::Classic;
         self.detected_model = None;
         self.pending_skin = None;
+        self.capes.clear();
+        self.original_cape_id = None;
+        self.selected_cape_id = None;
+        self.cape_images.clear();
         self.viewer.update(cx, |viewer, cx| viewer.clear(cx));
         self.catalog.update(cx, |modal, cx| modal.reset(cx));
+        self.cape_catalog.update(cx, |modal, cx| modal.reset(cx));
         if !self.uuid.is_empty() {
             self.load_profile(cx);
         } else {
@@ -118,12 +148,17 @@ impl CubicAuthSkinManager {
             })
     }
 
+    fn has_pending(&self) -> bool {
+        self.pending_skin.is_some()
+    }
+
     fn load_profile(&mut self, cx: &mut Context<Self>) {
         if self.loading || self.uuid.is_empty() {
             return;
         }
         self.loading = true;
         self.error = false;
+        self.load_capes(cx);
         self.profile_generation = self.profile_generation.wrapping_add(1);
         let token = self.profile_generation;
         let account_token = self.generation;
@@ -164,6 +199,137 @@ impl CubicAuthSkinManager {
         .detach();
     }
 
+    fn load_capes(&mut self, cx: &mut Context<Self>) {
+        self.capes_generation = self.capes_generation.wrapping_add(1);
+        let token = self.capes_generation;
+        let account_token = self.generation;
+        let uuid = self.uuid.clone();
+        let handle = tasks::spawn(async move {
+            let loaded = profile::cubic_auth_capes(&uuid).await?;
+            let images = futures::future::join_all(loaded.capes.iter().map(|cape| async move {
+                (
+                    cape.id.clone(),
+                    cape_list::fetch_cape_thumb(&cape.url).await,
+                )
+            }))
+            .await;
+            Ok::<_, String>((loaded, images))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = match handle.await {
+                Ok(result) => result,
+                Err(error) => Err(error.to_string()),
+            };
+            this.update(cx, |view, cx| {
+                if view.capes_generation != token || view.generation != account_token {
+                    return;
+                }
+                match result {
+                    Ok((loaded, images)) => {
+                        view.capes = loaded.capes;
+                        view.original_cape_id = loaded.selected.clone();
+                        view.selected_cape_id = loaded.selected;
+                        view.cape_images = images.into_iter().collect();
+                        view.sync_viewer(false, cx);
+                    }
+                    Err(error) => view.notice = Some(Notice::error(error)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn cape_source(&self) -> Option<TextureSource> {
+        let selected = self.selected_cape_id.as_ref()?;
+        self.capes
+            .iter()
+            .find(|cape| &cape.id == selected)
+            .map(|cape| TextureSource::Url(cape.url.clone()))
+    }
+
+    fn select_cape(&mut self, cape_id: Option<String>, cx: &mut Context<Self>) {
+        if self.processing || self.selected_cape_id == cape_id {
+            return;
+        }
+        self.selected_cape_id = cape_id.clone();
+        let uuid = self.uuid.clone();
+        self.apply_cape(
+            async move { profile::select_cubic_auth_cape(&uuid, cape_id.as_deref()).await },
+            cx,
+        );
+    }
+
+    fn delete_cape(&mut self, cape_id: String, cx: &mut Context<Self>) {
+        let uuid = self.uuid.clone();
+        self.apply_cape(
+            async move { profile::delete_cubic_auth_cape(&uuid, &cape_id).await },
+            cx,
+        );
+    }
+
+    fn handle_cape_pick(&mut self, cape: CatalogSkin, cx: &mut Context<Self>) {
+        let uuid = self.uuid.clone();
+        self.apply_cape(
+            async move { profile::upload_cubic_auth_cape_url(&uuid, &cape.png).await },
+            cx,
+        );
+    }
+
+    fn handle_cape_file(&mut self, path: String, cx: &mut Context<Self>) {
+        let uuid = self.uuid.clone();
+        self.apply_cape(
+            async move { profile::upload_cubic_auth_cape(&uuid, &path).await },
+            cx,
+        );
+    }
+
+    /// Los cambios de capa se envían al momento; la skin sí espera a que se guarde.
+    fn apply_cape(
+        &mut self,
+        work: impl Future<Output = Result<(), String>> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.processing {
+            return;
+        }
+        self.processing = true;
+        self.notice = None;
+        self.capes_generation = self.capes_generation.wrapping_add(1);
+        self.viewer.update(cx, |viewer, _cx| viewer.face_back());
+        self.sync_viewer(false, cx);
+        cx.notify();
+        let account_token = self.generation;
+        let handle = tasks::spawn(work);
+        cx.spawn(async move |this, cx| {
+            let result = match handle.await {
+                Ok(result) => result,
+                Err(error) => Err(error.to_string()),
+            };
+            this.update(cx, |view, cx| {
+                if view.generation != account_token {
+                    return;
+                }
+                view.processing = false;
+                match result {
+                    Ok(()) => {
+                        view.original_cape_id = view.selected_cape_id.clone();
+                        view.load_capes(cx);
+                    }
+                    Err(error) => {
+                        view.selected_cape_id = view.original_cape_id.clone();
+                        view.notice = Some(Notice::error(error));
+                        view.sync_viewer(false, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.processing || self.loading {
             return;
@@ -190,7 +356,7 @@ impl CubicAuthSkinManager {
         let (animated, quality) = super::cubview::viewer_prefs();
         let props = CubViewProps {
             skin: source,
-            cape: None,
+            cape: self.cape_source(),
             model: self.skin_model,
             animated,
             interactive: true,
@@ -201,16 +367,18 @@ impl CubicAuthSkinManager {
         viewer.update(cx, |viewer, cx| viewer.set_props(props, reload, cx));
     }
 
-    fn pick_file_dialog(&mut self, cx: &mut Context<Self>) {
+    fn pick_file_dialog(
+        &mut self,
+        filter: &'static str,
+        on_file: fn(&mut Self, String, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
         if self.processing {
             return;
         }
-        let handle = tasks::spawn_blocking(|| {
+        let handle = tasks::spawn_blocking(move || {
             rfd::FileDialog::new()
-                .add_filter(
-                    crate::services::i18n::t("filePicker.minecraftSkin"),
-                    &["png"],
-                )
+                .add_filter(i18n::t(filter), &["png"])
                 .pick_file()
         });
         cx.spawn(async move |this, cx| {
@@ -218,8 +386,7 @@ impl CubicAuthSkinManager {
                 return;
             };
             let path = path.to_string_lossy().to_string();
-            this.update(cx, |view, cx| view.handle_file_upload(path, cx))
-                .ok();
+            this.update(cx, |view, cx| on_file(view, path, cx)).ok();
         })
         .detach();
     }
@@ -255,7 +422,7 @@ impl CubicAuthSkinManager {
                         if let Some(model) = detected {
                             view.skin_model = model;
                         }
-                        view.pending_skin = Some(PendingSkin {
+                        view.pending_skin = Some(PendingTexture {
                             file_path: Some(path.clone()),
                             source_url: None,
                             preview: TextureSource::File(path),
@@ -304,7 +471,7 @@ impl CubicAuthSkinManager {
                 } else {
                     SkinModel::from_model(&catalog_model)
                 };
-                view.pending_skin = Some(PendingSkin {
+                view.pending_skin = Some(PendingTexture {
                     file_path: None,
                     source_url: Some(source_url),
                     preview: TextureSource::Url(view_url),
@@ -339,8 +506,8 @@ impl CubicAuthSkinManager {
         cx.notify();
     }
 
-    fn save_skin(&mut self, cx: &mut Context<Self>) {
-        if self.pending_skin.is_none() || self.processing {
+    fn save_changes(&mut self, cx: &mut Context<Self>) {
+        if !self.has_pending() || self.processing {
             return;
         }
         self.processing = true;
@@ -351,16 +518,14 @@ impl CubicAuthSkinManager {
         let model = self.skin_model.as_str().to_string();
         cx.notify();
         let handle = tasks::spawn(async move {
-            let Some(pending) = pending else {
-                return Ok::<(), String>(());
-            };
-            if let Some(url) = pending.source_url.as_deref() {
-                profile::upload_yggdrasil_skin_url(&uuid, url, &model).await
-            } else if let Some(path) = pending.file_path.as_deref() {
-                profile::upload_yggdrasil_skin(&uuid, path, &model).await
-            } else {
-                Ok(())
+            if let Some(pending) = pending {
+                if let Some(url) = pending.source_url.as_deref() {
+                    profile::upload_yggdrasil_skin_url(&uuid, url, &model).await?;
+                } else if let Some(path) = pending.file_path.as_deref() {
+                    profile::upload_yggdrasil_skin(&uuid, path, &model).await?;
+                }
             }
+            Ok::<(), String>(())
         });
         cx.spawn(async move |this, cx| {
             let result = match handle.await {
@@ -378,8 +543,8 @@ impl CubicAuthSkinManager {
                         view.pending_generation = view.pending_generation.wrapping_add(1);
                         view.notice = Some(Notice::titled(
                             NoticeKind::Success,
-                            "Skin actualizada",
-                            "La skin se aplicó correctamente a tu cuenta.",
+                            &i18n::t("userMenu.skinCape.changesSaved"),
+                            &i18n::t("userMenu.skinCape.changesSavedDesc"),
                         ));
                         view.load_profile(cx);
                     }
@@ -392,6 +557,75 @@ impl CubicAuthSkinManager {
             .ok();
         })
         .detach();
+    }
+}
+
+impl CubicAuthSkinManager {
+    fn render_capes(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = self.tokens;
+        let entity_select = cx.entity();
+        let entity_delete = cx.entity();
+        let entity_file = cx.entity();
+        let entity_catalog = cx.entity();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .w_full()
+            .min_w(px(0.0))
+            .child(render_cape_list(
+                &tokens,
+                &self.capes,
+                self.selected_cape_id.as_deref(),
+                self.original_cape_id.as_deref(),
+                self.processing,
+                &self.cape_images,
+                CapeActions {
+                    on_select: Rc::new(move |cape_id, _window, cx| {
+                        entity_select.update(cx, |view, cx| view.select_cape(cape_id, cx));
+                    }),
+                    on_delete: Some(Rc::new(move |cape_id, _window, cx| {
+                        entity_delete.update(cx, |view, cx| view.delete_cape(cape_id, cx));
+                    })),
+                },
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(preview_cta(
+                        &tokens,
+                        "cubic-cape-upload",
+                        "icons/ui/upload.svg",
+                        i18n::t("userMenu.skinCape.uploadCape"),
+                        false,
+                        self.processing,
+                        Rc::new(move |_window, cx| {
+                            entity_file.update(cx, |view, cx| {
+                                view.pick_file_dialog(
+                                    "filePicker.minecraftCape",
+                                    Self::handle_cape_file,
+                                    cx,
+                                );
+                            });
+                        }),
+                    ))
+                    .child(preview_cta(
+                        &tokens,
+                        "cubic-cape-catalog",
+                        "icons/ui/search.svg",
+                        i18n::t("userMenu.skinCape.catalog.capesTitle"),
+                        false,
+                        self.processing,
+                        Rc::new(move |_window, cx| {
+                            entity_catalog.update(cx, |view, cx| {
+                                view.cape_catalog
+                                    .update(cx, |modal, cx| modal.set_open(true, cx));
+                            });
+                        }),
+                    )),
+            )
     }
 }
 
@@ -409,7 +643,7 @@ impl Render for CubicAuthSkinManager {
         let processing = self.processing;
         let has_preview = self.has_preview();
         let classic_locked = self.classic_locked();
-        let has_pending = self.pending_skin.is_some();
+        let has_pending = self.has_pending();
         let refresh_disabled = loading || processing;
         let refresh = div()
             .id("cubic-skin-refresh")
@@ -488,7 +722,9 @@ impl Render for CubicAuthSkinManager {
             entity_model.update(cx, |view, cx| view.handle_model_change(model, cx));
         });
         let pick_handler: Callback = Rc::new(move |_window, cx| {
-            entity_pick.update(cx, |view, cx| view.pick_file_dialog(cx));
+            entity_pick.update(cx, |view, cx| {
+                view.pick_file_dialog("filePicker.minecraftSkin", Self::handle_file_upload, cx);
+            });
         });
         let catalog_handler: Callback = Rc::new(move |_window, cx| {
             entity_catalog.update(cx, |view, cx| {
@@ -500,7 +736,7 @@ impl Render for CubicAuthSkinManager {
             entity_discard.update(cx, |view, cx| view.discard_changes(cx));
         });
         let save_handler: Callback = Rc::new(move |_window, cx| {
-            entity_save.update(cx, |view, cx| view.save_skin(cx));
+            entity_save.update(cx, |view, cx| view.save_changes(cx));
         });
         let mut preview = div()
             .id("cubic-skin-preview")
@@ -526,35 +762,6 @@ impl Render for CubicAuthSkinManager {
                     model_handler,
                 ),
             ));
-            if has_pending {
-                preview = preview.child(
-                    div()
-                        .absolute()
-                        .right(px(12.0))
-                        .bottom(px(12.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(round_icon_button(
-                            &tokens,
-                            "cubic-skin-discard",
-                            false,
-                            processing,
-                            "icons/ui/close.svg",
-                            "Descartar",
-                            discard_handler,
-                        ))
-                        .child(round_icon_button(
-                            &tokens,
-                            "cubic-skin-save",
-                            true,
-                            processing,
-                            "icons/ui/check.svg",
-                            "Guardar cambios",
-                            save_handler,
-                        )),
-                );
-            }
         } else {
             preview = preview.child(
                 div()
@@ -573,6 +780,35 @@ impl Render for CubicAuthSkinManager {
                     } else {
                         "Esta cuenta todavía no tiene una skin activa."
                     }),
+            );
+        }
+        if has_pending {
+            preview = preview.child(
+                div()
+                    .absolute()
+                    .right(px(12.0))
+                    .bottom(px(12.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(round_icon_button(
+                        &tokens,
+                        "cubic-skin-discard",
+                        false,
+                        processing,
+                        "icons/ui/close.svg",
+                        "Descartar",
+                        discard_handler,
+                    ))
+                    .child(round_icon_button(
+                        &tokens,
+                        "cubic-skin-save",
+                        true,
+                        processing,
+                        "icons/ui/check.svg",
+                        "Guardar cambios",
+                        save_handler,
+                    )),
             );
         }
         preview = preview.child(
@@ -607,6 +843,7 @@ impl Render for CubicAuthSkinManager {
         if classic_locked {
             root = root.child(model_locked_notice(&tokens));
         }
+        root = root.child(self.render_capes(cx));
         root = root
             .child(
                 div()
@@ -657,5 +894,6 @@ impl Render for CubicAuthSkinManager {
                     .child("La vista y la cabeza se actualizan al volver al launcher. Si el cambio tarda en aparecer, pulsa Actualizar."),
             );
         root.child(self.catalog.clone())
+            .child(self.cape_catalog.clone())
     }
 }

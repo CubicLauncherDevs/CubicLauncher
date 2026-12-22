@@ -58,7 +58,7 @@ impl Notice {
 }
 
 #[derive(Clone)]
-pub(super) struct PendingSkin {
+pub(super) struct PendingTexture {
     pub file_path: Option<String>,
     pub source_url: Option<String>,
     pub preview: TextureSource,
