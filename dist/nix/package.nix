@@ -100,7 +100,7 @@ rustPlatform.buildRustPackage rec {
     runHook preInstall
 
     mkdir -p "$out/bin" "$out/share/cubiclauncher/assets"
-    install -Dm755 target/release/cubiclauncher "$out/bin/cubiclauncher"
+    install -Dm755 "target/${stdenv.hostPlatform.rust.rustcTarget}/release/cubiclauncher" "$out/bin/cubiclauncher"
     cp -R assets "$out/share/cubiclauncher/assets"
     rm -rf "$out/share/cubiclauncher/assets/windows" \
            "$out/share/cubiclauncher/assets/macos" \
