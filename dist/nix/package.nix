@@ -26,6 +26,7 @@
   libxkbcommon,
   libxcb,
   vulkan-loader,
+  mold ? null,
   apple-sdk ? null,
   darwin ? null,
 }:
@@ -49,7 +50,10 @@ rustPlatform.buildRustPackage rec {
   ++ lib.optionals stdenv.hostPlatform.isLinux [
     autoPatchelfHook
     wrapGAppsHook4
-  ];
+  ]
+  ++ lib.optionals
+    (stdenv.hostPlatform.isLinux && stdenv.hostPlatform.isx86_64 && mold != null)
+    [ mold ];
 
   buildInputs = [
     openssl
