@@ -101,7 +101,7 @@ rustPlatform.buildRustPackage rec {
 
     mkdir -p "$out/bin" "$out/share/cubiclauncher/assets"
     install -Dm755 "target/${stdenv.hostPlatform.rust.rustcTarget}/release/cubiclauncher" "$out/bin/cubiclauncher"
-    cp -R assets "$out/share/cubiclauncher/assets"
+    cp -R assets/. "$out/share/cubiclauncher/assets/"
     rm -rf "$out/share/cubiclauncher/assets/windows" \
            "$out/share/cubiclauncher/assets/macos" \
            "$out/share/cubiclauncher/assets/app-icons" \
@@ -142,11 +142,13 @@ rustPlatform.buildRustPackage rec {
       vulkan-loader
       libglvnd
       libgbm
+      mesa
       alsa-lib
       libpulseaudio
       pipewire
       dbus
     ]}")
+    gappsWrapperArgs+=(--set VK_ICD_FILENAMES "$(ls ${mesa}/share/vulkan/icd.d/*.json | paste -sd: -)")
   '';
 
   meta = {
