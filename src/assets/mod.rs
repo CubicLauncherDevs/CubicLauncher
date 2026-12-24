@@ -18,6 +18,7 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let path = self.root.join(path.trim_start_matches('/'));
         if !path.is_file() {
+            tracing::warn!("Asset no encontrado en disco: {}", path.display());
             return Ok(None);
         }
         std::fs::read(path)
@@ -28,11 +29,16 @@ impl AssetSource for Assets {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let path = self.root.join(path.trim_start_matches('/'));
         let mut names = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(path) {
-            for entry in entries.flatten() {
-                if let Some(name) = entry.file_name().to_str() {
-                    names.push(SharedString::from(name.to_string()));
+        match std::fs::read_dir(&path) {
+            Ok(entries) => {
+                for entry in entries.flatten() {
+                    if let Some(name) = entry.file_name().to_str() {
+                        names.push(SharedString::from(name.to_string()));
+                    }
                 }
+            }
+            Err(error) => {
+                tracing::warn!("No se pudo listar assets en {}: {error}", path.display());
             }
         }
         names.sort();

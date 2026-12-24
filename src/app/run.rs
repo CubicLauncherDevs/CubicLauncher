@@ -53,6 +53,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
         .with_max_level(tracing::Level::INFO)
         .with_writer(move || crate::services::crash_report::TeeWriter::new(ring.clone()))
         .init();
+    tracing::info!("Directorio de assets: {}", static_dir.display());
     let boot_settings = crate::services::instances::load_settings_document();
     crate::services::crash_report::set_stage("settings");
     let boot_language = boot_settings
