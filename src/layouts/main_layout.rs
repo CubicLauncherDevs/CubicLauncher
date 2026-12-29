@@ -196,7 +196,7 @@ fn compute_background_size(
             let height = parts
                 .get(1)
                 .and_then(|part| resolve_size_part(part, container_height, natural_height))
-                .unwrap_or_else(|| width * natural_height / natural_width);
+                .unwrap_or(width * natural_height / natural_width);
             (width, height)
         }
     }

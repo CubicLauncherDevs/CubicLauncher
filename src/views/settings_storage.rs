@@ -758,7 +758,7 @@ fn instances_group(
                     }),
             );
             let fraction = (progress.bytes_total > 0)
-                .then(|| progress.bytes_current as f32 / progress.bytes_total as f32);
+                .then_some(progress.bytes_current as f32 / progress.bytes_total as f32);
             progress_block = progress_block.child(progress_bar(
                 tokens,
                 "storage-move-indeterminate",
