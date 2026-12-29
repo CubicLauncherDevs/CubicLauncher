@@ -870,6 +870,9 @@ impl CubicApp {
             }
             LaunchEvent::Failed(message) => {
                 eprintln!("[launch error] {message}");
+                // Token Yggdrasil vencido: el remedio es re-loguear, no hay
+                // crash del juego que mostrar.
+                let auth_error = crate::services::launch::is_yggdrasil_auth_error(&message);
                 // Se captura antes de cerrar la sesión: finish_playtime_session
                 // borra session_uuid y sin eso no hay ventana de crash.
                 let crashed_uuid = self.session_uuid.clone();
@@ -880,7 +883,9 @@ impl CubicApp {
                 self.launch_server = None;
                 self.stop_launch_presence();
                 self.restore_launcher_window(cx);
-                if let Some(uuid) = crashed_uuid
+                if auth_error {
+                    self.prompt_yggdrasil_relogin(cx);
+                } else if let Some(uuid) = crashed_uuid
                     && let Some(instance) = self
                         .instances
                         .iter()

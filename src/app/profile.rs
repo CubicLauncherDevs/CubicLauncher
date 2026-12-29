@@ -37,6 +37,28 @@ impl CubicApp {
         cx.notify();
     }
 
+    pub(super) fn prompt_yggdrasil_relogin(&mut self, cx: &mut Context<Self>) {
+        let Some(account) = accounts::snapshot().active().cloned() else {
+            return;
+        };
+        if account.user_type != "Yggdrasil" {
+            return;
+        }
+        let provider = accounts::account_provider(&account);
+        let server = account.yggdrasil_server_url.clone().unwrap_or_default();
+        let username = account.username.clone();
+        self.open_profile(cx);
+        let Some(view) = self.profile_view.clone() else {
+            return;
+        };
+        let handle = self.window_handle;
+        let _ = cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.open_yggdrasil_relogin(provider, &server, &username, window, cx);
+            });
+        });
+    }
+
     pub(super) fn refresh_active_user(&mut self, cx: &mut Context<Self>) {
         let snapshot = accounts::snapshot();
         let Some(account) = snapshot.active() else {

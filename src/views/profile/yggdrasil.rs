@@ -132,6 +132,34 @@ impl YggdrasilAuth {
 }
 
 impl ProfileView {
+    /// Abre el modal de login con el servidor y el usuario de la cuenta ya
+    /// cargados, para cuando el token guardado dejó de ser válido.
+    pub(crate) fn open_yggdrasil_relogin(
+        &mut self,
+        provider: &'static str,
+        server_url: &str,
+        username: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.setup.is_some() {
+            return;
+        }
+        self.modal_seq = self.modal_seq.wrapping_add(1);
+        let seq = self.modal_seq;
+        let mut auth = YggdrasilAuth::new(cx, &self.tokens, provider, seq);
+        auth.server_url = server_url.to_string();
+        auth.server_input
+            .update(cx, |input, cx| input.set_value(server_url.to_string(), cx));
+        auth.username = username.to_string();
+        auth.username_input
+            .update(cx, |input, cx| input.set_value(username.to_string(), cx));
+        let focus = auth.server_input.read(cx).focus_handle(cx);
+        self.setup = Some(AccountSetup::Yggdrasil(auth));
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
     pub(super) fn ygg_connect_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(AccountSetup::Yggdrasil(auth)) = &mut self.setup else {
             return;

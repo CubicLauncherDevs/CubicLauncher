@@ -116,6 +116,15 @@ struct RawUser {
     yggdrasil_server_url: Option<String>,
 }
 
+pub const YGGDRASIL_TOKEN_INVALID_PREFIX: &str = "El token Yggdrasil no es válido";
+
+/// Errores de launch cuyo remedio es volver a iniciar sesión en la cuenta
+/// Yggdrasil: token vencido que no se pudo refrescar, o sin sesión guardada.
+pub fn is_yggdrasil_auth_error(message: &str) -> bool {
+    message.starts_with(YGGDRASIL_TOKEN_INVALID_PREFIX)
+        || message == "La cuenta Yggdrasil no tiene sesión iniciada"
+}
+
 struct LaunchAccount {
     username: String,
     uuid: String,
@@ -235,7 +244,7 @@ async fn resolve_launch_account(settings: &RawSettings) -> Result<LaunchAccount,
                         .await
                         .map_err(|error| {
                             format!(
-                                "El token Yggdrasil no es válido y no pudo refrescarse: {error}. Volvé a iniciar sesión."
+                                "{YGGDRASIL_TOKEN_INVALID_PREFIX} y no pudo refrescarse: {error}. Volvé a iniciar sesión."
                             )
                         })?;
                     let _ = refreshed.save_tokens();
@@ -734,5 +743,26 @@ fn java_binary_name() -> &'static str {
         "java.exe"
     } else {
         "java"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_yggdrasil_auth_error;
+
+    #[test]
+    fn detecta_errores_de_token_yggdrasil() {
+        assert!(is_yggdrasil_auth_error(
+            "El token Yggdrasil no es válido y no pudo refrescarse: ForbiddenOperation. Volvé a iniciar sesión."
+        ));
+        assert!(is_yggdrasil_auth_error(
+            "La cuenta Yggdrasil no tiene sesión iniciada"
+        ));
+        assert!(!is_yggdrasil_auth_error(
+            "No se pudo leer la versión de la instancia"
+        ));
+        assert!(!is_yggdrasil_auth_error(
+            "La cuenta Microsoft no tiene sesión iniciada"
+        ));
     }
 }
