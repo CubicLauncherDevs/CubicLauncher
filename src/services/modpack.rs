@@ -72,7 +72,7 @@ impl PackState {
     }
 }
 
-fn valid_relative(relative: &str) -> bool {
+pub(crate) fn valid_relative(relative: &str) -> bool {
     !relative.is_empty()
         && !relative.contains('\\')
         && relative

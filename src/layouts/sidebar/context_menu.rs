@@ -22,12 +22,14 @@ pub struct ContextMenuHandlers {
     pub on_edit: Callback,
     pub on_open_folder: Callback,
     pub on_export: Callback,
+    pub on_export_mrpack: Callback,
+    pub on_shortcut: Callback,
     pub on_delete: Callback,
     pub on_close: Callback,
 }
 
 const MENU_WIDTH: f32 = 220.0;
-const MENU_HEIGHT: f32 = 200.0;
+const MENU_HEIGHT: f32 = 252.0;
 
 fn item(
     tokens: &Tokens,
@@ -110,6 +112,8 @@ pub fn render(
     let edit = handlers.on_edit.clone();
     let open_folder = handlers.on_open_folder.clone();
     let export = handlers.on_export.clone();
+    let export_mrpack = handlers.on_export_mrpack.clone();
+    let shortcut = handlers.on_shortcut.clone();
     let delete = handlers.on_delete.clone();
 
     let menu = div()
@@ -177,6 +181,24 @@ pub fn render(
             false,
             close.clone(),
             export,
+        ))
+        .child(item(
+            tokens,
+            "instance-ctx-export-mrpack".to_string(),
+            "icons/ui/upload.svg",
+            "Exportar a .mrpack…",
+            false,
+            close.clone(),
+            export_mrpack,
+        ))
+        .child(item(
+            tokens,
+            "instance-ctx-shortcut".to_string(),
+            "icons/instance/external-link.svg",
+            "Acceso directo…",
+            false,
+            close.clone(),
+            shortcut,
         ))
         .child(div().h(px(1.0)).mx(px(6.0)).my(px(4.0)).bg(tokens.border))
         .child(item(

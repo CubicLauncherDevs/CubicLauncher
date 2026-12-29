@@ -212,6 +212,8 @@ pub struct CubicApp {
     delete_target: Option<(String, String, String)>,
     delete_busy: bool,
     delete_error: Option<String>,
+    mrpack_export: Option<instance::MrpackExportState>,
+    shortcut_modal: Option<instance::ShortcutModalState>,
     session_uuid: Option<String>,
     session_started: Option<Instant>,
     session_base_playtime: u64,
@@ -244,7 +246,7 @@ pub struct CubicApp {
 
 mod crash_handler;
 mod create;
-mod instance;
+pub(crate) mod instance;
 mod instance_editor;
 mod logs;
 mod market;
@@ -253,6 +255,8 @@ mod profile;
 mod render;
 mod run;
 mod update;
+
+pub(crate) use instance::{MrpackExportState, ShortcutModalState};
 
 pub use crash_handler::run_crash_handler;
 pub use run::run;

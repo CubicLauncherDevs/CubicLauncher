@@ -1,7 +1,10 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext, Context, Window};
+use gpui::{AppContext, Context, Entity, Window};
+
+use crate::components::input::TextInput;
 
 use super::sort_instances;
 use super::{CubicApp, PendingInstance};
@@ -11,6 +14,33 @@ use crate::layouts::sidebar;
 use crate::services::instances::{Instance, load_saved_settings, save_sidebar_prefs};
 use crate::services::launch::{LaunchEvent, LaunchStatus, start_launch};
 use crate::services::modpack_update;
+
+pub(crate) struct MrpackExportState {
+    pub(crate) uuid: String,
+    pub(crate) input: Option<crate::services::mrpack_export::ExportInput>,
+    pub(crate) name_input: Entity<TextInput>,
+    pub(crate) version_input: Entity<TextInput>,
+    pub(crate) summary_input: Entity<TextInput>,
+    pub(crate) author_input: Entity<TextInput>,
+    pub(crate) preview: Option<crate::services::mrpack_export::ExportPreview>,
+    pub(crate) selected: HashSet<String>,
+    pub(crate) loading: bool,
+    pub(crate) working: bool,
+    pub(crate) error: Option<String>,
+    pub(crate) done: Option<String>,
+}
+
+pub(crate) struct ShortcutModalState {
+    pub(crate) uuid: String,
+    pub(crate) name: String,
+    pub(crate) icon_path: Option<PathBuf>,
+    pub(crate) desktop: bool,
+    pub(crate) applications: bool,
+    pub(crate) existing: Vec<crate::services::shortcut::ShortcutEntry>,
+    pub(crate) loading: bool,
+    pub(crate) working: bool,
+    pub(crate) error: Option<String>,
+}
 
 impl CubicApp {
     pub(super) fn clear_instance_hover(&mut self) {
@@ -181,6 +211,457 @@ impl CubicApp {
         });
         cx.spawn(async move |_this, _cx| {
             let _ = handle.await;
+        })
+        .detach();
+    }
+
+    pub(super) fn open_mrpack_export(&mut self, uuid: String, cx: &mut Context<Self>) {
+        let Some(instance) = self
+            .instances
+            .iter()
+            .find(|inst| inst.uuid == uuid)
+            .cloned()
+        else {
+            return;
+        };
+        let tokens = self.tokens;
+        let name_input = cx.new(|cx| {
+            TextInput::new(
+                cx,
+                tokens,
+                "mrpack-name",
+                "Nombre del modpack",
+                instance.name.clone(),
+            )
+        });
+        let version_input =
+            cx.new(|cx| TextInput::new(cx, tokens, "mrpack-version", "1.0.0", "1.0.0"));
+        let summary_input =
+            cx.new(|cx| TextInput::new(cx, tokens, "mrpack-summary", "Resumen (opcional)", ""));
+        let author_input =
+            cx.new(|cx| TextInput::new(cx, tokens, "mrpack-author", "Autor (opcional)", ""));
+        let (input, prepare_error) = match crate::services::mrpack_export::prepare_export(&instance)
+        {
+            Ok(input) => (Some(input), None),
+            Err(error) => (None, Some(error)),
+        };
+        self.mrpack_export = Some(MrpackExportState {
+            uuid: uuid.clone(),
+            input,
+            name_input,
+            version_input,
+            summary_input,
+            author_input,
+            preview: None,
+            selected: HashSet::new(),
+            loading: prepare_error.is_none(),
+            working: false,
+            error: prepare_error,
+            done: None,
+        });
+        cx.notify();
+        let Some(input) = self.mrpack_export.as_ref().and_then(|s| s.input.clone()) else {
+            return;
+        };
+        let handle = crate::services::tasks::spawn_blocking(move || {
+            crate::services::mrpack_export::preview(&input)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await.unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |app, cx| {
+                let Some(state) = app.mrpack_export.as_mut() else {
+                    return;
+                };
+                if state.uuid != uuid {
+                    return;
+                }
+                state.loading = false;
+                match result {
+                    Ok(preview) => {
+                        state.selected = preview
+                            .entries
+                            .iter()
+                            .filter(|entry| !entry.is_dir && entry.default_selected)
+                            .map(|entry| entry.path.clone())
+                            .collect();
+                        state.name_input.update(cx, |input, cx| {
+                            input.set_value(preview.name.clone(), cx);
+                        });
+                        state.version_input.update(cx, |input, cx| {
+                            input.set_value(preview.version_id.clone(), cx);
+                        });
+                        state.author_input.update(cx, |input, cx| {
+                            input.set_value(preview.author.clone(), cx);
+                        });
+                        state.preview = Some(preview);
+                    }
+                    Err(error) => state.error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn close_mrpack_export(&mut self, cx: &mut Context<Self>) {
+        if self
+            .mrpack_export
+            .as_ref()
+            .is_some_and(|state| state.working)
+        {
+            return;
+        }
+        self.mrpack_export = None;
+        cx.notify();
+    }
+
+    pub(super) fn toggle_mrpack_entry(
+        &mut self,
+        path: String,
+        checked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.mrpack_export.as_mut() else {
+            return;
+        };
+        if checked {
+            state.selected.insert(path);
+        } else {
+            state.selected.remove(&path);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_mrpack_dir(
+        &mut self,
+        path: String,
+        checked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.mrpack_export.as_mut() else {
+            return;
+        };
+        let Some(preview) = state.preview.as_ref() else {
+            return;
+        };
+        let prefix = format!("{path}/");
+        for entry in preview
+            .entries
+            .iter()
+            .filter(|entry| !entry.is_dir && entry.path.starts_with(&prefix))
+        {
+            if checked {
+                state.selected.insert(entry.path.clone());
+            } else {
+                state.selected.remove(&entry.path);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn reset_mrpack_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.mrpack_export.as_mut() else {
+            return;
+        };
+        let Some(preview) = state.preview.as_ref() else {
+            return;
+        };
+        state.selected = preview
+            .entries
+            .iter()
+            .filter(|entry| !entry.is_dir && entry.default_selected)
+            .map(|entry| entry.path.clone())
+            .collect();
+        cx.notify();
+    }
+
+    pub(super) fn set_all_mrpack_selection(&mut self, checked: bool, cx: &mut Context<Self>) {
+        let Some(state) = self.mrpack_export.as_mut() else {
+            return;
+        };
+        let Some(preview) = state.preview.as_ref() else {
+            return;
+        };
+        state.selected = if checked {
+            preview
+                .entries
+                .iter()
+                .filter(|entry| !entry.is_dir)
+                .map(|entry| entry.path.clone())
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        cx.notify();
+    }
+
+    pub(super) fn confirm_mrpack_export(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.mrpack_export.as_mut() else {
+            return;
+        };
+        if state.working || state.loading {
+            return;
+        }
+        let Some(input) = state.input.clone() else {
+            return;
+        };
+        let request = crate::services::mrpack_export::ExportRequest {
+            name: state.name_input.read(cx).value().to_string(),
+            version_id: state.version_input.read(cx).value().to_string(),
+            summary: state.summary_input.read(cx).value().to_string(),
+            author: state.author_input.read(cx).value().to_string(),
+            selected_paths: state.selected.iter().cloned().collect(),
+        };
+        let default_name = request.name.trim().to_string();
+        state.working = true;
+        state.error = None;
+        state.done = None;
+        cx.notify();
+        let uuid = state.uuid.clone();
+        let prepare = crate::services::tasks::spawn_blocking(move || {
+            let destination = rfd::FileDialog::new()
+                .set_file_name(format!(
+                    "{}.mrpack",
+                    if default_name.is_empty() {
+                        "modpack"
+                    } else {
+                        default_name.as_str()
+                    }
+                ))
+                .add_filter("Modrinth Pack", &["mrpack"])
+                .save_file();
+            let Some(destination) = destination else {
+                return Ok::<Option<crate::services::mrpack_export::Snapshot>, String>(None);
+            };
+            crate::services::mrpack_export::snapshot(&input, request, &destination).map(Some)
+        });
+        cx.spawn(async move |this, cx| {
+            let prepared = prepare.await.unwrap_or_else(|error| Err(error.to_string()));
+            let snapshot = match prepared {
+                Ok(Some(snapshot)) => snapshot,
+                Ok(None) => {
+                    this.update(cx, |app, cx| {
+                        if let Some(state) = app.mrpack_export.as_mut()
+                            && state.uuid == uuid
+                        {
+                            state.working = false;
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                    return;
+                }
+                Err(message) => {
+                    this.update(cx, |app, cx| {
+                        if let Some(state) = app.mrpack_export.as_mut()
+                            && state.uuid == uuid
+                        {
+                            state.working = false;
+                            state.error = Some(message);
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                    return;
+                }
+            };
+            let mut snapshot = snapshot;
+            let _ = crate::services::mrpack_export::resolve_downloads(&mut snapshot).await;
+            let written = crate::services::tasks::spawn_blocking(move || {
+                crate::services::mrpack_export::write_archive(snapshot)
+            })
+            .await;
+            this.update(cx, |app, cx| {
+                let Some(state) = app.mrpack_export.as_mut() else {
+                    return;
+                };
+                if state.uuid != uuid {
+                    return;
+                }
+                state.working = false;
+                match written {
+                    Ok(Ok(path)) => {
+                        state.done = Some(format!("Exportado a {}", path.display()));
+                    }
+                    Ok(Err(error)) => state.error = Some(error),
+                    Err(error) => state.error = Some(error.to_string()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn open_shortcut_modal(&mut self, uuid: String, cx: &mut Context<Self>) {
+        let Some(instance) = self
+            .instances
+            .iter()
+            .find(|inst| inst.uuid == uuid)
+            .cloned()
+        else {
+            return;
+        };
+        let icon_path = match &instance.icon {
+            Some(crate::services::instances::InstanceIcon::File(path)) => Some(path.clone()),
+            _ => None,
+        };
+        self.shortcut_modal = Some(ShortcutModalState {
+            uuid: uuid.clone(),
+            name: instance.name.clone(),
+            icon_path,
+            desktop: true,
+            applications: true,
+            existing: Vec::new(),
+            loading: true,
+            working: false,
+            error: None,
+        });
+        cx.notify();
+        let uuid_job = uuid.clone();
+        let handle = crate::services::tasks::spawn_blocking(move || {
+            crate::services::shortcut::list_instance_shortcuts(&uuid_job)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await.unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |app, cx| {
+                let Some(state) = app.shortcut_modal.as_mut() else {
+                    return;
+                };
+                if state.uuid != uuid {
+                    return;
+                }
+                state.loading = false;
+                match result {
+                    Ok(entries) => state.existing = entries,
+                    Err(error) => state.error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn close_shortcut_modal(&mut self, cx: &mut Context<Self>) {
+        if self
+            .shortcut_modal
+            .as_ref()
+            .is_some_and(|state| state.working)
+        {
+            return;
+        }
+        self.shortcut_modal = None;
+        cx.notify();
+    }
+
+    pub(super) fn set_shortcut_desktop(&mut self, checked: bool, cx: &mut Context<Self>) {
+        if let Some(state) = self.shortcut_modal.as_mut() {
+            state.desktop = checked;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_shortcut_applications(&mut self, checked: bool, cx: &mut Context<Self>) {
+        if let Some(state) = self.shortcut_modal.as_mut() {
+            state.applications = checked;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn create_shortcut(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.shortcut_modal.as_mut() else {
+            return;
+        };
+        if state.working || state.loading {
+            return;
+        }
+        let mut targets = Vec::new();
+        if state.desktop {
+            targets.push(crate::services::shortcut::ShortcutTarget::Desktop);
+        }
+        if state.applications {
+            targets.push(crate::services::shortcut::ShortcutTarget::Applications);
+        }
+        if targets.is_empty() {
+            state.error = Some("seleccioná al menos un destino".to_string());
+            cx.notify();
+            return;
+        }
+        let uuid = state.uuid.clone();
+        let name = state.name.clone();
+        let icon_path = state.icon_path.clone();
+        state.working = true;
+        state.error = None;
+        cx.notify();
+        let uuid_job = uuid.clone();
+        let job = crate::services::tasks::spawn_blocking(move || {
+            let icon = icon_path
+                .as_deref()
+                .and_then(|path| std::fs::read(path).ok());
+            crate::services::shortcut::create_instance_shortcuts(
+                &name,
+                &uuid_job,
+                icon.as_deref(),
+                &targets,
+            )?;
+            crate::services::shortcut::list_instance_shortcuts(&uuid_job)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await.unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |app, cx| {
+                let Some(state) = app.shortcut_modal.as_mut() else {
+                    return;
+                };
+                if state.uuid != uuid {
+                    return;
+                }
+                state.working = false;
+                match result {
+                    Ok(entries) => state.existing = entries,
+                    Err(error) => state.error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn delete_shortcut_entry(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(state) = self.shortcut_modal.as_mut() else {
+            return;
+        };
+        if state.working {
+            return;
+        }
+        let uuid = state.uuid.clone();
+        state.working = true;
+        state.error = None;
+        cx.notify();
+        let uuid_job = uuid.clone();
+        let job = crate::services::tasks::spawn_blocking(move || {
+            crate::services::shortcut::delete_instance_shortcut(&uuid_job, &path)?;
+            crate::services::shortcut::list_instance_shortcuts(&uuid_job)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await.unwrap_or_else(|error| Err(error.to_string()));
+            this.update(cx, |app, cx| {
+                let Some(state) = app.shortcut_modal.as_mut() else {
+                    return;
+                };
+                if state.uuid != uuid {
+                    return;
+                }
+                state.working = false;
+                match result {
+                    Ok(entries) => state.existing = entries,
+                    Err(error) => state.error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }

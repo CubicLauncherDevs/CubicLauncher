@@ -59,5 +59,6 @@ fn main() {
     if crash_report::dev_crash_trigger().as_deref() == Some("early") {
         panic!("cubic crash test: early panic");
     }
-    app::run(assets_dir(), assets::load_fonts);
+    let launch_instance = flag_value(&args, "--launch");
+    app::run(assets_dir(), assets::load_fonts, launch_instance);
 }

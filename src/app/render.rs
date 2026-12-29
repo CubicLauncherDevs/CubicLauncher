@@ -863,6 +863,90 @@ impl Render for CubicApp {
             )
         });
 
+        let mrpack_modal = self.mrpack_export.as_ref().map(|state| {
+            let handlers = crate::views::mrpack_export::MrpackExportHandlers {
+                on_close: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |app, cx| app.close_mrpack_export(cx));
+                    })
+                },
+                on_confirm: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |app, cx| app.confirm_mrpack_export(cx));
+                    })
+                },
+                on_toggle_file: {
+                    let entity = entity.clone();
+                    Rc::new(move |path, checked, _window, cx| {
+                        entity.update(cx, |app, cx| {
+                            app.toggle_mrpack_entry(path, checked, cx);
+                        });
+                    })
+                },
+                on_toggle_dir: {
+                    let entity = entity.clone();
+                    Rc::new(move |path, checked, _window, cx| {
+                        entity.update(cx, |app, cx| {
+                            app.toggle_mrpack_dir(path, checked, cx);
+                        });
+                    })
+                },
+                on_reset: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |app, cx| app.reset_mrpack_selection(cx));
+                    })
+                },
+                on_set_all: {
+                    let entity = entity.clone();
+                    Rc::new(move |checked, _window, cx| {
+                        entity.update(cx, |app, cx| {
+                            app.set_all_mrpack_selection(checked, cx);
+                        });
+                    })
+                },
+            };
+            crate::views::mrpack_export::render(&self.tokens, state, &handlers)
+        });
+
+        let shortcut_modal = self.shortcut_modal.as_ref().map(|state| {
+            let handlers = crate::views::shortcut_modal::ShortcutModalHandlers {
+                on_close: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |app, cx| app.close_shortcut_modal(cx));
+                    })
+                },
+                on_create: {
+                    let entity = entity.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |app, cx| app.create_shortcut(cx));
+                    })
+                },
+                on_delete: {
+                    let entity = entity.clone();
+                    Rc::new(move |path, _window, cx| {
+                        entity.update(cx, |app, cx| app.delete_shortcut_entry(path, cx));
+                    })
+                },
+                on_toggle_desktop: {
+                    let entity = entity.clone();
+                    Rc::new(move |checked, _window, cx| {
+                        entity.update(cx, |app, cx| app.set_shortcut_desktop(checked, cx));
+                    })
+                },
+                on_toggle_applications: {
+                    let entity = entity.clone();
+                    Rc::new(move |checked, _window, cx| {
+                        entity.update(cx, |app, cx| app.set_shortcut_applications(checked, cx));
+                    })
+                },
+            };
+            crate::views::shortcut_modal::render(&self.tokens, state, &handlers)
+        });
+
         let java_prompt_modal = self.java_prompt.as_ref().map(|prompt| {
             let handlers = crate::views::java_prompt::JavaPromptHandlers {
                 on_cancel: {
@@ -1044,6 +1128,20 @@ impl Render for CubicApp {
                     let uuid = uuid.clone();
                     Rc::new(move |_window, cx| {
                         entity.update(cx, |app, cx| app.export_instance_by_uuid(uuid.clone(), cx));
+                    })
+                },
+                on_export_mrpack: {
+                    let entity = entity.clone();
+                    let uuid = uuid.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |app, cx| app.open_mrpack_export(uuid.clone(), cx));
+                    })
+                },
+                on_shortcut: {
+                    let entity = entity.clone();
+                    let uuid = uuid.clone();
+                    Rc::new(move |_window, cx| {
+                        entity.update(cx, |app, cx| app.open_shortcut_modal(uuid.clone(), cx));
                     })
                 },
                 on_delete: {
@@ -1378,6 +1476,8 @@ impl Render for CubicApp {
             .when_some(instance_drawer_element, |this, drawer| this.child(drawer))
             .when_some(create_modal, |this, modal| this.child(modal))
             .when_some(delete_modal, |this, modal| this.child(modal))
+            .when_some(mrpack_modal, |this, modal| this.child(modal))
+            .when_some(shortcut_modal, |this, modal| this.child(modal))
             .when_some(java_prompt_modal, |this, modal| this.child(modal))
             .when_some(modpack_update_modal, |this, modal| this.child(modal))
             .when_some(context_menu, |this, menu| this.child(menu))

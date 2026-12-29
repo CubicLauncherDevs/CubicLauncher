@@ -42,7 +42,7 @@ fn tune_allocator() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn tune_allocator() {}
 
-pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
+pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool, launch_instance: Option<String>) {
     tune_allocator();
     crate::services::instances::migrate_legacy_home();
     let crash_test = crate::services::crash_report::dev_crash_trigger();
@@ -727,6 +727,8 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         delete_target: None,
                         delete_busy: false,
                         delete_error: None,
+                        mrpack_export: None,
+                        shortcut_modal: None,
                         session_uuid: None,
                         session_started: None,
                         session_base_playtime: 0,
@@ -1184,6 +1186,11 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                         })
                         .detach();
                     });
+                    if let Some(uuid) = &launch_instance {
+                        view.update(cx, |app, cx| {
+                            app.launch_instance_by_uuid(uuid, None, cx);
+                        });
+                    }
                     view
                 },
             );
