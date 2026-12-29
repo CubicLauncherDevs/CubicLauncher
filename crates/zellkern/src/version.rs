@@ -155,7 +155,7 @@ pub fn is_pre_1_6(version: &str) -> bool {
         .trim()
         .to_ascii_lowercase();
 
-    let legacy_prefix = matches!(base.as_bytes().first(), Some(b'a' | b'b' | b'c'))
+    let legacy_prefix = matches!(base.as_bytes().first(), Some(b'a'..=b'c'))
         && base.as_bytes().get(1).is_some_and(u8::is_ascii_digit);
     if legacy_prefix || base.starts_with("rd-") || base.starts_with("inf-") {
         return true;
