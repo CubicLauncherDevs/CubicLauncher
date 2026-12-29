@@ -18,6 +18,7 @@ pub struct Collapsible {
     content_visible: bool,
     content_fixed: bool,
     content_height: f32,
+    dynamic_height: bool,
     divider: bool,
     on_toggle: Option<BoxRefCallback2<bool, gpui::MouseDownEvent>>,
     on_measure: Option<Callback1<f32>>,
@@ -33,6 +34,7 @@ impl Collapsible {
             content_visible: false,
             content_fixed: false,
             content_height: 320.0,
+            dynamic_height: false,
             divider: false,
             on_toggle: None,
             on_measure: None,
@@ -66,6 +68,14 @@ impl Collapsible {
 
     pub fn content_height(mut self, height: f32) -> Self {
         self.content_height = height.max(0.0);
+        self
+    }
+
+    /// Con esto abierto, el recorte sigue al alto medido al instante en vez
+    /// de esperar al spring: adentro hay un textarea redimensionable y el
+    /// lag esconde el handle apenas empezás el drag.
+    pub fn dynamic_height(mut self, dynamic: bool) -> Self {
+        self.dynamic_height = dynamic;
         self
     }
 
@@ -231,6 +241,7 @@ impl Collapsible {
                 });
         }
         let denominator = full_height.max(1.0);
+        let dynamic_height = self.dynamic_height;
         let body = body
             .with_spring(
                 ElementId::Name(SharedString::from(format!("{id}-height"))),
@@ -240,7 +251,12 @@ impl Collapsible {
                     .from(0.0),
                 move |this, height| {
                     let height = height.clamp(0.0, full_height);
-                    this.max_h(px(height))
+                    let clip = if dynamic_height && open {
+                        height.max(full_height)
+                    } else {
+                        height
+                    };
+                    this.max_h(px(clip))
                         .opacity((height / denominator).clamp(0.0, 1.0))
                 },
             )

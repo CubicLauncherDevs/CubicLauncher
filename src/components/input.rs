@@ -4,12 +4,13 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, Hsla,
-    InteractiveElement, IntoElement, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement, Pixels, Point, Render, ShapedLine,
-    SharedString, StatefulInteractiveElement, Style, Styled, TextRun, UTF16Selection,
-    UnderlineStyle, Window, actions, canvas, div, fill, point, px, relative, size,
+    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Element,
+    ElementId, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable,
+    GlobalElementId, Hsla, InteractiveElement, IntoElement, KeyBinding, LayoutId, LongPressEvent,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    ParentElement, Pixels, Point, Render, ShapedLine, SharedString, StatefulInteractiveElement,
+    Style, Styled, TextRun, TouchPhase, UTF16Selection, UnderlineStyle, Window, actions, canvas,
+    div, fill, point, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -56,6 +57,51 @@ pub fn register_key_bindings(cx: &mut App) {
         KeyBinding::new("end", End, context),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, context),
     ]);
+}
+
+/// Rango de la palabra que toca `index`; si el índice cae sobre un espacio o
+/// signo pegado a una palabra, la selecciona a esa.
+pub(crate) fn word_range_at(text: &str, index: usize) -> Range<usize> {
+    fn is_word(c: char) -> bool {
+        c.is_alphanumeric() || c == '_'
+    }
+    let index = index.min(text.len());
+    let mut start = index;
+    let mut end = index;
+    if let Some(prev) = text[..index].chars().next_back()
+        && is_word(prev)
+    {
+        start = index - prev.len_utf8();
+        while start > 0 {
+            let prev = text[..start].chars().next_back().unwrap();
+            if !is_word(prev) {
+                break;
+            }
+            start -= prev.len_utf8();
+        }
+    }
+    if start == index
+        && let Some(next) = text[index..].chars().next()
+        && is_word(next)
+    {
+        end = index + next.len_utf8();
+        while end < text.len() {
+            let next = text[end..].chars().next().unwrap();
+            if !is_word(next) {
+                break;
+            }
+            end += next.len_utf8();
+        }
+        return index..end;
+    }
+    while end < text.len() {
+        let next = text[end..].chars().next().unwrap();
+        if !is_word(next) {
+            break;
+        }
+        end += next.len_utf8();
+    }
+    start..end
 }
 
 pub struct TextInput {
@@ -182,6 +228,9 @@ impl TextInput {
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         if self.disabled != disabled {
             self.disabled = disabled;
+            if disabled {
+                self.is_selecting = false;
+            }
             cx.notify();
         }
     }
@@ -237,8 +286,27 @@ impl TextInput {
     }
 
     fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_all_text(window, cx);
+    }
+
+    fn select_all_text(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.move_to(0, window, cx);
         self.select_to(self.content.len(), window, cx)
+    }
+
+    fn select_word_at(&mut self, index: usize, window: &Window, cx: &mut Context<Self>) {
+        let range = word_range_at(&self.content, index);
+        if range.is_empty() {
+            self.move_to(range.start, window, cx);
+            return;
+        }
+        // El borde más cercano queda como extremo activo: al arrastrar, la
+        // selección crece desde ahí como en un campo de texto de celular.
+        self.selection_reversed =
+            index.saturating_sub(range.start) <= range.end.saturating_sub(index);
+        self.selected_range = range;
+        window.notify_text_selection_changed(&self.focus_handle);
+        cx.notify()
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
@@ -320,34 +388,32 @@ impl TextInput {
         }
     }
 
+    fn align_offset(&self, line: &ShapedLine, width: Pixels) -> Pixels {
+        if line.width() > width {
+            return px(0.0);
+        }
+        match self.align {
+            InputAlign::Left => px(0.0),
+            InputAlign::Center => ((width - line.width()) / 2.0).max(px(0.0)),
+            InputAlign::Right => (width - line.width()).max(px(0.0)),
+        }
+    }
+
     fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
         if self.content.is_empty() {
             return 0;
         }
         let (Some(bounds), Some(line)) = (self.last_bounds.as_ref(), self.last_layout.as_ref())
         else {
-            return 0;
+            return self.cursor_offset();
         };
-        if position.y < bounds.top() {
-            return 0;
-        }
-        if position.y > bounds.bottom() {
-            return self.content.len();
-        }
         if line.text != self.display_text() {
             return self.cursor_offset();
         }
-        // Mismo origen que el paint: texto alineado y scrolleado. Sin esto el
-        // caret caía corrido en inputs con scroll o alineados al centro/derecha.
-        let align_offset = if line.width() > bounds.size.width {
-            px(0.0)
-        } else {
-            match self.align {
-                InputAlign::Left => px(0.0),
-                InputAlign::Center => ((bounds.size.width - line.width()) / 2.0).max(px(0.0)),
-                InputAlign::Right => (bounds.size.width - line.width()).max(px(0.0)),
-            }
-        };
+        // Sin corte por Y: un toque en el padding superior/inferior también
+        // ubica el caret por X. Mismo origen que el paint (alineado y
+        // scrolleado); sin esto caía corrido en inputs con scroll o al centro.
+        let align_offset = self.align_offset(line, bounds.size.width);
         line.closest_index_for_x(position.x - bounds.left() - align_offset + self.scroll_x)
     }
 
@@ -548,13 +614,14 @@ impl EntityInputHandler for TextInput {
             return None;
         }
         let range = self.range_from_utf16(&range_utf16);
+        let align_offset = self.align_offset(last_layout, bounds.size.width);
         Some(Bounds::from_corners(
             point(
-                bounds.left() + last_layout.x_for_index(range.start),
+                bounds.left() + align_offset - self.scroll_x + last_layout.x_for_index(range.start),
                 bounds.top(),
             ),
             point(
-                bounds.left() + last_layout.x_for_index(range.end),
+                bounds.left() + align_offset - self.scroll_x + last_layout.x_for_index(range.end),
                 bounds.bottom(),
             ),
         ))
@@ -578,19 +645,16 @@ impl EntityInputHandler for TextInput {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        let line_point = self.last_bounds?.localize(&point)?;
-        let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.display_text() {
-            return None;
-        }
-        let utf8_index = last_layout.closest_index_for_x(line_point.x + self.scroll_x);
-        Some(self.offset_to_utf16(utf8_index))
+        let utf8_index = self.index_for_mouse_position(point);
+        Some(self.offset_to_utf16(utf8_index.min(self.content.len())))
     }
 }
 
 struct TextElement {
     input: Entity<TextInput>,
     align: InputAlign,
+    padding_x: Pixels,
+    padding_y: Pixels,
     placeholder_color: Hsla,
     selection_color: Hsla,
     cursor_color: Hsla,
@@ -785,22 +849,89 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let focus_handle = self.input.read(cx).focus_handle.clone();
+        let (focus_handle, disabled) = {
+            let input = self.input.read(cx);
+            (input.focus_handle.clone(), input.disabled)
+        };
         window.handle_input(
             &focus_handle,
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
-        // Click afuera del input: soltar el foco (el caret solo se pinta
-        // enfocado). GPUI no blurea al clickear zona no-focuseable.
-        if focus_handle.is_focused(window) {
-            let input_bounds = bounds;
-            window.on_mouse_event(move |event: &MouseDownEvent, _phase, window, cx| {
-                if !input_bounds.contains(&event.position) {
-                    window.blur(cx);
+        // Long-press táctil: selecciona la palabra y el arrastre posterior
+        // extiende la selección, como en un celular. Solo se reclama si el
+        // toque empezó dentro del control (con su padding incluido).
+        let hit_bounds = Bounds::new(
+            point(
+                bounds.left() - self.padding_x,
+                bounds.top() - self.padding_y,
+            ),
+            size(
+                bounds.size.width + self.padding_x + self.padding_x,
+                bounds.size.height + self.padding_y + self.padding_y,
+            ),
+        );
+        let input = self.input.clone();
+        window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            match event.phase {
+                TouchPhase::Started if !disabled && hit_bounds.contains(&event.start_position) => {
+                    input.update(cx, |this, cx| {
+                        this.is_selecting = true;
+                        window.focus(&this.focus_handle, cx);
+                        window.request_virtual_keyboard();
+                        let index = this.index_for_mouse_position(event.start_position);
+                        this.select_word_at(index, window, cx);
+                    });
+                    window.capture_long_press(&input);
+                    window.prevent_default();
                 }
-            });
-        }
+                TouchPhase::Moved if window.has_long_press_capture(&input) => {
+                    input.update(cx, |this, cx| {
+                        if this.is_selecting {
+                            let index = this.index_for_mouse_position(event.position);
+                            this.select_to(index, window, cx);
+                        }
+                    });
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled
+                    if window.has_long_press_capture(&input) =>
+                {
+                    input.update(cx, |this, _cx| this.is_selecting = false);
+                }
+                _ => {}
+            }
+        });
+        // Arrastrar fuera del input: los listeners del div solo reciben
+        // eventos con hover, así que la selección se sigue con listeners de
+        // ventana hasta soltar el botón en cualquier lado. Siempre
+        // registrados: si se registraran recién al empezar el drag, el
+        // primer movimiento puede llegar antes del próximo paint.
+        let input = self.input.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble {
+                input.update(cx, |this, cx| {
+                    if this.is_selecting {
+                        let index = this.index_for_mouse_position(event.position);
+                        this.select_to(index, window, cx);
+                    }
+                });
+            }
+        });
+        let input = self.input.clone();
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
+            if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                input.update(cx, |this, _cx| this.is_selecting = false);
+            }
+        });
+        let input = self.input.clone();
+        window.on_mouse_event(move |_: &MouseExitEvent, phase, _window, cx| {
+            if phase == DispatchPhase::Bubble {
+                input.update(cx, |this, _cx| this.is_selecting = false);
+            }
+        });
         let line = prepaint.line.take().unwrap();
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             if let Some(selection) = prepaint.selection.take() {
@@ -872,6 +1003,9 @@ impl Render for TextInput {
             .w_full()
             .key_context("CubicTextInput")
             .track_focus(&focus_handle)
+            // El hitbox del div incluye padding y borde: clickear dentro no
+            // blurea, clickear afuera sí (GPUI no blurea zona no-focuseable).
+            .on_mouse_down_out(|_, window, cx| window.blur(cx))
             .cursor(CursorStyle::IBeam)
             .when(disabled, |this| {
                 this.opacity(tokens.disabled_opacity).cursor_default()
@@ -897,11 +1031,15 @@ impl Render for TextInput {
                             this.is_selecting = true;
                             window.focus(&this.focus_handle, cx);
                             window.request_virtual_keyboard();
+                            let index = this.index_for_mouse_position(event.position);
                             if event.modifiers.shift {
-                                let index = this.index_for_mouse_position(event.position);
                                 this.select_to(index, window, cx);
+                            } else if event.click_count >= 3 {
+                                this.select_all_text(window, cx);
+                            } else if event.click_count == 2 {
+                                // Doble click (o doble tap): palabra completa.
+                                this.select_word_at(index, window, cx);
                             } else {
-                                let index = this.index_for_mouse_position(event.position);
                                 this.move_to(index, window, cx);
                             }
                         }),
@@ -960,6 +1098,8 @@ impl Render for TextInput {
             .child(div().w_full().child(TextElement {
                 input: cx.entity(),
                 align: self.align,
+                padding_x: horizontal_padding,
+                padding_y: vertical_padding,
                 placeholder_color,
                 selection_color,
                 cursor_color,
@@ -1309,5 +1449,22 @@ impl Render for Slider {
                 .absolute()
                 .size_full(),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::word_range_at;
+
+    #[test]
+    fn word_range_at_word_and_edges() {
+        assert_eq!(word_range_at("hola mundo", 1), 0..4);
+        assert_eq!(word_range_at("hola mundo", 4), 0..4);
+        assert_eq!(word_range_at("hola mundo", 5), 5..10);
+        assert_eq!(word_range_at("hola mundo", 10), 5..10);
+        assert_eq!(word_range_at("hola  mundo", 5), 5..5);
+        assert_eq!(word_range_at("", 0), 0..0);
+        assert_eq!(word_range_at("a-b_c", 3), 2..5);
+        assert_eq!(word_range_at("ñandú x", 2), 0..7);
     }
 }

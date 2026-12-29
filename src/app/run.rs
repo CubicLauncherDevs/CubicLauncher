@@ -773,6 +773,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool) {
                             saving: false,
                             saving_gen: 0,
                             sections: [true; 4],
+                            advanced_height: 500.0,
                             options_profile_select: instance_editor_options_profile_select,
                             profiles: Vec::new(),
                             options_profile_id: String::new(),

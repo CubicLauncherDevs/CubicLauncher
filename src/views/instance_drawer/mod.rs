@@ -54,6 +54,7 @@ pub struct InstanceDrawerState<'a> {
     pub saving: bool,
     pub version_valid: bool,
     pub sections: [bool; 4],
+    pub advanced_height: f32,
     pub options_profile_select: &'a Entity<Select>,
     pub options_auto_apply: bool,
     pub options_busy: bool,
@@ -73,6 +74,7 @@ pub struct InstanceDrawerState<'a> {
 pub struct InstanceDrawerHandlers {
     pub on_close: Callback,
     pub on_toggle_section: Callback1<usize>,
+    pub on_measure_advanced: Callback1<f32>,
     pub on_select_icon: Callback1<Option<String>>,
     pub on_upload_icon: Callback,
     pub on_select_loader: Callback1<String>,
@@ -329,7 +331,7 @@ fn section_height(index: usize, state: &InstanceDrawerState) -> f32 {
                 + if state.version_installed { 30.0 } else { 0.0 };
             640.0 + mods * 48.0 + extras
         }
-        2 => 500.0,
+        2 => state.advanced_height,
         3 => {
             320.0
                 + if state.options_show_save_form {
@@ -350,14 +352,24 @@ fn section_shell(
     content: AnyElement,
 ) -> AnyElement {
     let on_toggle = handlers.on_toggle_section.clone();
-    let collapsible = Collapsible::new(SECTION_IDS[index], SECTION_TITLES[index])
+    let mut collapsible = Collapsible::new(SECTION_IDS[index], SECTION_TITLES[index])
         .icon(SECTION_ICONS[index])
         .open(state.sections[index])
         .content_visible(true)
         .content_height(section_height(index, state))
         .divider(index + 1 < SECTION_TITLES.len())
-        .on_toggle(move |_new_open, _event, window, cx| on_toggle(index, window, cx))
-        .render(tokens, || content);
+        .on_toggle(move |_new_open, _event, window, cx| on_toggle(index, window, cx));
+    // El textarea de JVM se puede agrandar arrastrando: sin medir, el
+    // max_h fijo de la sección lo recorta y el handle desaparece.
+    if index == 2 {
+        let on_measure = handlers.on_measure_advanced.clone();
+        collapsible = collapsible
+            .dynamic_height(true)
+            .on_measure(move |height, window, cx| {
+                on_measure(height, window, cx);
+            });
+    }
+    let collapsible = collapsible.render(tokens, || content);
     div()
         .w_full()
         .flex_shrink_0()

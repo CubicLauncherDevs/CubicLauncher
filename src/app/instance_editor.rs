@@ -54,6 +54,7 @@ pub(super) struct InstanceEditorState {
     pub(super) saving: bool,
     pub(super) saving_gen: u64,
     pub(super) sections: [bool; 4],
+    pub(super) advanced_height: f32,
     pub(super) options_profile_select: Entity<Select>,
     pub(super) profiles: Vec<OptionsProfile>,
     pub(super) options_profile_id: String,
@@ -1578,6 +1579,7 @@ impl CubicApp {
             saving: self.instance_editor.saving,
             version_valid: self.instance_editor_version_valid(),
             sections: self.instance_editor.sections,
+            advanced_height: self.instance_editor.advanced_height,
             options_profile_select: &self.instance_editor.options_profile_select,
             options_auto_apply: self.instance_editor.options_auto_apply,
             options_busy: self.instance_editor.options_busy,
@@ -1603,6 +1605,17 @@ impl CubicApp {
                 let entity = entity.clone();
                 Rc::new(move |index, _window, cx| {
                     entity.update(cx, |app, cx| app.instance_editor_toggle_section(index, cx));
+                })
+            },
+            on_measure_advanced: {
+                let entity = entity.clone();
+                Rc::new(move |height, _window, cx| {
+                    entity.update(cx, |app, cx| {
+                        if (app.instance_editor.advanced_height - height).abs() > 0.5 {
+                            app.instance_editor.advanced_height = height;
+                            cx.notify();
+                        }
+                    });
                 })
             },
             on_select_icon: {

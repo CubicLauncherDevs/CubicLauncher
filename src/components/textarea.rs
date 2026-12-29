@@ -1,14 +1,16 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, Hsla, InteractiveElement,
-    IntoElement, KeyBinding, LayoutId, MouseButton, MouseDownEvent, PaintQuad, ParentElement,
-    Pixels, Point, Render, SharedString, Style, Styled, TextRun, UTF16Selection, Window, actions,
-    div, fill, point, px, relative, size,
+    App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Element, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, Hsla,
+    InteractiveElement, IntoElement, KeyBinding, LayoutId, LongPressEvent, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement, Pixels,
+    Point, Render, SharedString, Style, Styled, TextRun, TouchPhase, UTF16Selection, Window,
+    actions, div, fill, point, px, relative, size,
 };
 
 use crate::callbacks::*;
+use crate::components::input::word_range_at;
 use crate::theme::Tokens;
 
 actions!(
@@ -62,6 +64,10 @@ pub struct TextArea {
     selection_start: usize,
     selection_end: usize,
     marked_range: Option<Range<usize>>,
+    last_lines: Vec<gpui::WrappedLine>,
+    last_bounds: Option<Bounds<Pixels>>,
+    last_display_text: SharedString,
+    last_line_height: Pixels,
     is_selecting: bool,
     height: f32,
     scroll_y: Pixels,
@@ -93,6 +99,13 @@ impl TextArea {
             selection_start: end,
             selection_end: end,
             marked_range: None,
+            last_lines: Vec::new(),
+            last_bounds: None,
+            last_display_text: SharedString::default(),
+            // window.line_height() en un evento devuelve el default de la
+            // raíz, no el del div (17px): el mapeo click→índice debe usar el
+            // alto con el que se pintó, guardado en el prepaint.
+            last_line_height: px(17.0),
             is_selecting: false,
             height: 60.0,
             scroll_y: px(0.0),
@@ -174,6 +187,83 @@ impl TextArea {
         self.selection_end = offset;
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify();
+    }
+
+    fn select_all_text(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.selection_start = 0;
+        self.selection_end = self.content.len();
+        self.cursor = self.content.len();
+        window.notify_text_selection_changed(&self.focus_handle);
+        cx.notify();
+    }
+
+    fn select_word_at(&mut self, index: usize, window: &Window, cx: &mut Context<Self>) {
+        let range = word_range_at(&self.content, index);
+        if range.is_empty() {
+            self.set_cursor(range.start, window, cx);
+            return;
+        }
+        // El borde más cercano queda activo (cursor/selection_end): al
+        // arrastrar, la selección crece desde ahí.
+        if index.saturating_sub(range.start) <= range.end.saturating_sub(index) {
+            self.selection_start = range.end;
+            self.selection_end = range.start;
+            self.cursor = range.start;
+        } else {
+            self.selection_start = range.start;
+            self.selection_end = range.end;
+            self.cursor = range.end;
+        }
+        window.notify_text_selection_changed(&self.focus_handle);
+        cx.notify();
+    }
+
+    fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
+        if self.content.is_empty() {
+            return 0;
+        }
+        let (Some(bounds), lines) = (&self.last_bounds, &self.last_lines) else {
+            return self.cursor;
+        };
+        if lines.is_empty() || self.last_display_text != self.content {
+            return self.cursor;
+        }
+        let line_height = self.last_line_height;
+        let local_x = (position.x - bounds.left()).max(px(0.0));
+        let local_y = f32::from(position.y - bounds.top() + self.scroll_y);
+        let mut y = 0.0f32;
+        let mut offset = 0usize;
+        for (index, line) in lines.iter().enumerate() {
+            let height = f32::from(line.size(line_height).height);
+            if local_y < y + height || index + 1 == lines.len() {
+                let rel_y = (local_y - y).max(0.0);
+                let local =
+                    match line.closest_index_for_position(point(local_x, px(rel_y)), line_height) {
+                        Ok(ix) | Err(ix) => ix,
+                    };
+                return (offset + local).min(self.content.len());
+            }
+            offset += line.len() + 1;
+            y += height;
+        }
+        self.content.len()
+    }
+
+    fn content_position(&self, index: usize) -> Option<Point<Pixels>> {
+        let line_height = self.last_line_height;
+        let mut y = px(0.0);
+        let mut offset = 0usize;
+        for (line_index, line) in self.last_lines.iter().enumerate() {
+            let end = offset + line.len();
+            if index <= end || line_index + 1 == self.last_lines.len() {
+                let local = index.saturating_sub(offset).min(line.len());
+                let pos = line.position_for_index(local, line_height)?;
+                return Some(point(pos.x, y + pos.y));
+            }
+            offset = end + 1;
+            y += line.size(line_height).height;
+        }
+        None
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
@@ -268,11 +358,7 @@ impl TextArea {
     }
 
     fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
-        self.selection_start = 0;
-        self.selection_end = self.content.len();
-        self.cursor = self.content.len();
-        window.notify_text_selection_changed(&self.focus_handle);
-        cx.notify();
+        self.select_all_text(window, cx);
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
@@ -482,21 +568,34 @@ impl EntityInputHandler for TextArea {
 
     fn bounds_for_range(
         &mut self,
-        _range_utf16: Range<usize>,
+        range_utf16: Range<usize>,
         bounds: Bounds<Pixels>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        Some(bounds)
+        if self.last_lines.is_empty() || self.last_display_text != self.content {
+            return None;
+        }
+        let range = self.range_from_utf16(&range_utf16);
+        let start = self.content_position(range.start)?;
+        let end = self.content_position(range.end)?;
+        Some(Bounds::from_corners(
+            point(
+                bounds.left() + start.x,
+                bounds.top() + start.y - self.scroll_y,
+            ),
+            point(bounds.left() + end.x, bounds.top() + end.y - self.scroll_y),
+        ))
     }
 
     fn character_index_for_point(
         &mut self,
-        _point: Point<Pixels>,
+        point: Point<Pixels>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        Some(0)
+        let index = self.index_for_mouse_position(point);
+        Some(self.offset_to_utf16(index))
     }
 }
 
@@ -509,8 +608,9 @@ struct TextAreaElement {
 
 struct PrepaintState {
     lines: Vec<gpui::WrappedLine>,
+    display_text: SharedString,
     cursor: Option<PaintQuad>,
-    selection: Option<PaintQuad>,
+    selection: Vec<PaintQuad>,
     scroll_y: Pixels,
 }
 
@@ -571,6 +671,7 @@ impl Element for TextAreaElement {
         } else {
             (content, style.color)
         };
+        let display_text_stored = display_text.clone();
         let run = TextRun {
             len: display_text.len(),
             font: style.font(),
@@ -631,31 +732,62 @@ impl Element for TextAreaElement {
         }
         let scroll_y = px(scroll);
         let changed = self.area.update(cx, |area, _cx| {
-            let changed = area.content_height != total_height || area.scroll_y != scroll_y;
+            let changed = area.content_height != total_height
+                || area.scroll_y != scroll_y
+                || area.last_line_height != line_height;
             area.content_height = total_height;
             area.scroll_y = scroll_y;
+            area.last_line_height = line_height;
             changed
         });
         if changed {
             cx.notify(window.current_view());
         }
 
-        let mut selection_quad = None;
-        if !selection.is_empty()
-            && let (Some(start), Some(end)) = (locate(selection.start), locate(selection.end))
-        {
-            let start_point = point(bounds.left() + start.x, bounds.top() + start.y - scroll_y);
-            let end_point = point(bounds.left() + end.x, bounds.top() + end.y - scroll_y);
-            selection_quad = Some(fill(
-                Bounds::new(
-                    start_point,
-                    size(
-                        (end_point.x - start_point.x).max(px(2.0)),
-                        (end_point.y - start_point.y).max(line_height),
-                    ),
-                ),
-                self.selection_color,
-            ));
+        // Un quad por renglón visual tocado: las líneas del medio quedan
+        // enteras y la primera/última cortan en el borde de la selección.
+        // Un solo rectángulo cubría un bloque entre ambos puntos.
+        let mut selection_quads = Vec::new();
+        if !selection.is_empty() {
+            let mut y_before = px(0.0);
+            for (line_index, line) in lines.iter().enumerate() {
+                let line_start = line_starts[line_index];
+                let line_end = line_start + line.len();
+                let lo = selection.start.max(line_start);
+                let hi = selection.end.min(line_end);
+                if lo < hi {
+                    for range in subline_ranges(line) {
+                        let seg_lo = lo.max(line_start + range.start);
+                        let seg_hi = hi.min(line_start + range.end);
+                        if seg_lo >= seg_hi {
+                            continue;
+                        }
+                        let Some(start_pos) =
+                            line.position_for_index(seg_lo - line_start, line_height)
+                        else {
+                            continue;
+                        };
+                        let end_pos = line.position_for_index(seg_hi - line_start, line_height);
+                        // position_for_index salta de renglón en el borde:
+                        // ahí el tramo llega hasta el final del renglón.
+                        let end_x = match end_pos {
+                            Some(pos) if pos.y <= start_pos.y => pos.x,
+                            _ => bounds.size.width,
+                        };
+                        selection_quads.push(fill(
+                            Bounds::new(
+                                point(
+                                    bounds.left() + start_pos.x,
+                                    bounds.top() + y_before + start_pos.y - scroll_y,
+                                ),
+                                size((end_x - start_pos.x).max(px(2.0)), line_height),
+                            ),
+                            self.selection_color,
+                        ));
+                    }
+                }
+                y_before += line.size(line_height).height;
+            }
         }
 
         let cursor = if content_is_empty {
@@ -680,8 +812,9 @@ impl Element for TextAreaElement {
 
         PrepaintState {
             lines: lines.into_iter().collect(),
+            display_text: display_text_stored,
             cursor,
-            selection: selection_quad,
+            selection: selection_quads,
             scroll_y,
         }
     }
@@ -702,11 +835,93 @@ impl Element for TextAreaElement {
             ElementInputHandler::new(bounds, self.area.clone()),
             cx,
         );
+        // Long-press táctil: selecciona la palabra y el arrastre posterior
+        // extiende la selección desde arriba del dedo, como en un celular.
+        let hit_bounds = Bounds::new(
+            point(bounds.left() - px(10.0), bounds.top() - px(8.0)),
+            size(bounds.size.width + px(20.0), bounds.size.height + px(16.0)),
+        );
+        let area_entity = self.area.clone();
+        window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            match event.phase {
+                TouchPhase::Started if hit_bounds.contains(&event.start_position) => {
+                    area_entity.update(cx, |this, cx| {
+                        this.resizing = false;
+                        this.is_selecting = true;
+                        window.focus(&this.focus_handle, cx);
+                        if !this.read_only {
+                            window.request_virtual_keyboard();
+                        }
+                        let index = this.index_for_mouse_position(event.start_position);
+                        this.select_word_at(index, window, cx);
+                    });
+                    window.capture_long_press(&area_entity);
+                    window.prevent_default();
+                }
+                TouchPhase::Moved if window.has_long_press_capture(&area_entity) => {
+                    area_entity.update(cx, |this, cx| {
+                        if this.is_selecting {
+                            let position =
+                                point(event.position.x, event.position.y - this.last_line_height);
+                            let index = this.index_for_mouse_position(position);
+                            this.select_to(index, window, cx);
+                        }
+                    });
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled
+                    if window.has_long_press_capture(&area_entity) =>
+                {
+                    area_entity.update(cx, |this, _cx| this.is_selecting = false);
+                }
+                _ => {}
+            }
+        });
+        // Arrastrar fuera del área (selección o resize): los listeners del
+        // div solo reciben eventos con hover; estos de ventana siguen hasta
+        // soltar en cualquier lado. Se registran siempre: si recién se
+        // registraran al empezar el drag, el primer movimiento ya salió del
+        // handle (está en el borde) antes del próximo paint.
+        let area_entity = self.area.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble {
+                area_entity.update(cx, |this, cx| {
+                    if this.resizing {
+                        let delta = f32::from(event.position.y - this.resize_start_y);
+                        this.height = (this.resize_start_height + delta).clamp(60.0, 400.0);
+                        cx.notify();
+                    } else if this.is_selecting {
+                        let index = this.index_for_mouse_position(event.position);
+                        this.select_to(index, window, cx);
+                    }
+                });
+            }
+        });
+        let area_entity = self.area.clone();
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
+            if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                area_entity.update(cx, |this, _cx| {
+                    this.is_selecting = false;
+                    this.resizing = false;
+                });
+            }
+        });
+        let area_entity = self.area.clone();
+        window.on_mouse_event(move |_: &MouseExitEvent, phase, _window, cx| {
+            if phase == DispatchPhase::Bubble {
+                area_entity.update(cx, |this, _cx| {
+                    this.is_selecting = false;
+                    this.resizing = false;
+                });
+            }
+        });
         let line_height = window.line_height();
         let scroll_y = prepaint.scroll_y;
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             let mut y = bounds.top() - scroll_y;
-            for line in prepaint.lines.drain(..) {
+            for line in &prepaint.lines {
                 let height = line.size(line_height).height;
                 let _ = line.paint(
                     point(bounds.left(), y),
@@ -718,14 +933,19 @@ impl Element for TextAreaElement {
                 );
                 y += height;
             }
-            if let Some(selection) = prepaint.selection.take() {
-                window.paint_quad(selection);
+            for quad in prepaint.selection.drain(..) {
+                window.paint_quad(quad);
             }
             if focus_handle.is_focused(window)
                 && let Some(cursor) = prepaint.cursor.take()
             {
                 window.paint_quad(cursor);
             }
+        });
+        self.area.update(cx, |area, _cx| {
+            area.last_lines = std::mem::take(&mut prepaint.lines);
+            area.last_bounds = Some(bounds);
+            area.last_display_text = prepaint.display_text.clone();
         });
     }
 }
@@ -784,27 +1004,52 @@ impl Render for TextArea {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
+            // El hitbox del div incluye padding y borde: clickear dentro no
+            // blurea, clickear afuera sí (GPUI no blurea zona no-focuseable).
+            .on_mouse_down_out(|_, window, cx| window.blur(cx))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     this.resizing = false;
                     this.is_selecting = true;
                     window.focus(&this.focus_handle, cx);
-                    let end = this.content.len();
-                    this.set_cursor(end, window, cx);
+                    if !this.read_only {
+                        window.request_virtual_keyboard();
+                    }
+                    let index = this.index_for_mouse_position(event.position);
+                    if event.modifiers.shift {
+                        this.select_to(index, window, cx);
+                    } else if event.click_count >= 3 {
+                        this.select_all_text(window, cx);
+                    } else if event.click_count == 2 {
+                        // Doble click (o doble tap): palabra completa.
+                        this.select_word_at(index, window, cx);
+                    } else {
+                        this.set_cursor(index, window, cx);
+                    }
                 }),
             )
             .on_mouse_move(
-                cx.listener(|this, event: &gpui::MouseMoveEvent, _window, cx| {
+                cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
                     if this.resizing {
                         let delta = f32::from(event.position.y - this.resize_start_y);
                         this.height = (this.resize_start_height + delta).clamp(60.0, 400.0);
                         cx.notify();
+                    } else if this.is_selecting {
+                        let index = this.index_for_mouse_position(event.position);
+                        this.select_to(index, window, cx);
                     }
                 }),
             )
             .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _event: &gpui::MouseUpEvent, _window, _cx| {
+                    this.is_selecting = false;
+                    this.resizing = false;
+                }),
+            )
+            .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _event: &gpui::MouseUpEvent, _window, _cx| {
                     this.is_selecting = false;
@@ -855,6 +1100,35 @@ impl Render for TextArea {
                     ),
             )
     }
+}
+
+/// Rangos en bytes de cada renglón visual (línea lógica partida por wrap).
+fn subline_ranges(line: &gpui::WrappedLine) -> Vec<Range<usize>> {
+    let mut cuts = vec![0usize];
+    let runs = line.runs();
+    for boundary in line.wrap_boundaries() {
+        let Some(run) = runs.get(boundary.run_ix) else {
+            continue;
+        };
+        // El glyph tras el último del renglón abre el siguiente.
+        let next = run
+            .glyphs
+            .get(boundary.glyph_ix + 1)
+            .map(|glyph| glyph.index)
+            .or_else(|| {
+                runs.get(boundary.run_ix + 1)
+                    .and_then(|run| run.glyphs.first())
+                    .map(|glyph| glyph.index)
+            });
+        if let Some(next) = next
+            && next > *cuts.last().unwrap()
+            && next < line.len()
+        {
+            cuts.push(next);
+        }
+    }
+    cuts.push(line.len());
+    cuts.windows(2).map(|pair| pair[0]..pair[1]).collect()
 }
 
 fn floor_boundary(text: &str, mut index: usize) -> usize {
