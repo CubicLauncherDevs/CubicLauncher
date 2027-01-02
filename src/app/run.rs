@@ -740,6 +740,8 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool, launch_instance: O
                         section_entries: Vec::new(),
                         section_loading: false,
                         section_error: None,
+                        screenshot_viewer: None,
+                        screenshot_generation: 0,
                         context_menu: None,
                         market: MarketState::new(
                             market_query,

@@ -62,14 +62,14 @@ pub(crate) fn exceeds_dimension(bytes: &[u8], max_dimension: u32) -> bool {
         .is_some_and(|(width, height)| width.max(height) > max_dimension)
 }
 
-fn source_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn source_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()
         .and_then(|reader| reader.into_dimensions().ok())
 }
 
-fn exceeds_pixel_limit(width: u32, height: u32) -> bool {
+pub(crate) fn exceeds_pixel_limit(width: u32, height: u32) -> bool {
     u64::from(width) * u64::from(height) > MAX_SOURCE_PIXELS
 }
 

@@ -1131,6 +1131,8 @@
 		"noInstalledMods": "No hay mods instalados",
 		"noSavedServers": "No hay servidores guardados",
 		"noScreenshotsFound": "No hay capturas",
+		"screenshotError": "No se pudo abrir la imagen.",
+		"openFolder": "Abrir carpeta",
 		"noWorlds": "No hay mundos",
 		"noResourcePacks": "No hay paquetes de recursos",
 		"noShaderPacks": "No hay shader packs",

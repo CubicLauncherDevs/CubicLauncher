@@ -254,6 +254,18 @@ impl Render for CubicApp {
                 entity.update(cx, |app, cx| app.select_instance_section(section, cx));
             })
         };
+        let on_screenshot_open: Callback1<String> = {
+            let entity = entity.clone();
+            Rc::new(move |name, _window, cx| {
+                entity.update(cx, |app, cx| app.open_screenshot(name, cx));
+            })
+        };
+        let on_screenshot_close: Callback = {
+            let entity = entity.clone();
+            Rc::new(move |_window, cx| {
+                entity.update(cx, |app, cx| app.close_screenshot(cx));
+            })
+        };
         let on_open_logs: Callback = {
             let entity = entity.clone();
             Rc::new(move |_window, cx| {
@@ -318,6 +330,7 @@ impl Render for CubicApp {
             section_entries: self.section_entries.clone(),
             section_loading: self.section_loading,
             section_error: self.section_error.clone(),
+            screenshot_viewer: self.screenshot_viewer.clone(),
             servers_view: if self.instance_section == "servers" {
                 Some(self.servers_view.clone())
             } else {
@@ -340,6 +353,8 @@ impl Render for CubicApp {
             on_open_logs,
             on_open_dir,
             on_section,
+            on_screenshot_open,
+            on_screenshot_close,
         };
         let modpack_bar = if self.selected_instance.is_some()
             && (self.modpack_pack.is_some() || self.modpack_loading || self.modpack_error.is_some())

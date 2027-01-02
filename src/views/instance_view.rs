@@ -1,13 +1,17 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, ElementId, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, SharedString, SpringAnimation, SpringConfig, StatefulInteractiveElement, Styled,
-    StyledImage, TextRun, Transformation, Window, canvas, div, img, percentage, point, px, svg,
+    Animation, AnimationExt, AnyElement, ElementId, InteractiveElement, IntoElement, MouseButton,
+    ObjectFit, ParentElement, SharedString, SpringAnimation, SpringConfig,
+    StatefulInteractiveElement, Styled, StyledImage, TextRun, Transformation, Window, canvas, div,
+    img, percentage, point, px, svg,
 };
 
 use crate::callbacks::*;
+use crate::components::modal::PixelsOrPercent;
+use crate::components::{Button, ButtonVariant, Modal};
 use crate::services::i18n;
 use crate::services::instances::{Instance, InstanceIcon};
 use crate::services::launch::LaunchStatus;
@@ -25,6 +29,13 @@ pub type BoolHandler = Callback1<bool>;
 pub type ActionHoverHandler = Callback2<usize, bool>;
 pub type ClickHandler = RefCallback<gpui::ClickEvent>;
 
+#[derive(Clone)]
+pub struct ScreenshotViewer {
+    pub name: String,
+    pub image: Option<Arc<gpui::RenderImage>>,
+    pub error: bool,
+}
+
 pub struct InstanceViewState {
     pub nav_hovered: bool,
     pub status_hovered: bool,
@@ -40,6 +51,7 @@ pub struct InstanceViewState {
     pub section_entries: Vec<(String, bool)>,
     pub section_loading: bool,
     pub section_error: Option<String>,
+    pub screenshot_viewer: Option<ScreenshotViewer>,
     pub servers_view: Option<gpui::Entity<ServersView>>,
     pub worlds_view: Option<gpui::Entity<WorldsView>>,
 }
@@ -55,6 +67,8 @@ pub struct InstanceViewHandlers {
     pub on_open_logs: Callback,
     pub on_open_dir: Callback1<Option<&'static str>>,
     pub on_section: Callback1<String>,
+    pub on_screenshot_open: Callback1<String>,
+    pub on_screenshot_close: Callback,
 }
 
 pub struct InstanceViewProps<'a> {
@@ -118,7 +132,7 @@ pub fn render(
                 .child(if state.active_section == "detalles" {
                     nav_card(tokens, instance, state, handlers, available_width, padding)
                 } else {
-                    section_panel(tokens, instance, state, handlers)
+                    section_panel(tokens, window, instance, state, handlers)
                 }),
         );
     }
@@ -150,6 +164,7 @@ fn section_subdir(section: &str) -> &'static str {
 
 fn section_panel(
     tokens: &Tokens,
+    window: &Window,
     instance: &Instance,
     state: &InstanceViewState,
     handlers: &InstanceViewHandlers,
@@ -263,7 +278,9 @@ fn section_panel(
                     .text_color(tokens.text_muted)
                     .child(i18n::t("instanceView.marketNotImplemented")),
             )
-            .child(entries_list(tokens, instance, &section, sub, state, false))
+            .child(entries_list(
+                tokens, instance, &section, sub, state, handlers, false,
+            ))
             .into_any_element()
     } else if state.section_loading {
         div()
@@ -313,10 +330,73 @@ fn section_panel(
             &section,
             sub,
             state,
+            handlers,
             section == "screenshots",
         )
     };
     panel = panel.child(body);
+    if let Some(viewer) = &state.screenshot_viewer {
+        let open_dir = handlers.on_open_dir.clone();
+        let close = handlers.on_screenshot_close.clone();
+        let close_footer = handlers.on_screenshot_close.clone();
+        let body = if viewer.error {
+            div()
+                .py(px(48.0))
+                .text_center()
+                .text_size(px(13.0))
+                .text_color(tokens.text_muted)
+                .child(i18n::t("instanceView.screenshotError"))
+        } else if let Some(image) = &viewer.image {
+            div()
+                .w_full()
+                .h(px(540.0))
+                .rounded(tokens.radius_sm)
+                .overflow_hidden()
+                .border_1()
+                .border_color(tokens.border)
+                .bg(tokens.bg_card)
+                .child(
+                    img(image.clone())
+                        .object_fit(ObjectFit::Contain)
+                        .size_full(),
+                )
+        } else {
+            div()
+                .w_full()
+                .py(px(64.0))
+                .text_center()
+                .text_size(px(13.0))
+                .text_color(tokens.text_secondary)
+                .child(i18n::t("common.loading"))
+        };
+        let footer = div()
+            .flex()
+            .items_center()
+            .gap(tokens.space_sm)
+            .child(
+                Button::new("screenshot-open-folder", i18n::t("instanceView.openFolder"))
+                    .variant(ButtonVariant::Secondary)
+                    .on_click(move |_event, window, cx| {
+                        open_dir(Some("screenshots"), window, cx);
+                    })
+                    .render(tokens),
+            )
+            .child(
+                Button::new("screenshot-close", i18n::t("instanceView.close"))
+                    .variant(ButtonVariant::Secondary)
+                    .on_click(move |_event, window, cx| {
+                        close_footer(window, cx);
+                    })
+                    .render(tokens),
+            );
+        let modal = Modal::new("screenshot-viewer")
+            .title(viewer.name.clone())
+            .width(PixelsOrPercent::Pixels(px(960.0)))
+            .scroll_body(true)
+            .on_close(move |window, cx| close(window, cx))
+            .render(tokens, window, body, Some(footer.into_any_element()), None);
+        panel = panel.child(modal);
+    }
     panel.into_any_element()
 }
 
@@ -358,6 +438,7 @@ fn entries_list(
     section: &str,
     sub: &str,
     state: &InstanceViewState,
+    handlers: &InstanceViewHandlers,
     gallery: bool,
 ) -> AnyElement {
     let root = std::path::Path::new(&instance.path).join(sub);
@@ -377,13 +458,23 @@ fn entries_list(
                     return None;
                 }
                 let path = root.join(name);
+                let on_open = handlers.on_screenshot_open.clone();
+                let name_for_click = name.clone();
                 Some(
                     div()
+                        .id(SharedString::from(format!("screenshot-thumb-{name}")))
                         .flex()
                         .flex_col()
                         .gap(px(6.0))
                         .w(px(190.0))
                         .min_w(px(190.0))
+                        .rounded(tokens.radius_sm)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(tokens.surface_hover))
+                        .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                            cx.stop_propagation();
+                            on_open(name_for_click.clone(), window, cx);
+                        })
                         .child(
                             div()
                                 .w_full()

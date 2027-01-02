@@ -854,6 +854,8 @@ impl CubicApp {
         self.section_entries.clear();
         self.section_loading = false;
         self.section_error = None;
+        self.screenshot_viewer = None;
+        self.screenshot_generation = self.screenshot_generation.wrapping_add(1);
         if self.selected_instance.is_some() {
             self.modpack_update_open = false;
             self.load_modpack(cx);
@@ -889,6 +891,8 @@ impl CubicApp {
         self.section_entries.clear();
         self.section_error = None;
         self.section_loading = false;
+        self.screenshot_viewer = None;
+        self.screenshot_generation = self.screenshot_generation.wrapping_add(1);
         if section == "detalles" {
             cx.notify();
             return;
@@ -988,6 +992,50 @@ impl CubicApp {
             .ok();
         })
         .detach();
+        cx.notify();
+    }
+
+    pub(super) fn open_screenshot(&mut self, name: String, cx: &mut Context<Self>) {
+        let Some(path) = self
+            .selected_instance
+            .as_deref()
+            .and_then(|uuid| self.instances.iter().find(|inst| inst.uuid == uuid))
+            .map(|inst| inst.path.clone())
+        else {
+            return;
+        };
+        self.screenshot_generation = self.screenshot_generation.wrapping_add(1);
+        let generation = self.screenshot_generation;
+        self.screenshot_viewer = Some(crate::views::instance_view::ScreenshotViewer {
+            name: name.clone(),
+            image: None,
+            error: false,
+        });
+        let handle = crate::services::tasks::spawn_blocking(move || {
+            crate::services::instances::load_screenshot(&path, &name)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = handle.await.unwrap_or_else(|error| Err(error.to_string()));
+            let _ = this.update(cx, |app, cx| {
+                if app.screenshot_generation != generation {
+                    return;
+                }
+                if let Some(viewer) = &mut app.screenshot_viewer {
+                    match result {
+                        Ok(image) => viewer.image = Some(image),
+                        Err(_) => viewer.error = true,
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn close_screenshot(&mut self, cx: &mut Context<Self>) {
+        self.screenshot_generation = self.screenshot_generation.wrapping_add(1);
+        self.screenshot_viewer = None;
         cx.notify();
     }
 

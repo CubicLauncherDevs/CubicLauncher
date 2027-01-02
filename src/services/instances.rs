@@ -405,6 +405,90 @@ pub fn open_instance_dir(instance_path: &str, sub_dir: Option<&str>) {
     }
 }
 
+const MAX_SCREENSHOT_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_SCREENSHOT_DIMENSION: u32 = 2048;
+
+/// Carga una captura para el visor. El archivo tiene que estar directo en
+/// `screenshots/` de la instancia: una carpeta de modpack puede traer
+/// symlinks y dimensiones hostiles, así que se acota antes de decodificar.
+pub fn load_screenshot(
+    instance_path: &str,
+    name: &str,
+) -> Result<std::sync::Arc<gpui::RenderImage>, String> {
+    use std::io::Read;
+
+    let fail = || "No se pudo abrir la imagen".to_string();
+    let file_name = Path::new(name);
+    if file_name.file_name().and_then(|n| n.to_str()) != Some(name) {
+        return Err(fail());
+    }
+    let extension = file_name
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_lowercase);
+    if !matches!(extension.as_deref(), Some("png" | "jpg" | "jpeg" | "webp")) {
+        return Err(fail());
+    }
+    let dir = Path::new(instance_path).join("screenshots");
+    let canon_dir = dir.canonicalize().map_err(|_| fail())?;
+    let canon = canon_dir.join(name).canonicalize().map_err(|_| fail())?;
+    if canon.parent() != Some(canon_dir.as_path()) || !canon.is_file() {
+        return Err(fail());
+    }
+    let file = std::fs::File::open(&canon).map_err(|_| fail())?;
+    if file.metadata().map_err(|_| fail())?.len() > MAX_SCREENSHOT_BYTES {
+        return Err(fail());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_SCREENSHOT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| fail())?;
+    if bytes.len() as u64 > MAX_SCREENSHOT_BYTES {
+        return Err(fail());
+    }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .map_err(|_| fail())?;
+    if !matches!(
+        reader.format(),
+        Some(image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP)
+    ) {
+        return Err(fail());
+    }
+    let Some((width, height)) = crate::assets::source_dimensions(&bytes) else {
+        return Err(fail());
+    };
+    if crate::assets::exceeds_pixel_limit(width, height) {
+        return Err(fail());
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(width);
+    limits.max_image_height = Some(height);
+    limits.max_alloc = Some(u64::from(width) * u64::from(height) * 4 + 8 * 1024 * 1024);
+    reader.limits(limits);
+    let mut decoded = reader.decode().map_err(|_| fail())?.into_rgba8();
+    let longest = decoded.width().max(decoded.height());
+    if longest > MAX_SCREENSHOT_DIMENSION {
+        let scale = MAX_SCREENSHOT_DIMENSION as f32 / longest as f32;
+        let target_width = ((decoded.width() as f32 * scale).round() as u32).max(1);
+        let target_height = ((decoded.height() as f32 * scale).round() as u32).max(1);
+        decoded = image::imageops::resize(
+            &decoded,
+            target_width,
+            target_height,
+            image::imageops::FilterType::Triangle,
+        );
+    }
+    let (width, height) = decoded.dimensions();
+    let mut pixels = decoded.into_raw();
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    gpui::RenderImage::from_bgra(width, height, pixels)
+        .map(std::sync::Arc::new)
+        .ok_or_else(fail)
+}
+
 pub async fn delete_instance(path: String) -> Result<(), String> {
     let dir = PathBuf::from(path);
     if dir.exists() {
@@ -1042,5 +1126,70 @@ mod tests {
         migrate_legacy_data(&home, &[legacy.clone()]);
         assert!(legacy.join("instances").is_dir());
         assert!(home.join("instances").join("inst-home").is_dir());
+    }
+
+    fn write_png(path: &Path, width: u32, height: u32) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let image = image::DynamicImage::ImageRgba8(image::RgbaImage::new(width, height));
+        image
+            .write_to(
+                &mut std::io::BufWriter::new(std::fs::File::create(path).unwrap()),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn load_screenshot_accepts_valid_png_inside_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let instance = root.path().join("inst");
+        write_png(&instance.join("screenshots").join("shot.png"), 8, 4);
+        let image = load_screenshot(instance.to_str().unwrap(), "shot.png").unwrap();
+        let size = image.size(0);
+        assert_eq!(size.width.0.max(0) as u32, 8);
+        assert_eq!(size.height.0.max(0) as u32, 4);
+    }
+
+    #[test]
+    fn load_screenshot_rejects_traversal_and_wrong_format() {
+        let root = tempfile::tempdir().unwrap();
+        let instance = root.path().join("inst");
+        write_png(&instance.join("secret.png"), 4, 4);
+        assert!(load_screenshot(instance.to_str().unwrap(), "../secret.png").is_err());
+        let shots = instance.join("screenshots");
+        std::fs::create_dir_all(&shots).unwrap();
+        std::fs::write(shots.join("fake.png"), b"no soy una imagen").unwrap();
+        assert!(load_screenshot(instance.to_str().unwrap(), "fake.png").is_err());
+    }
+
+    #[test]
+    fn load_screenshot_rejects_huge_declared_dimensions() {
+        let root = tempfile::tempdir().unwrap();
+        let instance = root.path().join("inst");
+        let shots = instance.join("screenshots");
+        std::fs::create_dir_all(&shots).unwrap();
+        // IHDR válido en cabecera pero sin cuerpo: el límite de píxeles
+        // tiene que cortar antes de intentar decodificar.
+        let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        bytes.extend_from_slice(&13u32.to_be_bytes());
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&100_000u32.to_be_bytes());
+        bytes.extend_from_slice(&100_000u32.to_be_bytes());
+        bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        std::fs::write(shots.join("bomb.png"), bytes).unwrap();
+        assert!(load_screenshot(instance.to_str().unwrap(), "bomb.png").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_screenshot_rejects_symlink_escaping_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let instance = root.path().join("inst");
+        write_png(&root.path().join("outside.png"), 4, 4);
+        let shots = instance.join("screenshots");
+        std::fs::create_dir_all(&shots).unwrap();
+        std::os::unix::fs::symlink(root.path().join("outside.png"), shots.join("link.png"))
+            .unwrap();
+        assert!(load_screenshot(instance.to_str().unwrap(), "link.png").is_err());
     }
 }

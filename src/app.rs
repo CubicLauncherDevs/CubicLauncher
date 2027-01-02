@@ -225,6 +225,8 @@ pub struct CubicApp {
     section_entries: Vec<(String, bool)>,
     section_loading: bool,
     section_error: Option<String>,
+    screenshot_viewer: Option<crate::views::instance_view::ScreenshotViewer>,
+    screenshot_generation: u64,
     context_menu: Option<sidebar::context_menu::ContextMenuTarget>,
     market: MarketState,
     instance_drawer: DrawerState,
