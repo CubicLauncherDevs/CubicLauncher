@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use crate::components::Modal;
 use crate::components::input::TextInput;
 use crate::components::modal::PixelsOrPercent;
-use crate::components::select::{Select, SelectOption};
+use crate::components::segmented::{SegmentedControl, SegmentedOption};
 use crate::services::i18n;
 use crate::services::tasks;
 use crate::services::worlds::{self, WorldAction, WorldDto, WorldProgress};
@@ -99,7 +99,6 @@ pub struct WorldsView {
     search: Entity<TextInput>,
     search_text: String,
     sort: String,
-    sort_select: Entity<Select>,
     filters_open: bool,
     page: usize,
     selected_folder: Option<String>,
@@ -153,33 +152,6 @@ impl WorldsView {
                 )
             })
         };
-        let sort_select = {
-            let weak = weak.clone();
-            cx.new(|cx| {
-                Select::new(
-                    cx,
-                    tokens,
-                    "worlds-sort",
-                    "lastPlayed",
-                    vec![
-                        SelectOption::new("lastPlayed", "Última partida"),
-                        SelectOption::new("name", "Nombre del mundo"),
-                    ],
-                )
-                .trigger_height(px(40.0))
-                .trigger_font_size(px(11.48))
-                .on_change(move |value, _window, cx| {
-                    let value = value.to_string();
-                    weak.update(cx, |view, cx| {
-                        view.sort = value;
-                        view.page = 0;
-                        cx.notify();
-                    })
-                    .ok();
-                })
-            })
-        };
-
         let mut view = Self {
             tokens,
             instance_uuid,
@@ -195,7 +167,6 @@ impl WorldsView {
             search,
             search_text: String::new(),
             sort: "lastPlayed".to_string(),
-            sort_select,
             filters_open: true,
             page: 0,
             selected_folder: None,
@@ -229,6 +200,7 @@ impl WorldsView {
         self.error.clear();
         self.notice.clear();
         self.search_text.clear();
+        self.sort = "lastPlayed".to_string();
         self.page = 0;
         self.selected_folder = None;
         self.sizes.clear();
@@ -823,6 +795,7 @@ impl Render for WorldsView {
             .justify_between()
             .gap(px(10.0))
             .flex_wrap()
+            .flex_shrink_0()
             .w_full()
             .child(
                 div()
@@ -967,6 +940,7 @@ impl Render for WorldsView {
         let mut filter_panel = div()
             .flex()
             .flex_col()
+            .flex_shrink_0()
             .w_full()
             .min_w(px(0.0))
             .border_1()
@@ -1054,11 +1028,30 @@ impl Render for WorldsView {
                 .child(div().flex_1().min_w(px(0.0)).child(self.search.clone()))
                 .child(clear_button);
 
-            let sort_field = div()
-                .w(px(200.0))
-                .min_w(px(160.0))
-                .flex_shrink_0()
-                .child(self.sort_select.clone());
+            // El menú deferred del Select queda cortado por los
+            // overflow:hidden de esta vista y la del panel de instancia.
+            let sort_weak = cx.weak_entity();
+            let sort_field = div().w(px(280.0)).min_w(px(220.0)).flex_shrink_0().child(
+                SegmentedControl::new(
+                    "worlds-sort",
+                    self.sort.clone(),
+                    vec![
+                        SegmentedOption::new("lastPlayed", i18n::t("worlds.lastPlayed")),
+                        SegmentedOption::new("name", i18n::t("worlds.name")),
+                    ],
+                )
+                .on_change(move |value, _event, _window, cx| {
+                    let value = value.to_string();
+                    sort_weak
+                        .update(cx, |view, cx| {
+                            view.sort = value;
+                            view.page = 0;
+                            cx.notify();
+                        })
+                        .ok();
+                })
+                .render(&tokens),
+            );
 
             filter_panel = filter_panel.child(
                 div()
@@ -1618,7 +1611,6 @@ impl Render for WorldsView {
                     || this.operation.is_some()
                     || this.running
                     || event.keystroke.key != "enter"
-                    || this.sort_select.read(cx).is_open()
                 {
                     return;
                 }
