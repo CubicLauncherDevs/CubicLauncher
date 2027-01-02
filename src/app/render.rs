@@ -528,6 +528,7 @@ impl Render for CubicApp {
                 loader: &self.create_loader,
                 version_loading: self.create_loader_versions_loading
                     || self.create_versions_loading,
+                only_installed: self.create_only_installed,
                 icon: self.create_icon.as_deref(),
                 custom_icon: self.create_custom_icon.as_deref(),
                 icon_picker_open: self.create_icon_picker_open,
@@ -614,6 +615,12 @@ impl Render for CubicApp {
                     let entity = entity.clone();
                     Rc::new(move |loader, _window, cx| {
                         entity.update(cx, |app, cx| app.select_create_loader(loader, cx));
+                    })
+                },
+                on_toggle_only_installed: {
+                    let entity = entity.clone();
+                    Rc::new(move |only, _window, cx| {
+                        entity.update(cx, |app, cx| app.set_create_only_installed(only, cx));
                     })
                 },
                 on_select_icon: {

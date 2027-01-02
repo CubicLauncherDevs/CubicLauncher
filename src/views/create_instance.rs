@@ -90,6 +90,7 @@ pub struct CreateInstanceState<'a> {
     pub can_create: bool,
     pub loader: &'a str,
     pub version_loading: bool,
+    pub only_installed: bool,
     pub icon: Option<&'a str>,
     /// Uploaded icon path, shown instead of the preset icon when present.
     pub custom_icon: Option<&'a str>,
@@ -165,6 +166,7 @@ pub struct CreateInstanceHandlers {
     pub on_select_mode: Callback1<String>,
     pub on_tab: Callback1<String>,
     pub on_select_loader: Callback1<String>,
+    pub on_toggle_only_installed: Callback1<bool>,
     pub on_select_icon: Callback1<Option<String>>,
     /// Only toggles the inline icon picker; the view also calls it after selecting or uploading an icon.
     pub on_toggle_icon_picker: Callback,
@@ -829,6 +831,92 @@ fn render_manual(
             button.into_any_element()
         });
 
+    let filter_segments = [
+        (
+            false,
+            i18n::t("createInstance.allVersionsLabel"),
+            "create-filter-all",
+        ),
+        (
+            true,
+            i18n::t("createInstance.installedLabel"),
+            "create-filter-installed",
+        ),
+    ];
+    let segment_buttons =
+        filter_segments
+            .into_iter()
+            .enumerate()
+            .map(|(index, (value, label, id))| {
+                let active = state.only_installed == value;
+                let handler = handlers.on_toggle_only_installed.clone();
+                let is_first = index == 0;
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .when(!is_first, |this| this.ml(px(-1.0)))
+                    .when(is_first, |this| {
+                        this.rounded_tl(tokens.radius_sm)
+                            .rounded_bl(tokens.radius_sm)
+                    })
+                    .when(!is_first, |this| {
+                        this.rounded_tr(tokens.radius_sm)
+                            .rounded_br(tokens.radius_sm)
+                    })
+                    .border_1()
+                    .border_color(if active { tokens.accent } else { tokens.border })
+                    .bg(if active {
+                        tokens.accent_rgb.with_alpha(0.1)
+                    } else {
+                        tokens.accent_rgb.with_alpha(0.03)
+                    })
+                    .text_size(px(11.2))
+                    .font(tokens.font(gpui::FontWeight(600.0)))
+                    .text_color(if active {
+                        tokens.text_primary
+                    } else {
+                        tokens.text_secondary
+                    })
+                    .when(disabled, |this| {
+                        this.opacity(tokens.disabled_opacity).cursor_not_allowed()
+                    })
+                    .when(!disabled, |this| {
+                        this.cursor_pointer()
+                            .hover(move |style| {
+                                if active {
+                                    style
+                                } else {
+                                    style
+                                        .bg(tokens.accent_rgb.with_alpha(0.06))
+                                        .text_color(tokens.text_primary)
+                                }
+                            })
+                            .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                                cx.stop_propagation();
+                                handler(value, window, cx);
+                            })
+                    })
+                    .child(label)
+                    .into_any_element()
+            });
+    let only_installed_row = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .w_full()
+        .child(
+            div()
+                .text_size(px(11.2))
+                .font(tokens.font(gpui::FontWeight(600.0)))
+                .text_color(tokens.text_secondary)
+                .child(i18n::t("createInstance.filterVersionsLabel")),
+        )
+        .child(div().flex().children(segment_buttons));
+
     let version_selector = div()
         .flex()
         .flex_col()
@@ -836,6 +924,7 @@ fn render_manual(
         .w_full()
         .min_w(px(0.0))
         .child(div().flex().w_full().children(loader_buttons))
+        .child(only_installed_row)
         .child(
             div()
                 .flex()

@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -661,6 +661,8 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool, launch_instance: O
                         create_show_alpha: false,
                         create_versions_loading: false,
                         create_versions_loaded: false,
+                        create_only_installed: false,
+                        create_installed_mc: HashSet::new(),
                         create_loader_versions_loading: false,
                         create_loader_versions_key: String::new(),
                         create_busy: false,

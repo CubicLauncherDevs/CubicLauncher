@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -146,6 +146,8 @@ pub struct CubicApp {
     create_show_alpha: bool,
     create_versions_loading: bool,
     create_versions_loaded: bool,
+    create_only_installed: bool,
+    create_installed_mc: HashSet<String>,
     create_loader_versions_loading: bool,
     create_loader_versions_key: String,
     create_busy: bool,

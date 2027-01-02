@@ -36,6 +36,8 @@ impl CubicApp {
         self.create_loader_version = None;
         self.create_loader_versions_key.clear();
         self.create_loader_versions_loading = false;
+        self.create_only_installed = false;
+        self.create_installed_mc.clear();
         self.create_busy = false;
         self.create_error = None;
         self.create_tab = "manual".to_string();
@@ -116,6 +118,7 @@ impl CubicApp {
         } else if !self.create_versions_loading {
             self.load_create_versions(cx);
         }
+        self.load_create_installed_versions(cx);
         self.ensure_modrinth_top(cx);
         self.ensure_curseforge_top(cx);
         cx.notify();
@@ -679,33 +682,94 @@ impl CubicApp {
         let filtered: Vec<&McVersion> = self
             .create_versions
             .iter()
-            .filter(|version| match version.version_type.as_str() {
-                "snapshot" => self.create_show_snapshots,
-                "old_alpha" | "old_beta" => self.create_show_alpha,
-                _ => true,
+            .filter(|version| {
+                let type_visible = match version.version_type.as_str() {
+                    "snapshot" => self.create_show_snapshots,
+                    "old_alpha" | "old_beta" => self.create_show_alpha,
+                    _ => true,
+                };
+                type_visible
+                    && (!self.create_only_installed
+                        || self.create_installed_mc.contains(&version.id))
             })
             .collect();
         let options: Vec<SelectOption> = filtered
             .iter()
             .map(|version| SelectOption::new(version.id.clone(), version.id.clone()))
             .collect();
-        let first = filtered.first().map(|version| version.id.clone());
-        self.create_mc = first.clone();
-        self.create_loader_version = None;
+        let selected = self
+            .create_mc
+            .clone()
+            .filter(|id| filtered.iter().any(|version| &version.id == id))
+            .or_else(|| filtered.first().map(|version| version.id.clone()));
+        let changed = selected != self.create_mc;
+        self.create_mc = selected.clone();
+        if changed {
+            self.create_loader_version = None;
+            self.create_loader_versions_key.clear();
+            if selected.is_none() {
+                self.create_loader_select.update(cx, |select, cx| {
+                    select.set_options(Vec::new(), cx);
+                    select.set_value("", cx);
+                    select.set_disabled(true, cx);
+                });
+            }
+        }
+        let no_versions = crate::services::i18n::t("createInstance.noVersionsErr");
+        let mc_placeholder = crate::services::i18n::t("createInstance.selectMcVersionPlaceholder");
         self.create_mc_select.update(cx, |select, cx| {
             select.set_loading(false, cx);
             select.set_options(options, cx);
-            match first {
+            match selected {
                 Some(id) => {
                     select.set_disabled(false, cx);
+                    select.set_placeholder(mc_placeholder, cx);
                     select.set_value(id, cx);
                 }
                 None => {
                     select.set_disabled(true, cx);
+                    select.set_placeholder(no_versions, cx);
                 }
             }
         });
-        self.load_create_loader_versions(cx);
+        if changed {
+            self.load_create_loader_versions(cx);
+        }
+    }
+
+    pub(super) fn set_create_only_installed(&mut self, only: bool, cx: &mut Context<Self>) {
+        if self.create_only_installed == only || self.create_modal_busy() {
+            return;
+        }
+        self.create_only_installed = only;
+        if self.create_versions_loaded {
+            let versions = self.create_versions.clone();
+            self.apply_create_mc_options(versions, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn load_create_installed_versions(&mut self, cx: &mut Context<Self>) {
+        let handle = crate::services::tasks::spawn_blocking(versions::installed_versions);
+        cx.spawn(async move |this, cx| {
+            let installed = handle.await.unwrap_or_default();
+            this.update(cx, |app, cx| {
+                if !app.create_modal_open {
+                    return;
+                }
+                app.create_installed_mc = installed
+                    .iter()
+                    .map(|id| versions::parse_version_id(id).1)
+                    .collect();
+                if app.create_only_installed && app.create_versions_loaded {
+                    let versions = app.create_versions.clone();
+                    app.apply_create_mc_options(versions, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(super) fn load_create_versions(&mut self, cx: &mut Context<Self>) {
