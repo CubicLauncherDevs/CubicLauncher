@@ -1117,7 +1117,6 @@
 		"noWorlds": "No hay mundos",
 		"noResourcePacks": "No hay paquetes de recursos",
 		"noShaderPacks": "No hay shader packs",
-		"diagnosticsNoLogs": "No hay registros en la carpeta de logs.",
 		"instancePath": "Ruta de la instancia",
 		"worldSingular": "Mundo"
 	},
@@ -1821,118 +1820,6 @@
 			"noSelection": "Selecciona un mod para ver sus detalles",
 			"by": "por",
 			"installedLabel": "Ya instalado"
-		}
-	},
-	"diagnostics": {
-		"title": "Diagnóstico",
-		"run": "Comprobar instancia",
-		"running": "Comprobando instancia…",
-		"loading": "Cargando diagnóstico…",
-		"allGood": "Todo parece correcto.",
-		"issues": "{errors} errores · {warnings} advertencias",
-		"checks": {
-			"version_missing": "Faltan archivos de la versión {version}",
-			"java_missing": "Java no está instalado (se necesita Java {version})",
-			"java_outdated": "La instancia usa Java {current}, pero esta versión necesita Java {required}",
-			"worlds_metadata_error": "{count} mundos tienen un level.dat ilegible",
-			"mods_duplicate_project": "{count} proyectos de mods están instalados dos veces",
-			"mods_duplicate_sha1": "{count} mods están duplicados por contenido",
-			"memory_low": "Los límites de memoria son inusuales (mín. {min} MB / máx. {max} MB)",
-			"instance_busy": "La instancia está ocupada, se omitieron las comprobaciones de archivos",
-			"recovery_pending": "Hay una actualización de modpack pendiente de recuperar",
-			"crash_recent": "La instancia se cerró por un crash ({cause})",
-			"crash_repeated": "La instancia lleva {runs} arranques seguidos terminando en crash ({cause})",
-			"crash_without_report": "La instancia se cerró por un crash sin crash report",
-			"crash_launch_error": "Este crash lo provocó el launcher, no el juego"
-		},
-		"actions": {
-			"reinstallVersion": "Reinstalar versión",
-			"reinstallConfirm": "¿Eliminar y volver a descargar la versión {version}?",
-			"installJava": "Instalar Java {version}",
-			"selectJava": "Elegir Java {version}",
-			"generic": "Resolver",
-			"openMods": "Abrir mods",
-			"openWorlds": "Abrir mundos"
-		},
-		"help": {
-			"title": "Cómo solucionarlo",
-			"openNatives": "Abrir carpeta de natives",
-			"nativeLibraries": {
-				"updateLauncher": {
-					"title": "Actualizar el launcher a 38.0.2 o superior"
-				},
-				"deleteNatives": {
-					"title": "Borrar las librerías nativas"
-				},
-				"repairInstance": {
-					"title": "Reparar la instancia"
-				},
-				"steps": {
-					"update": "Instalá CubicLauncher 38.0.2 o superior: desde esa versión las librerías nativas se vuelven a extraer solas al arrancar.",
-					"repairOpen": "Abrí Ajustes de la instancia y pulsá Reparar.",
-					"repairRun": "Se borra y se descarga de nuevo la versión {version}; las librerías nativas se extraen otra vez.",
-					"nativesPath": "Cerrá el juego y abrí la carpeta {nativesDir}.",
-					"deleteFolder": "Borrá la carpeta de la versión {version} dentro de natives.",
-					"relaunch": "Volvé a iniciar el juego: el launcher extrae de nuevo las librerías nativas desde los archivos de la versión."
-				}
-			}
-		},
-		"reports": {
-			"title": "Crash reports",
-			"empty": "No hay crash reports guardados para esta instancia.",
-			"analyze": "Analizar",
-			"openFolder": "Abrir carpeta",
-			"unknownDate": "Fecha desconocida"
-		},
-		"crash": {
-			"title": "Análisis del crash",
-			"lead": "Causa más probable",
-			"analyzing": "Analizando el crash…",
-			"idle": "Aún no hay análisis.",
-			"description": "Descripción",
-			"minecraft": "Minecraft",
-			"java": "Java",
-			"loader": "Cargador",
-			"exitCode": "Código de salida",
-			"noKnownCause": "No se detectó una causa conocida. El log completo sigue arriba.",
-			"copy": "Copiar diagnóstico",
-			"copied": "Diagnóstico copiado al portapapeles.",
-			"analyzeAgain": "Analizar de nuevo",
-			"jumpToLine": "Buscar esta línea en el log",
-			"truncated": "La fuente se recortó porque supera el límite de lectura.",
-			"unknownCode": "Hallazgo no reconocido ({code})",
-			"source": {
-				"crash_report": "Fuente: crash report",
-				"ring": "Fuente: log de la sesión",
-				"latest_log": "Fuente: latest.log"
-			},
-			"findings": {
-				"java_unsupported_class": "El juego necesita una versión de Java más nueva",
-				"memory_out_of_memory": "Minecraft se quedó sin memoria",
-				"java_missing_main": "Java no pudo iniciar la clase principal del juego",
-				"java_missing_native_lib": "Java no pudo cargar sus librerías nativas de escritorio (libXtst/libXrender)",
-				"mods_mixin_failed": "Un mod no pudo aplicar sus mixins",
-				"mods_duplicate": "El mismo mod está instalado más de una vez",
-				"mods_missing_dependency": "A un mod le falta una dependencia obligatoria",
-				"mods_incompatible": "El conjunto de mods no es compatible",
-				"graphics_opengl": "El controlador gráfico no pudo inicializar OpenGL",
-				"graphics_native_failed": "El juego no pudo cargar una librería nativa (LWJGL o AWT)",
-				"graphics_xrandr_missing": "No se encontró el comando xrandr, necesario para detectar los modos de pantalla",
-				"network_download": "Falló una descarga de red",
-				"world_corrupt": "Un archivo de mundo parece estar corrupto",
-				"auth_session": "No se pudo verificar la sesión",
-				"unknown": "Crash no reconocido: {description}",
-				"java_heap_too_big": "La RAM asignada a Java es demasiado alta para este equipo",
-				"mods_outdated": "Un mod no está actualizado para esta versión del juego",
-				"mods_registry": "Un mod, datapack o receta falló al registrarse al cargar el mundo",
-				"graphics_shader_pack": "Un pack de shaders no pudo compilarse",
-				"content_pack_invalid": "Un pack de recursos o datapack está dañado (aviso, no la causa)",
-				"auth_skin": "No se pudo cargar tu perfil o tu skin (la sesión sigue activa)",
-				"mods_sodium_graphics": "Un mod gráfico (Sodium, Iris, OptiFine…) falló"
-			}
-		},
-		"subview": {
-			"crashOriginLauncher": "El último arranque ni llegó a abrir el juego; el problema está en los archivos de la instancia (mira los avisos de arriba)."
 		}
 	},
 	"crashHandler": {

@@ -1117,7 +1117,6 @@
 		"noWorlds": "No worlds",
 		"noResourcePacks": "No resource packs",
 		"noShaderPacks": "No shader packs",
-		"diagnosticsNoLogs": "There are no logs in the logs folder.",
 		"instancePath": "Instance path",
 		"worldSingular": "World"
 	},
@@ -1821,118 +1820,6 @@
 			"noSelection": "Select a mod to view its details",
 			"by": "by",
 			"gallery": "Gallery"
-		}
-	},
-	"diagnostics": {
-		"title": "Diagnostics",
-		"run": "Check instance",
-		"running": "Checking instance…",
-		"loading": "Loading diagnostics…",
-		"allGood": "Everything looks correct.",
-		"issues": "{errors} errors · {warnings} warnings",
-		"checks": {
-			"version_missing": "Missing version files for {version}",
-			"java_missing": "Java is not installed (Java {version} is required)",
-			"java_outdated": "This instance uses Java {current}, but this version needs Java {required}",
-			"worlds_metadata_error": "{count} worlds have an unreadable level.dat",
-			"mods_duplicate_project": "{count} mod projects are installed twice",
-			"mods_duplicate_sha1": "{count} mods are duplicated by content",
-			"memory_low": "Memory limits are unusual ({min} MB min / {max} MB max)",
-			"instance_busy": "The instance is busy, so file checks were skipped",
-			"recovery_pending": "A modpack update is pending recovery",
-			"crash_recent": "The instance exited with a crash ({cause})",
-			"crash_repeated": "The instance crashed {runs} launches in a row ({cause})",
-			"crash_without_report": "The instance exited with a crash but no crash report",
-			"crash_launch_error": "The launcher caused this crash, not the game"
-		},
-		"actions": {
-			"reinstallVersion": "Reinstall version",
-			"reinstallConfirm": "Delete and download version {version} again?",
-			"installJava": "Install Java {version}",
-			"selectJava": "Choose Java {version}",
-			"generic": "Fix",
-			"openMods": "Open mods",
-			"openWorlds": "Open worlds"
-		},
-		"help": {
-			"title": "How to fix it",
-			"openNatives": "Open the natives folder",
-			"nativeLibraries": {
-				"updateLauncher": {
-					"title": "Update the launcher to 38.0.2 or newer"
-				},
-				"deleteNatives": {
-					"title": "Delete the native libraries"
-				},
-				"repairInstance": {
-					"title": "Repair the instance"
-				},
-				"steps": {
-					"update": "Install CubicLauncher 38.0.2 or newer: from that version the native libraries are extracted again on launch.",
-					"repairOpen": "Open the instance settings and press Repair.",
-					"repairRun": "Version {version} is deleted and downloaded again; the native libraries are extracted once more.",
-					"nativesPath": "Close the game and open the folder {nativesDir}.",
-					"deleteFolder": "Delete the folder for version {version} inside natives.",
-					"relaunch": "Launch the game again: the launcher extracts the native libraries again from the version files."
-				}
-			}
-		},
-		"reports": {
-			"title": "Crash reports",
-			"empty": "No crash reports have been saved for this instance.",
-			"analyze": "Analyze",
-			"openFolder": "Open folder",
-			"unknownDate": "Unknown date"
-		},
-		"crash": {
-			"title": "Crash analysis",
-			"lead": "Most likely cause",
-			"analyzing": "Analyzing the crash…",
-			"idle": "No analysis yet.",
-			"description": "Description",
-			"minecraft": "Minecraft",
-			"java": "Java",
-			"loader": "Loader",
-			"exitCode": "Exit code",
-			"noKnownCause": "No known cause was detected. The full log is still above.",
-			"copy": "Copy diagnosis",
-			"copied": "Diagnosis copied to the clipboard.",
-			"analyzeAgain": "Analyze again",
-			"jumpToLine": "Search this line in the log",
-			"truncated": "The source was cut because it exceeded the read limit.",
-			"unknownCode": "Unrecognized finding ({code})",
-			"source": {
-				"crash_report": "Source: crash report",
-				"ring": "Source: session log",
-				"latest_log": "Source: latest.log"
-			},
-			"findings": {
-				"java_unsupported_class": "The game requires a newer Java version",
-				"memory_out_of_memory": "Minecraft ran out of memory",
-				"java_missing_main": "Java could not start the game's main class",
-				"java_missing_native_lib": "Java could not load its native desktop libraries (libXtst/libXrender)",
-				"mods_mixin_failed": "A mod failed to apply its mixins",
-				"mods_duplicate": "The same mod is installed more than once",
-				"mods_missing_dependency": "A mod is missing a required dependency",
-				"mods_incompatible": "The mod set is not compatible",
-				"graphics_opengl": "The graphics driver could not initialize OpenGL",
-				"graphics_native_failed": "The game could not load a native library (LWJGL or AWT)",
-				"graphics_xrandr_missing": "The xrandr command was not found; it is required to detect display modes",
-				"network_download": "A network download failed",
-				"world_corrupt": "A world file appears to be corrupted",
-				"auth_session": "The session could not be verified",
-				"unknown": "Unrecognized crash: {description}",
-				"java_heap_too_big": "The memory assigned to Java is too high for this computer",
-				"mods_outdated": "A mod is out of date for this game version",
-				"mods_registry": "A mod, datapack or recipe failed to register while the world loaded",
-				"graphics_shader_pack": "A shader pack failed to compile",
-				"content_pack_invalid": "A resource pack or datapack is broken (a warning, not the cause)",
-				"auth_skin": "Your profile or skin could not be loaded (the session is still valid)",
-				"mods_sodium_graphics": "A graphics mod (Sodium, Iris, OptiFine…) failed"
-			}
-		},
-		"subview": {
-			"crashOriginLauncher": "The last launch never opened the game; the problem is in the instance files (see the warnings above)."
 		}
 	},
 	"crashHandler": {

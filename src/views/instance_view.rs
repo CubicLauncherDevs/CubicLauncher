@@ -133,7 +133,6 @@ fn section_title(section: &str) -> &'static str {
         "worlds" => "Mundos",
         "servers" => "Servidores",
         "screenshots" => "Capturas",
-        "diagnostics" => "Diagnóstico",
         _ => "Instancia",
     }
 }
@@ -145,7 +144,6 @@ fn section_subdir(section: &str) -> &'static str {
         "shaderpacks" => "shaderpacks",
         "worlds" => "saves",
         "screenshots" => "screenshots",
-        "diagnostics" => "logs",
         _ => "",
     }
 }
@@ -290,28 +288,24 @@ fn section_panel(
             .child(error.clone())
             .into_any_element()
     } else if state.section_entries.is_empty() {
-        if section == "diagnostics" {
-            diagnostics_summary(tokens, instance)
-        } else {
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_1()
-                .min_h(px(0.0))
-                .text_size(px(12.0))
-                .text_color(tokens.text_muted)
-                .child(match section.as_str() {
-                    "market" => i18n::t("instanceView.noInstalledMods"),
-                    "servers" => i18n::t("instanceView.noSavedServers"),
-                    "screenshots" => i18n::t("instanceView.noScreenshotsFound"),
-                    "worlds" => i18n::t("instanceView.noWorlds"),
-                    "resources" => i18n::t("instanceView.noResourcePacks"),
-                    "shaderpacks" => i18n::t("instanceView.noShaderPacks"),
-                    _ => i18n::t("settings.storage.empty"),
-                })
-                .into_any_element()
-        }
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_1()
+            .min_h(px(0.0))
+            .text_size(px(12.0))
+            .text_color(tokens.text_muted)
+            .child(match section.as_str() {
+                "market" => i18n::t("instanceView.noInstalledMods"),
+                "servers" => i18n::t("instanceView.noSavedServers"),
+                "screenshots" => i18n::t("instanceView.noScreenshotsFound"),
+                "worlds" => i18n::t("instanceView.noWorlds"),
+                "resources" => i18n::t("instanceView.noResourcePacks"),
+                "shaderpacks" => i18n::t("instanceView.noShaderPacks"),
+                _ => i18n::t("settings.storage.empty"),
+            })
+            .into_any_element()
     } else {
         entries_list(
             tokens,
@@ -340,18 +334,6 @@ fn format_file_size(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
-fn loader_label(loader: &str) -> String {
-    match loader.to_lowercase().as_str() {
-        "vanilla" => "Vanilla".to_string(),
-        "fabric" => "Fabric".to_string(),
-        "forge" => "Forge".to_string(),
-        "neoforge" => "NeoForge".to_string(),
-        "quilt" => "Quilt".to_string(),
-        "optifine" => "OptiFine".to_string(),
-        _ => loader.to_string(),
-    }
-}
-
 fn entry_icon(section: &str, is_dir: bool) -> &'static str {
     if is_dir {
         return if section == "worlds" {
@@ -366,92 +348,8 @@ fn entry_icon(section: &str, is_dir: bool) -> &'static str {
         "shaderpacks" => "icons/ui/shaders.svg",
         "servers" => "icons/instance/servers.svg",
         "screenshots" => "icons/instance/image.svg",
-        "diagnostics" => "icons/instance/code.svg",
         _ => "icons/instance/folder.svg",
     }
-}
-
-fn diagnostics_summary(tokens: &Tokens, instance: &Instance) -> AnyElement {
-    let row = |label: String, value: String, muted: bool| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .w_full()
-            .min_w(px(0.0))
-            .child(
-                div()
-                    .w(px(110.0))
-                    .flex_shrink_0()
-                    .text_size(px(10.8))
-                    .text_color(tokens.text_muted)
-                    .child(label),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .text_size(px(11.5))
-                    .text_color(if muted {
-                        tokens.text_secondary
-                    } else {
-                        tokens.text_primary
-                    })
-                    .child(value),
-            )
-    };
-
-    div()
-        .id("instance-section-scroll")
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .flex_1()
-        .min_h(px(0.0))
-        .overflow_y_scroll()
-        .child(
-            div()
-                .text_size(px(12.0))
-                .text_color(tokens.text_muted)
-                .child(i18n::t("instanceView.diagnosticsNoLogs")),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .w_full()
-                .min_w(px(0.0))
-                .p(px(12.0))
-                .rounded(tokens.radius_sm)
-                .border_1()
-                .border_color(tokens.border)
-                .bg(tokens.bg_card)
-                .child(row(
-                    i18n::t("instanceView.instancePath"),
-                    instance.path.clone(),
-                    true,
-                ))
-                .child(row(
-                    i18n::t("instanceView.details.version"),
-                    instance.version.clone(),
-                    false,
-                ))
-                .child(row(
-                    i18n::t("instanceView.details.loader"),
-                    loader_label(&instance.loader),
-                    false,
-                ))
-                .child(row(
-                    i18n::t("instanceView.options.logs"),
-                    i18n::t_params("worlds.files", &[("count", "0")]),
-                    true,
-                )),
-        )
-        .into_any_element()
 }
 
 fn entries_list(
@@ -1663,12 +1561,7 @@ fn nav_card(
         "Capturas",
         "screenshots",
     ));
-    items.push(nav_item(
-        "icons/instance/check-square.svg",
-        "Diagnóstico",
-        "diagnostics",
-    ));
-    item_count += 4;
+    item_count += 3;
 
     const NAV_HEADER_HEIGHT: f32 = 35.0;
     let expanded_height = (item_count as f32 * 40.0 + 13.0).min(360.0);

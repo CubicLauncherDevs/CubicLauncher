@@ -910,7 +910,6 @@ impl CubicApp {
             "shaderpacks" => "shaderpacks",
             "worlds" => "saves",
             "screenshots" => "screenshots",
-            "diagnostics" => "logs",
             _ => "",
         };
         self.section_loading = true;
@@ -1331,13 +1330,7 @@ impl CubicApp {
                             .find(|inst| inst.uuid == uuid)
                             .cloned()
                     {
-                        self.open_log_window_for(
-                            uuid,
-                            instance.name.clone(),
-                            PathBuf::from(instance.path.clone()),
-                            false,
-                            cx,
-                        );
+                        self.open_log_window_for(uuid, instance.name.clone(), cx);
                     }
                 }
                 if let Some(presence) = self.launch_presence.clone() {
@@ -1397,13 +1390,7 @@ impl CubicApp {
                         .find(|instance| instance.uuid == uuid)
                         .cloned()
                 {
-                    self.open_log_window_for(
-                        uuid,
-                        instance.name.clone(),
-                        std::path::PathBuf::from(instance.path.clone()),
-                        true,
-                        cx,
-                    );
+                    self.open_log_window_for(uuid, instance.name.clone(), cx);
                 }
             }
             LaunchEvent::JavaMissing { version } => {

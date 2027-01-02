@@ -217,13 +217,13 @@ CUBIC_CRASH_TEST=handler-fail cargo run --bin cubiclauncher -- --crash-handler
 - [ ] Tres crashes seguidos al arrancar: el handler muestra el aviso de bucle; el supervisor nunca reinicia solo. Lanzar el handler dos veces para el mismo reporte no duplica la ventana.
 - [ ] Copiar error pega el `.txt` sanitizado completo. Guardar `.txt` y `.zip` escriben donde elige el diálogo; el zip contiene `crash.txt`, `incident.json` y `launcher-log.txt` sin datos de instancias ni credenciales.
 - [ ] **Reportar problema en GitHub** muestra la vista previa (título, cuerpo, aviso del .zip) antes de abrir; el formulario llega prellenado con título y secciones. Con un mensaje larguísimo el enlace se recorta y el cuerpo completo queda en el portapapeles. Si no hay navegador, copiar enlace y contenido funciona.
-- [ ] Un crash de Minecraft (exit code de Java, mods incompatibles) sigue apareciendo en la consola/diagnóstico de la instancia y **no** abre el CrashHandler.
+- [ ] Un crash de Minecraft (exit code de Java, mods incompatibles) sigue apareciendo en la consola de la instancia y **no** abre el CrashHandler.
 - [ ] En el AppImage y en Windows/macOS: el supervisor reejecuta el mismo binario sin errores de ruta (montaje AppImage, `.app`, instalador NSIS) y **Reiniciar** vuelve a abrir el launcher.
 
 ### Consola y errores de lanzamiento
 
 - [ ] Con "Abrir la consola al iniciar instancias" desactivado, lanzar sin el Java requerido: debe aparecer el modal de Java, sin iniciar el juego ni mostrar un error de crash.
-- [ ] Con "Abrir la consola al iniciar instancias" activado, lanzar una instancia: la consola debe abrirse sola al arrancar el juego y recibir la salida en vivo; si después hay un crash, la misma ventana debe mostrar el banner/diagnóstico sin abrirse una segunda.
+- [ ] Con "Abrir la consola al iniciar instancias" activado, lanzar una instancia: la consola debe abrirse sola al arrancar el juego y recibir la salida en vivo; si después hay un crash, la misma ventana debe mostrar el log del crash, sin abrirse una segunda.
 - [ ] Probar un fallo anterior a la creación del proceso (por ejemplo, ejecutable Java inválido): debe conservarse el error de la instancia.
 - [ ] Forzar el cierre desde el launcher: no debe generarse un estado de crash.
 - [ ] Provocar un crash real de un proceso iniciado: debe mostrarse el estado de error y conservarse el log en `~/.cubic/logs/<instancia>.log`. La salida normal no debe mostrarlo.

@@ -29,34 +29,19 @@ impl CubicApp {
         else {
             return;
         };
-        self.open_log_window_for(
-            uuid,
-            instance.name.clone(),
-            std::path::PathBuf::from(instance.path.clone()),
-            false,
-            cx,
-        );
+        self.open_log_window_for(uuid, instance.name.clone(), cx);
     }
 
     pub(super) fn open_log_window_for(
         &mut self,
         uuid: String,
         name: String,
-        instance_dir: std::path::PathBuf,
-        crash: bool,
         cx: &mut Context<Self>,
     ) {
-        if let Some(handle) = self.log_windows.get(&uuid).cloned() {
-            let updated = handle.update(cx, |view, _window, cx| {
-                if crash {
-                    view.show_crash_analysis(cx);
-                } else {
-                    cx.notify();
-                }
-            });
-            if updated.is_ok() {
-                return;
-            }
+        if let Some(handle) = self.log_windows.get(&uuid).cloned()
+            && handle.update(cx, |_view, _window, cx| cx.notify()).is_ok()
+        {
+            return;
         }
         self.log_windows.remove(&uuid);
         // Con sesión activa el ring es la fuente de verdad: si está vacío la
@@ -81,7 +66,6 @@ impl CubicApp {
         let tokens = self.tokens;
         let view_uuid = uuid.clone();
         let view_name = name.clone();
-        let view_dir = instance_dir.clone();
         let title: gpui::SharedString = format!(
             "{} — {}",
             crate::services::i18n::t("instanceView.options.logs"),
@@ -100,16 +84,7 @@ impl CubicApp {
                 ..Default::default()
             },
             move |_window, cx| {
-                cx.new(|cx| {
-                    LogWindowView::new(
-                        cx,
-                        tokens,
-                        view_uuid.clone(),
-                        view_name.clone(),
-                        view_dir.clone(),
-                        crash,
-                    )
-                })
+                cx.new(|cx| LogWindowView::new(cx, tokens, view_uuid.clone(), view_name.clone()))
             },
         );
         cx.spawn(async move |this, cx| {
