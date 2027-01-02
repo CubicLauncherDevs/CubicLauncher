@@ -236,7 +236,7 @@ pub fn history_limit() -> usize {
         .get("console_history_limit")
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(3000)
-        .clamp(100, 3000) as usize
+        .clamp(100, 5000) as usize
 }
 
 fn make_line(cleaned: String, level: LogLevel, time: Arc<str>) -> LogLine {
