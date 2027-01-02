@@ -466,8 +466,31 @@ impl CubicApp {
                     return;
                 }
             };
-            let mut snapshot = snapshot;
-            let _ = crate::services::mrpack_export::resolve_downloads(&mut snapshot).await;
+            // resolve_downloads usa reqwest: corre en el runtime de workers
+            // y devuelve el snapshot para seguir con la escritura.
+            let snapshot = snapshot;
+            let resolved = crate::services::tasks::spawn(async move {
+                let mut snapshot = snapshot;
+                let _ = crate::services::mrpack_export::resolve_downloads(&mut snapshot).await;
+                snapshot
+            })
+            .await;
+            let snapshot = match resolved {
+                Ok(snapshot) => snapshot,
+                Err(error) => {
+                    this.update(cx, |app, cx| {
+                        if let Some(state) = app.mrpack_export.as_mut()
+                            && state.uuid == uuid
+                        {
+                            state.working = false;
+                            state.error = Some(error.to_string());
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                    return;
+                }
+            };
             let written = crate::services::tasks::spawn_blocking(move || {
                 crate::services::mrpack_export::write_archive(snapshot)
             })
