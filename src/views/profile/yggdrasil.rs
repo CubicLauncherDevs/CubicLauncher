@@ -295,6 +295,7 @@ impl ProfileView {
 
 pub(super) fn render_yggdrasil_modal(
     view: &ProfileView,
+    window: &Window,
     cx: &mut Context<ProfileView>,
 ) -> AnyElement {
     let Some(AccountSetup::Yggdrasil(auth)) = view.setup.as_ref() else {
@@ -621,5 +622,5 @@ pub(super) fn render_yggdrasil_modal(
         }
     };
 
-    modal.render(tokens, container.child(body), None, None)
+    modal.render(tokens, window, container.child(body), None, None)
 }

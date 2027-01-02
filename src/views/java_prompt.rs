@@ -1,5 +1,6 @@
 use gpui::{
-    AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled, div, px,
+    AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled, Window, div,
+    px,
 };
 
 use crate::callbacks::*;
@@ -21,6 +22,7 @@ pub struct JavaPromptHandlers {
 
 pub fn render(
     tokens: &Tokens,
+    window: &Window,
     state: &JavaPromptState,
     handlers: &JavaPromptHandlers,
 ) -> AnyElement {
@@ -90,5 +92,5 @@ pub fn render(
         .title(crate::services::i18n::t("launch.jreMissingTitle"))
         .width(PixelsOrPercent::Pixels(px(460.0)))
         .on_close(move |window, cx| close_cancel(window, cx))
-        .render(tokens, body, Some(footer.into_any_element()), None)
+        .render(tokens, window, body, Some(footer.into_any_element()), None)
 }

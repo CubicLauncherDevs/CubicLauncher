@@ -992,15 +992,19 @@ impl Render for ProfileView {
                 .justify_end()
                 .w_full()
                 .child(close);
-            Some(modal_el.render(&tokens, body, Some(footer.into_any_element()), None))
+            Some(modal_el.render(&tokens, window, body, Some(footer.into_any_element()), None))
         } else {
             None
         };
 
         let setup_modal = match &self.setup {
-            Some(AccountSetup::Offline(_)) => Some(auth::render_offline_modal(self, cx)),
-            Some(AccountSetup::Microsoft(_)) => Some(auth::render_microsoft_modal(self, cx)),
-            Some(AccountSetup::Yggdrasil(_)) => Some(yggdrasil::render_yggdrasil_modal(self, cx)),
+            Some(AccountSetup::Offline(_)) => Some(auth::render_offline_modal(self, window, cx)),
+            Some(AccountSetup::Microsoft(_)) => {
+                Some(auth::render_microsoft_modal(self, window, cx))
+            }
+            Some(AccountSetup::Yggdrasil(_)) => {
+                Some(yggdrasil::render_yggdrasil_modal(self, window, cx))
+            }
             None => None,
         };
 

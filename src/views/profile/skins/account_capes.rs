@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::{AnyElement, IntoElement, ParentElement, RenderImage, Styled, Window, div, px};
 
-use super::catalog::{catalog_card, over_window};
+use super::catalog::catalog_card;
 use super::spinner;
 use crate::callbacks::*;
 use crate::components::{Modal, PixelsOrPercent};
@@ -73,9 +73,5 @@ pub fn render_account_capes(props: AccountCapesProps<'_>, window: &Window) -> An
             }),
         ))
     };
-    over_window(
-        window.viewport_size(),
-        modal.render(tokens, body, None, None),
-    )
-    .into_any_element()
+    modal.render(tokens, window, body, None, None)
 }

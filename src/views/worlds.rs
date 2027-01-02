@@ -567,7 +567,7 @@ impl WorldsView {
         }
     }
 
-    fn render_modal(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_modal(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let tokens = self.tokens;
         let action = self.modal_action;
         let working = self.operation.is_some();
@@ -706,7 +706,7 @@ impl WorldsView {
             .child(cancel)
             .child(submit);
 
-        modal.render(&tokens, form, Some(footer.into_any_element()), None)
+        modal.render(&tokens, window, form, Some(footer.into_any_element()), None)
     }
 }
 
@@ -1598,7 +1598,7 @@ impl Render for WorldsView {
         root = root.child(body);
 
         let modal = if self.modal_open {
-            Some(self.render_modal(cx))
+            Some(self.render_modal(window, cx))
         } else {
             None
         };

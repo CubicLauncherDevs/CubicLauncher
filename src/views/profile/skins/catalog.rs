@@ -5,11 +5,10 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, AnyElement, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement,
+    AnyElement, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ParentElement, Pixels, Render,
-    RenderImage, ScrollDelta, ScrollEvent, SharedString, Size, Stateful,
-    StatefulInteractiveElement, Styled, StyledImage, Window, anchored, deferred, div, img, point,
-    px,
+    RenderImage, ScrollDelta, ScrollEvent, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, StyledImage, Window, div, img, px,
 };
 
 use super::cape_list;
@@ -734,7 +733,6 @@ impl Render for SkinCatalogModal {
                 if capes { capes_key } else { skins }
             ))
         };
-        let viewport = window.viewport_size();
         let weak_close = cx.weak_entity();
         let modal = Modal::new("skin-catalog-modal")
             .title(if self.filters.design.is_some() {
@@ -1136,7 +1134,7 @@ impl Render for SkinCatalogModal {
             }
         }
 
-        let overlay = modal.render(&tokens, body, None, None);
+        let overlay = modal.render(&tokens, window, body, None, None);
         let app: &App = cx;
         let tooltip = Tooltip::new(
             "catalog-eyes-tooltip",
@@ -1147,7 +1145,7 @@ impl Render for SkinCatalogModal {
         .placement(TooltipPlacement::Bottom)
         .render(&tokens, window, app);
         div()
-            .child(over_window(viewport, overlay))
+            .child(overlay)
             .child(tooltip)
             .children(self.group.clone())
             .into_any_element()
@@ -1257,16 +1255,4 @@ fn group_badge(tokens: &Tokens, count: u32) -> Div {
         .text_color(tokens.text_primary)
         .child(svg_icon("icons/ui/layers.svg", 12.0, tokens.text_primary))
         .child(count.to_string())
-}
-
-/// Coloca un modal por encima de toda la ventana, fuera del panel que lo abre.
-pub(super) fn over_window(viewport: Size<Pixels>, overlay: impl IntoElement) -> impl IntoElement {
-    deferred(
-        anchored()
-            .anchor(Anchor::TopLeft)
-            .position(point(px(0.0), px(0.0)))
-            .snap_to_window()
-            .child(div().w(viewport.width).h(viewport.height).child(overlay)),
-    )
-    .with_priority(400)
 }

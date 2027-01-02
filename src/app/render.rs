@@ -863,6 +863,7 @@ impl Render for CubicApp {
             };
             crate::views::delete_instance::render(
                 &self.tokens,
+                window,
                 name,
                 self.delete_busy,
                 self.delete_error.as_deref(),
@@ -915,7 +916,7 @@ impl Render for CubicApp {
                     })
                 },
             };
-            crate::views::mrpack_export::render(&self.tokens, state, &handlers)
+            crate::views::mrpack_export::render(&self.tokens, window, state, &handlers)
         });
 
         let shortcut_modal = self.shortcut_modal.as_ref().map(|state| {
@@ -951,7 +952,7 @@ impl Render for CubicApp {
                     })
                 },
             };
-            crate::views::shortcut_modal::render(&self.tokens, state, &handlers)
+            crate::views::shortcut_modal::render(&self.tokens, window, state, &handlers)
         });
 
         let java_prompt_modal = self.java_prompt.as_ref().map(|prompt| {
@@ -969,7 +970,7 @@ impl Render for CubicApp {
                     })
                 },
             };
-            crate::views::java_prompt::render(&self.tokens, prompt, &handlers)
+            crate::views::java_prompt::render(&self.tokens, window, prompt, &handlers)
         });
 
         let modpack_update_modal = if self.modpack_update_open {
@@ -1053,6 +1054,7 @@ impl Render for CubicApp {
             };
             Some(crate::views::modpack_update::render(
                 &self.tokens,
+                window,
                 &state,
                 &handlers,
             ))
@@ -1090,6 +1092,7 @@ impl Render for CubicApp {
                 };
                 crate::views::market::deps::render_dependencies_modal(
                     &self.tokens,
+                    window,
                     self.market.dependency_prompt.as_ref(),
                     &self.market.selected_optional_keys,
                     &self.market.icons,

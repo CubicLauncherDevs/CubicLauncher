@@ -1,6 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled, div, px, svg,
+    AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled, Window, div,
+    px, svg,
 };
 
 use crate::app::ShortcutModalState;
@@ -63,6 +64,7 @@ fn footer_button(
 
 pub(crate) fn render(
     tokens: &Tokens,
+    window: &Window,
     state: &ShortcutModalState,
     handlers: &ShortcutModalHandlers,
 ) -> AnyElement {
@@ -284,5 +286,5 @@ pub(crate) fn render(
         .width(PixelsOrPercent::Pixels(px(480.0)))
         .close_disabled(state.working)
         .on_close(move |window, cx| close(window, cx))
-        .render(tokens, body, Some(footer.into_any_element()), None)
+        .render(tokens, window, body, Some(footer.into_any_element()), None)
 }

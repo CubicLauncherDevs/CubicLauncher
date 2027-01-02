@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Entity, InteractiveElement, IntoElement, ObjectFit, ParentElement, Styled,
-    StyledImage, div, img, px,
+    StyledImage, Window, div, img, px,
 };
 
 use crate::callbacks::*;
@@ -65,6 +65,7 @@ fn button_style(tokens: &Tokens, element: gpui::Stateful<gpui::Div>) -> gpui::St
 
 pub fn render(
     tokens: &Tokens,
+    window: &Window,
     state: &EditInstanceState,
     handlers: &EditInstanceHandlers,
 ) -> AnyElement {
@@ -353,5 +354,5 @@ pub fn render(
         .width(PixelsOrPercent::Pixels(px(520.0)))
         .close_disabled(busy)
         .on_close(move |window, cx| close_cancel(window, cx))
-        .render(tokens, body, Some(footer.into_any_element()), None)
+        .render(tokens, window, body, Some(footer.into_any_element()), None)
 }

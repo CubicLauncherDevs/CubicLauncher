@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::app::MrpackExportState;
@@ -92,6 +92,7 @@ fn footer_button(
 
 pub(crate) fn render(
     tokens: &Tokens,
+    window: &Window,
     state: &MrpackExportState,
     handlers: &MrpackExportHandlers,
 ) -> AnyElement {
@@ -428,5 +429,5 @@ pub(crate) fn render(
         .width(PixelsOrPercent::Pixels(px(560.0)))
         .close_disabled(state.working)
         .on_close(move |window, cx| close(window, cx))
-        .render(tokens, body, Some(footer.into_any_element()), None)
+        .render(tokens, window, body, Some(footer.into_any_element()), None)
 }

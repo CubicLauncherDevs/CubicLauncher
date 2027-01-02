@@ -4,7 +4,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Hsla, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, StyledImage, TimedTransformation,
-    Transformation, div, img, px, svg,
+    Transformation, Window, div, img, px, svg,
 };
 
 use crate::callbacks::*;
@@ -979,6 +979,7 @@ fn render_footer(
 
 pub fn render(
     tokens: &Tokens,
+    window: &Window,
     state: &ModpackUpdateState,
     handlers: &ModpackUpdateHandlers,
 ) -> AnyElement {
@@ -1026,6 +1027,7 @@ pub fn render(
 
     modal.render(
         tokens,
+        window,
         body,
         Some(render_footer(tokens, state, handlers)),
         None,

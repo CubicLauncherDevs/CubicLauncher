@@ -5,8 +5,8 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Hsla, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
-    RenderImage, SharedString, Styled, StyledImage, TimedTransformation, Transformation, div, img,
-    px, svg,
+    RenderImage, SharedString, Styled, StyledImage, TimedTransformation, Transformation, Window,
+    div, img, px, svg,
 };
 
 use crate::callbacks::*;
@@ -415,6 +415,7 @@ fn dependency_row(
 
 pub fn render_dependencies_modal(
     tokens: &Tokens,
+    window: &Window,
     prompt: Option<&DependencyPrompt>,
     selected_optional_keys: &HashSet<String>,
     icons: &HashMap<String, Arc<RenderImage>>,
@@ -596,5 +597,5 @@ pub fn render_dependencies_modal(
         .close_disabled(prompt.busy)
         .on_close(move |window, cx| close(window, cx));
 
-    Some(modal.render(tokens, body, Some(footer.into_any_element()), None))
+    Some(modal.render(tokens, window, body, Some(footer.into_any_element()), None))
 }

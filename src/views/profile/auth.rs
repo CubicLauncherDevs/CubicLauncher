@@ -87,6 +87,7 @@ impl MicrosoftAuth {
 
 pub(super) fn render_offline_modal(
     view: &ProfileView,
+    window: &Window,
     cx: &mut Context<ProfileView>,
 ) -> AnyElement {
     let Some(AccountSetup::Offline(auth)) = view.setup.as_ref() else {
@@ -158,7 +159,7 @@ pub(super) fn render_offline_modal(
         );
     }
     form = form.child(submit);
-    modal.render(tokens, form, None, None)
+    modal.render(tokens, window, form, None, None)
 }
 
 impl ProfileView {
@@ -345,6 +346,7 @@ impl ProfileView {
 
 pub(super) fn render_microsoft_modal(
     view: &ProfileView,
+    window: &Window,
     cx: &mut Context<ProfileView>,
 ) -> AnyElement {
     let Some(AccountSetup::Microsoft(auth)) = view.setup.as_ref() else {
@@ -490,7 +492,7 @@ pub(super) fn render_microsoft_modal(
         ));
     }
 
-    modal.render(tokens, container, None, None)
+    modal.render(tokens, window, container, None, None)
 }
 
 impl ProfileView {

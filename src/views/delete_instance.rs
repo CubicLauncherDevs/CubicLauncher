@@ -1,5 +1,5 @@
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
+use gpui::{AnyElement, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, px};
 
 use crate::callbacks::*;
 use crate::components::Modal;
@@ -13,6 +13,7 @@ pub struct DeleteInstanceHandlers {
 
 pub fn render(
     tokens: &Tokens,
+    window: &Window,
     instance_name: &str,
     busy: bool,
     error: Option<&str>,
@@ -122,5 +123,5 @@ pub fn render(
         .width(PixelsOrPercent::Pixels(px(480.0)))
         .close_disabled(busy)
         .on_close(move |window, cx| close_cancel(window, cx))
-        .render(tokens, body, Some(footer.into_any_element()), None)
+        .render(tokens, window, body, Some(footer.into_any_element()), None)
 }

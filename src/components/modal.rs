@@ -2,8 +2,9 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, ScrollEvent,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px, svg,
+    Anchor, AnyElement, App, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
+    point, px, svg,
 };
 
 use crate::callbacks::*;
@@ -74,6 +75,7 @@ impl Modal {
     pub fn render(
         self,
         tokens: &Tokens,
+        window: &Window,
         body: impl IntoElement,
         footer: Option<AnyElement>,
         header_actions: Option<AnyElement>,
@@ -93,13 +95,15 @@ impl Modal {
             }
         };
 
+        // Backdrop global: deferred anclado a la esquina de la ventana con
+        // tamaño explícito del viewport, para que ningún ancestro con
+        // overflow lo recorte a su propio área.
+        let viewport = window.viewport_size();
         let overlay = div()
             .id(overlay_id)
             .occlude()
-            .absolute()
-            .top(px(0.0))
-            .left(px(0.0))
-            .size_full()
+            .w(viewport.width)
+            .h(viewport.height)
             .flex()
             .items_center()
             .justify_center()
@@ -221,6 +225,13 @@ impl Modal {
             .font(tokens.font(tokens.font_weight_normal))
             .child(content);
 
-        overlay.child(modal).into_any_element()
+        deferred(
+            anchored()
+                .anchor(Anchor::TopLeft)
+                .position(point(px(0.0), px(0.0)))
+                .child(overlay.child(modal)),
+        )
+        .priority(400)
+        .into_any_element()
     }
 }
