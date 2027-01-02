@@ -1,14 +1,11 @@
-use std::cell::RefCell;
 use std::collections::HashSet;
-use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, AnyElement, AppContext, Bounds, ClipboardItem, Context, Focusable, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render, ScrollStrategy,
-    SharedString, Styled, StyledText, TextRun, Window, anchored, deferred, div, point, px, svg,
-    uniform_list,
+    AnyElement, AppContext, ClipboardItem, Context, Focusable, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement, Render, ScrollStrategy, SharedString, Styled,
+    StyledText, TextRun, Window, div, px, svg, uniform_list,
 };
 
 use crate::components::input::TextInput;
@@ -30,20 +27,6 @@ impl LevelFilter {
             Self::Errors => level.is_error(),
         }
     }
-
-    fn label_key(self) -> &'static str {
-        match self {
-            Self::All => "logWindow.all",
-            Self::Warnings => "logWindow.warnings",
-            Self::Errors => "logWindow.errors",
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LogMenuKind {
-    Actions,
-    Levels,
 }
 
 #[derive(Clone, Copy)]
@@ -51,10 +34,10 @@ enum MenuAction {
     Copy,
     Upload,
     Clear,
-    SetFilter(LevelFilter),
     PrevMatch,
     NextMatch,
     ClearQuery,
+    ResetView,
 }
 
 pub struct LogWindowView {
@@ -71,11 +54,10 @@ pub struct LogWindowView {
     scroll_handle: gpui::UniformListScrollHandle,
     stick_bottom: bool,
     match_cursor: usize,
-    open_menu: Option<LogMenuKind>,
-    actions_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
-    levels_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     uploading: bool,
     upload_error: Option<String>,
+    feedback: Option<String>,
+    feedback_gen: u64,
 }
 
 impl LogWindowView {
@@ -123,11 +105,10 @@ impl LogWindowView {
             scroll_handle: gpui::UniformListScrollHandle::new(),
             stick_bottom: true,
             match_cursor: 0,
-            open_menu: None,
-            actions_bounds: Rc::new(RefCell::new(None)),
-            levels_bounds: Rc::new(RefCell::new(None)),
             uploading: false,
             upload_error: None,
+            feedback: None,
+            feedback_gen: 0,
         }
     }
 
@@ -211,6 +192,32 @@ impl LogWindowView {
         cx.notify();
     }
 
+    fn reset_view(&mut self, cx: &mut Context<Self>) {
+        self.filter = LevelFilter::All;
+        self.clear_query(cx);
+    }
+
+    // Mismo patrón de feedback temporal que crash_handler: el mensaje se
+    // limpia solo si ningún feedback posterior lo reemplazó.
+    fn set_feedback(&mut self, message: String, cx: &mut Context<Self>) {
+        self.feedback_gen = self.feedback_gen.wrapping_add(1);
+        let token = self.feedback_gen;
+        self.feedback = Some(message);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(2_500))
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.feedback_gen == token {
+                    view.feedback = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn filtered_indices(&self) -> Vec<usize> {
         let query = self.query.trim().to_lowercase();
         self.lines
@@ -255,7 +262,7 @@ impl LogWindowView {
         cx.notify();
     }
 
-    fn copy_all(&self, cx: &mut Context<Self>) {
+    fn copy_all(&mut self, cx: &mut Context<Self>) {
         let text = self
             .lines
             .iter()
@@ -263,6 +270,7 @@ impl LogWindowView {
             .collect::<Vec<_>>()
             .join("\n");
         cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.set_feedback(crate::services::i18n::t("logWindow.copied"), cx);
     }
 
     pub(crate) fn clear_logs(&mut self, cx: &mut Context<Self>) {
@@ -271,7 +279,7 @@ impl LogWindowView {
         self.match_cursor = 0;
         crate::services::logs::clear(&self.instance_id);
         self.scroll_handle.scroll_to_bottom();
-        cx.notify();
+        self.set_feedback(crate::services::i18n::t("logWindow.cleared"), cx);
     }
 
     fn start_upload(&mut self, cx: &mut Context<Self>) {
@@ -280,6 +288,7 @@ impl LogWindowView {
         }
         self.uploading = true;
         self.upload_error = None;
+        self.set_feedback(crate::services::i18n::t("logWindow.uploading"), cx);
         let content = self
             .lines
             .iter()
@@ -307,6 +316,7 @@ impl LogWindowView {
                 match result {
                     Ok(url) => {
                         cx.write_to_clipboard(ClipboardItem::new_string(url));
+                        view.set_feedback(crate::services::i18n::t("logWindow.uploaded"), cx);
                     }
                     Err(error) => {
                         view.upload_error = Some(error);
@@ -319,16 +329,10 @@ impl LogWindowView {
     }
 
     fn run_menu_action(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_menu = None;
         match action {
             MenuAction::Copy => self.copy_all(cx),
             MenuAction::Upload => self.start_upload(cx),
             MenuAction::Clear => self.clear_logs(cx),
-            MenuAction::SetFilter(filter) => {
-                self.filter = filter;
-                self.match_cursor = 0;
-                cx.notify();
-            }
             MenuAction::PrevMatch => {
                 self.goto_match(-1, cx);
                 self.refocus_search(window, cx);
@@ -341,6 +345,10 @@ impl LogWindowView {
                 self.clear_query(cx);
                 self.refocus_search(window, cx);
             }
+            MenuAction::ResetView => {
+                self.reset_view(cx);
+                self.refocus_search(window, cx);
+            }
         }
     }
 
@@ -350,13 +358,42 @@ impl LogWindowView {
     }
 }
 
-fn level_color(tokens: &Tokens, level: LogLevel) -> gpui::Hsla {
+// El color va en el badge y el borde de la fila, no en todo el texto:
+// teñir líneas largas completas de rojo/ámbar fatiga la lectura.
+fn level_text_color(tokens: &Tokens, level: LogLevel) -> gpui::Hsla {
     match level {
-        LogLevel::Trace | LogLevel::Debug => tokens.text_muted,
-        LogLevel::Info | LogLevel::Message | LogLevel::Launcher => tokens.text_primary,
+        LogLevel::Trace | LogLevel::Debug => tokens.text_secondary,
+        LogLevel::Fatal => tokens.error,
+        LogLevel::Unknown => tokens.text_muted,
+        _ => tokens.text_primary,
+    }
+}
+
+// Badge solo para avisos/errores: etiquetar cada línea INFO satura la
+// vista sin aportar información (el filtro ya separa por nivel).
+fn level_badge_label(level: LogLevel) -> Option<&'static str> {
+    match level {
+        LogLevel::Warn => Some("WARN"),
+        LogLevel::Error => Some("ERROR"),
+        LogLevel::Fatal => Some("FATAL"),
+        LogLevel::Stderr => Some("STDERR"),
+        _ => None,
+    }
+}
+
+fn level_badge_color(tokens: &Tokens, level: LogLevel) -> gpui::Hsla {
+    match level {
         LogLevel::Warn => tokens.warning,
         LogLevel::Error | LogLevel::Fatal | LogLevel::Stderr => tokens.error,
-        LogLevel::Unknown => tokens.text_tertiary,
+        _ => tokens.text_muted,
+    }
+}
+
+fn level_edge_color(tokens: &Tokens, level: LogLevel) -> gpui::Hsla {
+    match level {
+        LogLevel::Warn => tokens.warning_rgb.with_alpha(0.35),
+        LogLevel::Error | LogLevel::Fatal | LogLevel::Stderr => tokens.error_rgb.with_alpha(0.35),
+        _ => gpui::hsla(0.0, 0.0, 0.0, 0.0),
     }
 }
 
@@ -367,7 +404,7 @@ fn highlighted_text(
     base_size: f32,
 ) -> AnyElement {
     let text: &str = line.text.as_ref();
-    let color = level_color(tokens, line.level);
+    let color = level_text_color(tokens, line.level);
     let mut font = tokens.mono_font();
     font.weight = if line.level == LogLevel::Fatal {
         tokens.font_weight_bold
@@ -417,7 +454,7 @@ fn highlighted_text(
             len: end - start,
             font: font.clone(),
             color,
-            background_color: Some(tokens.accent_rgb.with_alpha(0.28)),
+            background_color: Some(tokens.accent_rgb.with_alpha(0.18)),
             underline: None,
             strikethrough: None,
         });
@@ -484,10 +521,7 @@ impl Render for LogWindowView {
                     return;
                 }
                 if key == "escape" {
-                    if this.open_menu.is_some() {
-                        this.open_menu = None;
-                        cx.notify();
-                    } else if this
+                    if this
                         .query_input
                         .read(cx)
                         .focus_handle(cx)
@@ -515,13 +549,12 @@ impl Render for LogWindowView {
                 }
             }));
 
-        // Header: igual que el grid original (título fijo, controles,
-        // menú de acciones); con ventana angosta los controles bajan.
+        // Header en una sola fila: título, buscador, filtro y acciones
+        // ghost con icono + etiqueta corta (sin texto no se adivinan).
         let title = div()
-            .when(narrow, |this| this.flex_1().min_w(px(0.0)))
-            .when(!narrow, |this| {
-                this.w(px(160.0)).flex_shrink_1().min_w(px(0.0))
-            })
+            .w(px(100.0))
+            .flex_shrink_1()
+            .min_w(px(0.0))
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
@@ -540,14 +573,14 @@ impl Render for LogWindowView {
             )
         };
         let icon_button = |id: &'static str,
-                           icon: Option<&'static str>,
-                           label: Option<&'static str>,
+                           icon: &'static str,
+                           color: gpui::Hsla,
                            disabled: bool,
                            cx: &mut Context<Self>,
                            action: MenuAction| {
             div()
                 .id(SharedString::from(format!("log-{id}")))
-                .w(px(28.0))
+                .w(px(32.0))
                 .min_h(px(32.0))
                 .flex()
                 .items_center()
@@ -570,12 +603,62 @@ impl Render for LogWindowView {
                             }),
                         )
                 })
-                .when_some(icon, |this, icon| {
-                    this.child(svg().path(icon.to_string()).size(px(14.0)))
+                .child(
+                    svg()
+                        .path(icon.to_string())
+                        .size(px(14.0))
+                        .text_color(color),
+                )
+        };
+
+        // Botón ghost con icono + etiqueta corta: visible sin ocupar
+        // tanto como un botón con borde.
+        let toolbar_button = |id: &'static str,
+                              icon: &'static str,
+                              label: String,
+                              disabled: bool,
+                              cx: &mut Context<Self>,
+                              action: MenuAction| {
+            div()
+                .id(SharedString::from(format!("log-{id}")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(7.0))
+                .min_h(px(32.0))
+                .px(px(10.0))
+                .py(px(6.0))
+                .flex_shrink_0()
+                .rounded(tokens.radius_sm)
+                .whitespace_nowrap()
+                .text_size(tokens.font_size_sm)
+                .font(tokens.font(tokens.font_weight_medium))
+                .text_color(tokens.text_secondary)
+                .when(disabled, |this| {
+                    this.opacity(tokens.disabled_opacity).cursor_default()
                 })
-                .when_some(label, |this, label| {
-                    this.text_size(px(15.0)).child(label.to_string())
+                .when(!disabled, |this| {
+                    this.cursor_pointer()
+                        .hover(|style| {
+                            style
+                                .bg(tokens.surface_hover)
+                                .text_color(tokens.text_primary)
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _event, window, cx| {
+                                this.run_menu_action(action, window, cx);
+                            }),
+                        )
                 })
+                .child(
+                    svg()
+                        .path(icon.to_string())
+                        .size(px(14.0))
+                        .flex_shrink_0()
+                        .text_color(tokens.text_secondary),
+                )
+                .child(label)
         };
 
         let mut search_group = div()
@@ -600,7 +683,8 @@ impl Render for LogWindowView {
                 svg()
                     .path("icons/log/search.svg")
                     .size(px(14.0))
-                    .flex_shrink_0(),
+                    .flex_shrink_0()
+                    .text_color(tokens.text_tertiary),
             )
             .child(
                 div()
@@ -621,58 +705,61 @@ impl Render for LogWindowView {
                 )
                 .child(icon_button(
                     "match-prev",
-                    Some("icons/log/chevron-up.svg"),
-                    None,
+                    "icons/log/chevron-up.svg",
+                    tokens.text_secondary,
                     matches.is_empty(),
                     cx,
                     MenuAction::PrevMatch,
                 ))
                 .child(icon_button(
                     "match-next",
-                    Some("icons/log/chevron-down.svg"),
-                    None,
+                    "icons/log/chevron-down.svg",
+                    tokens.text_secondary,
                     matches.is_empty(),
                     cx,
                     MenuAction::NextMatch,
                 ))
                 .child(icon_button(
                     "clear-search",
-                    None,
-                    Some("×"),
+                    "icons/ui/close.svg",
+                    tokens.text_secondary,
                     false,
                     cx,
                     MenuAction::ClearQuery,
                 ));
         }
 
-        let summary = |kind: LogMenuKind, label: String, filtered: bool, cx: &mut Context<Self>| {
-            let open = self.open_menu == Some(kind);
+        let empty = self.lines.is_empty();
+
+        // Filtro de nivel como tabs de texto planos, siempre visible.
+        let filter_chip = |filter: LevelFilter, cx: &mut Context<Self>| {
+            let selected = self.filter == filter;
+            let (id, label_key) = match filter {
+                LevelFilter::All => ("log-filter-all", "logWindow.all"),
+                LevelFilter::Warnings => ("log-filter-warnings", "logWindow.warningsShort"),
+                LevelFilter::Errors => ("log-filter-errors", "logWindow.errorsShort"),
+            };
             div()
-                .id(SharedString::from(match kind {
-                    LogMenuKind::Actions => "log-actions-menu",
-                    LogMenuKind::Levels => "log-levels-menu",
-                }))
+                .id(id)
                 .flex()
                 .items_center()
-                .gap(px(8.0))
-                .min_h(px(32.0))
+                .justify_center()
+                .min_w(px(0.0))
+                .min_h(px(28.0))
                 .px(px(8.0))
-                .py(px(6.0))
+                .py(px(5.0))
                 .rounded(tokens.radius_sm)
                 .whitespace_nowrap()
-                .text_size(px(log_size))
-                .when(open, |this| {
-                    this.bg(tokens.surface_hover)
-                        .text_color(tokens.text_primary)
+                .text_size(tokens.font_size_sm)
+                .font(tokens.font(tokens.font_weight_medium))
+                .text_color(if selected {
+                    tokens.text_primary
+                } else {
+                    tokens.text_muted
                 })
-                .when(!open, |this| {
-                    this.text_color(if filtered {
-                        tokens.accent
-                    } else {
-                        tokens.text_secondary
-                    })
-                    .cursor_pointer()
-                    .hover(|style| {
+                .when(selected, |this| this.bg(tokens.surface_selected))
+                .when(!selected, |this| {
+                    this.cursor_pointer().hover(|style| {
                         style
                             .bg(tokens.surface_hover)
                             .text_color(tokens.text_primary)
@@ -681,58 +768,29 @@ impl Render for LogWindowView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _event, _window, cx| {
-                        this.open_menu = if this.open_menu == Some(kind) {
-                            None
-                        } else {
-                            Some(kind)
-                        };
+                        this.filter = filter;
+                        this.match_cursor = 0;
                         cx.notify();
                     }),
                 )
-                .child(label)
-                .child(svg().path("icons/log/chevron-down.svg").size(px(12.0)))
+                .child(crate::services::i18n::t(label_key))
         };
+        let filter_group = div()
+            .id("log-filter-group")
+            .flex()
+            .gap(px(2.0))
+            .flex_shrink_0()
+            .child(filter_chip(LevelFilter::All, cx))
+            .child(filter_chip(LevelFilter::Warnings, cx))
+            .child(filter_chip(LevelFilter::Errors, cx));
 
-        let mut controls = div()
+        let controls = div()
             .flex()
             .items_center()
             .gap(px(8.0))
-            .when(narrow, |this| this.w_full())
-            .when(!narrow, |this| this.flex_1().min_w(px(0.0)))
+            .flex_1()
+            .min_w(px(120.0))
             .child(search_group);
-        if self.show_level_tags {
-            let bounds = self.levels_bounds.clone();
-            controls = controls.child(
-                div()
-                    .flex_shrink_0()
-                    .on_children_prepainted(move |b, _w, _cx| {
-                        if let Some(first) = b.first() {
-                            *bounds.borrow_mut() = Some(*first);
-                        }
-                    })
-                    .child(summary(
-                        LogMenuKind::Levels,
-                        crate::services::i18n::t(self.filter.label_key()),
-                        self.filter != LevelFilter::All,
-                        cx,
-                    )),
-            );
-        }
-
-        let actions_label = if self.uploading {
-            crate::services::i18n::t("logWindow.uploading")
-        } else {
-            crate::services::i18n::t("logWindow.actions")
-        };
-        let actions_bounds = self.actions_bounds.clone();
-        let actions = div()
-            .flex_shrink_0()
-            .on_children_prepainted(move |b, _w, _cx| {
-                if let Some(first) = b.first() {
-                    *actions_bounds.borrow_mut() = Some(*first);
-                }
-            })
-            .child(summary(LogMenuKind::Actions, actions_label, false, cx));
 
         root = root.child(
             div()
@@ -740,7 +798,7 @@ impl Render for LogWindowView {
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap_x(px(12.0))
+                .gap_x(px(8.0))
                 .gap_y(px(6.0))
                 .px(px(14.0))
                 .py(px(8.0))
@@ -748,35 +806,95 @@ impl Render for LogWindowView {
                 .border_b_1()
                 .border_color(tokens.border)
                 .flex_shrink_0()
+                .child(
+                    svg()
+                        .path("icons/log/logs.svg")
+                        .size(px(16.0))
+                        .flex_shrink_0()
+                        .text_color(tokens.text_muted),
+                )
                 .child(title)
                 .child(controls)
-                .child(actions),
+                .child(filter_group)
+                .child(toolbar_button(
+                    "copy",
+                    "icons/log/copy.svg",
+                    crate::services::i18n::t("logWindow.copyShort"),
+                    empty,
+                    cx,
+                    MenuAction::Copy,
+                ))
+                .child(toolbar_button(
+                    "upload",
+                    "icons/log/upload.svg",
+                    crate::services::i18n::t("logWindow.uploadShort"),
+                    empty || self.uploading,
+                    cx,
+                    MenuAction::Upload,
+                ))
+                .child(toolbar_button(
+                    "clear",
+                    "icons/log/clear.svg",
+                    crate::services::i18n::t("logWindow.clearShort"),
+                    empty,
+                    cx,
+                    MenuAction::Clear,
+                )),
         );
 
         if let Some(error) = self.upload_error.clone() {
             root = root.child(
                 div()
                     .id("log-upload-error")
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
                     .flex_shrink_0()
                     .px(px(14.0))
                     .py(px(8.0))
-                    .bg(tokens.error.alpha(0.15))
-                    .text_size(px(log_size))
+                    .bg(tokens.error_rgb.with_alpha(0.08))
+                    .text_size(tokens.font_size_sm)
                     .text_color(tokens.error)
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _e, _w, cx| {
-                            this.upload_error = None;
-                            cx.notify();
-                        }),
+                    .child(
+                        svg()
+                            .path("icons/ui/status-error.svg")
+                            .size(px(16.0))
+                            .flex_shrink_0()
+                            .text_color(tokens.error),
                     )
-                    .child(error),
+                    .child(div().flex_1().min_w(px(0.0)).child(error))
+                    .child(
+                        div()
+                            .id("log-dismiss-error")
+                            .w(px(28.0))
+                            .h(px(28.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .rounded(tokens.radius_sm)
+                            .cursor_pointer()
+                            .hover(|style| style.bg(tokens.error_rgb.with_alpha(0.18)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _e, _w, cx| {
+                                    this.upload_error = None;
+                                    cx.notify();
+                                }),
+                            )
+                            .child(
+                                svg()
+                                    .path("icons/ui/close.svg")
+                                    .size(px(14.0))
+                                    .text_color(tokens.error),
+                            ),
+                    ),
             );
         }
 
         let line_tokens = tokens;
         let query_for_rows = query_lower.clone();
+        let show_tags = self.show_level_tags;
         let list = uniform_list(
             "log-lines",
             total,
@@ -790,19 +908,19 @@ impl Render for LogWindowView {
                             .h(px(22.0))
                             .flex()
                             .items_center()
-                            .gap(line_tokens.space_md)
+                            .gap(px(8.0))
                             .px(px(14.0))
                             .border_l(px(2.0))
                             .border_color(if active {
                                 line_tokens.accent
                             } else {
-                                gpui::hsla(0.0, 0.0, 0.0, 0.0)
+                                level_edge_color(&line_tokens, line.level)
                             })
                             .hover(|style| style.bg(line_tokens.surface_hover));
                         if active {
                             row = row.bg(line_tokens.accent_rgb.with_alpha(0.10));
                         }
-                        row.child(
+                        row = row.child(
                             div()
                                 .w(px(60.0))
                                 .flex_shrink_0()
@@ -812,8 +930,32 @@ impl Render for LogWindowView {
                                 .font(line_tokens.mono_font())
                                 .text_color(line_tokens.text_muted)
                                 .child(gpui::SharedString::from(line.time.as_ref())),
-                        )
-                        .child(highlighted_text(
+                        );
+                        if show_tags {
+                            // Columna fija: con o sin badge el texto queda
+                            // alineado en la misma x en todas las filas.
+                            let badge_slot =
+                                div().w(px(56.0)).flex_shrink_0().flex().justify_center();
+                            row = row.child(match level_badge_label(line.level) {
+                                Some(label) => badge_slot.child(
+                                    div()
+                                        .w(px(52.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(line_tokens.radius_pill)
+                                        .bg(line_tokens.surface_hover)
+                                        .py(px(2.0))
+                                        .whitespace_nowrap()
+                                        .text_size(px(base_size * 0.6))
+                                        .font(line_tokens.mono_font())
+                                        .text_color(level_badge_color(&line_tokens, line.level))
+                                        .child(label),
+                                ),
+                                None => badge_slot,
+                            });
+                        }
+                        row.child(highlighted_text(
                             &line_tokens,
                             line,
                             &query_for_rows,
@@ -828,6 +970,71 @@ impl Render for LogWindowView {
         .min_h(px(0.0))
         .w_full()
         .track_scroll(&self.scroll_handle);
+
+        let list_area: AnyElement = if total == 0 {
+            let is_empty = self.lines.is_empty();
+            let mut state = div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(tokens.space_sm)
+                .px(tokens.space_lg)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(
+                            svg()
+                                .path(if is_empty {
+                                    "icons/log/logs.svg"
+                                } else {
+                                    "icons/log/search.svg"
+                                })
+                                .size(px(28.0))
+                                .text_color(tokens.text_muted),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(tokens.font_size_sm)
+                        .font(tokens.font(tokens.font_weight_medium))
+                        .text_color(tokens.text_primary)
+                        .child(crate::services::i18n::t(if is_empty {
+                            "logWindow.empty"
+                        } else {
+                            "logWindow.noResults"
+                        })),
+                )
+                .child(
+                    div()
+                        .max_w(px(340.0))
+                        .text_center()
+                        .text_size(tokens.font_size_xs)
+                        .text_color(tokens.text_muted)
+                        .child(crate::services::i18n::t(if is_empty {
+                            "logWindow.emptyHint"
+                        } else {
+                            "logWindow.noResultsHint"
+                        })),
+                );
+            if !is_empty {
+                state = state.child(toolbar_button(
+                    "reset-view",
+                    "icons/log/clear.svg",
+                    crate::services::i18n::t("logWindow.resetView"),
+                    false,
+                    cx,
+                    MenuAction::ResetView,
+                ));
+            }
+            state.into_any_element()
+        } else {
+            list.into_any_element()
+        };
 
         root = root.child(
             div()
@@ -847,7 +1054,62 @@ impl Render for LogWindowView {
                         this.stick_bottom = false;
                     }
                 }))
-                .child(list),
+                .child(list_area),
+        );
+
+        // Barra de estado mínima: solo texto, sin chips ni iconos.
+        let line_count = self.lines.len();
+        let mut status_left = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .flex_shrink_0()
+            .child(crate::services::i18n::t_params(
+                "logWindow.linesCount",
+                &[("count", &line_count.to_string())],
+            ));
+        if total != line_count && !narrow {
+            status_left = status_left
+                .child("·")
+                .child(crate::services::i18n::t_params(
+                    "logWindow.showing",
+                    &[("count", &total.to_string())],
+                ));
+        }
+        let status_right = match &self.feedback {
+            Some(feedback) => div()
+                .id("log-feedback")
+                .flex_shrink_0()
+                .text_color(tokens.text_secondary)
+                .child(feedback.clone())
+                .into_any_element(),
+            None => div()
+                .flex_shrink_0()
+                .child(crate::services::i18n::t(if self.stick_bottom {
+                    "logWindow.following"
+                } else {
+                    "logWindow.paused"
+                }))
+                .into_any_element(),
+        };
+        root = root.child(
+            div()
+                .id("log-status-bar")
+                .flex()
+                .items_center()
+                .gap(tokens.space_sm)
+                .flex_shrink_0()
+                .px(px(14.0))
+                .py(px(6.0))
+                .bg(tokens.bg_card)
+                .border_t_1()
+                .border_color(tokens.border)
+                .whitespace_nowrap()
+                .text_size(tokens.font_size_xs)
+                .text_color(tokens.text_muted)
+                .child(status_left)
+                .child(div().flex_1())
+                .child(status_right),
         );
 
         if !self.stick_bottom {
@@ -872,7 +1134,8 @@ impl Render for LogWindowView {
                 div()
                     .id("log-jump-bottom")
                     .absolute()
-                    .bottom(px(12.0))
+                    // Por encima de la barra de estado (~30px + margen).
+                    .bottom(px(44.0))
                     .left(px(left))
                     .flex()
                     .items_center()
@@ -897,200 +1160,33 @@ impl Render for LogWindowView {
                             cx.notify();
                         }),
                     )
-                    .child(svg().path("icons/log/arrow-down.svg").size(px(14.0)))
+                    .child(
+                        svg()
+                            .path("icons/log/arrow-down.svg")
+                            .size(px(14.0))
+                            .text_color(tokens.text_primary),
+                    )
                     .child(label),
             );
         }
 
-        if let Some(kind) = self.open_menu {
-            let bounds = match kind {
-                LogMenuKind::Actions => *self.actions_bounds.borrow(),
-                LogMenuKind::Levels => *self.levels_bounds.borrow(),
-            };
-            if let Some(bounds) = bounds {
-                root = root.child(
-                    deferred(
-                        anchored()
-                            .anchor(Anchor::TopLeft)
-                            .position(point(px(0.0), px(0.0)))
-                            .child(
-                                div()
-                                    .id("log-menu-backdrop")
-                                    .w(viewport.width)
-                                    .h(viewport.height)
-                                    .occlude()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _e, _w, cx| {
-                                            this.open_menu = None;
-                                            cx.notify();
-                                        }),
-                                    ),
-                            ),
-                    )
-                    .priority(1000),
-                );
-
-                let menu_item = |id: &'static str,
-                                 icon: Option<&'static str>,
-                                 label: String,
-                                 disabled: bool,
-                                 selected: bool,
-                                 justify_between: bool,
-                                 action: MenuAction,
-                                 cx: &mut Context<Self>| {
-                    let mut item = div()
-                        .id(SharedString::from(format!("log-menu-{id}")))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .w_full()
-                        .min_h(px(32.0))
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .rounded(tokens.radius_sm)
-                        .whitespace_nowrap()
-                        .text_size(px(log_size))
-                        .when(selected, |this| {
-                            this.bg(tokens.surface_selected).text_color(tokens.accent)
-                        })
-                        .when(!selected, |this| {
-                            this.text_color(tokens.text_secondary).hover(|style| {
-                                style
-                                    .bg(tokens.surface_hover)
-                                    .text_color(tokens.text_primary)
-                            })
-                        })
-                        .when(disabled, |this| this.opacity(0.4).cursor_not_allowed())
-                        .when(!disabled && !selected, |this| this.cursor_pointer());
-                    if justify_between {
-                        item = item.justify_between();
-                    }
-                    if disabled {
-                        return item
-                            .when_some(icon, |this, icon| {
-                                this.child(svg().path(icon.to_string()).size(px(14.0)))
-                            })
-                            .child(label)
-                            .into_any_element();
-                    }
-                    item.on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _e, window, cx| {
-                            cx.stop_propagation();
-                            this.run_menu_action(action, window, cx);
-                        }),
-                    )
-                    .when_some(icon, |this, icon| {
-                        this.child(svg().path(icon.to_string()).size(px(14.0)))
-                    })
-                    .child(label)
-                    .when(selected, |this| {
-                        this.child(svg().path("icons/ui/check.svg").size(px(14.0)))
-                    })
-                    .into_any_element()
-                };
-
-                let mut menu = div()
-                    .id(match kind {
-                        LogMenuKind::Actions => "log-actions-list",
-                        LogMenuKind::Levels => "log-levels-list",
-                    })
-                    .flex()
-                    .flex_col()
-                    .p(px(4.0))
-                    .bg(tokens.bg_card)
-                    .border_1()
-                    .border_color(tokens.border)
-                    .rounded(tokens.radius_sm)
-                    .shadow(vec![tokens.shadow_md.to_box_shadow()])
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
-                        cx.stop_propagation();
-                    });
-                let empty = self.lines.is_empty();
-                menu = match kind {
-                    LogMenuKind::Actions => menu
-                        .child(menu_item(
-                            "copy",
-                            Some("icons/log/copy.svg"),
-                            crate::services::i18n::t("logWindow.copy"),
-                            empty,
-                            false,
-                            false,
-                            MenuAction::Copy,
-                            cx,
-                        ))
-                        .child(menu_item(
-                            "upload",
-                            Some("icons/log/upload.svg"),
-                            if self.uploading {
-                                crate::services::i18n::t("logWindow.uploading")
-                            } else {
-                                crate::services::i18n::t("logWindow.upload")
-                            },
-                            empty || self.uploading,
-                            false,
-                            false,
-                            MenuAction::Upload,
-                            cx,
-                        ))
-                        .child(div().h(px(1.0)).bg(tokens.border).mt(px(4.0)))
-                        .child(menu_item(
-                            "clear",
-                            Some("icons/log/clear.svg"),
-                            crate::services::i18n::t("logWindow.clear"),
-                            empty,
-                            false,
-                            false,
-                            MenuAction::Clear,
-                            cx,
-                        )),
-                    LogMenuKind::Levels => menu
-                        .child(menu_item(
-                            "all",
-                            None,
-                            crate::services::i18n::t(LevelFilter::All.label_key()),
-                            false,
-                            self.filter == LevelFilter::All,
-                            true,
-                            MenuAction::SetFilter(LevelFilter::All),
-                            cx,
-                        ))
-                        .child(menu_item(
-                            "warnings",
-                            None,
-                            crate::services::i18n::t(LevelFilter::Warnings.label_key()),
-                            false,
-                            self.filter == LevelFilter::Warnings,
-                            true,
-                            MenuAction::SetFilter(LevelFilter::Warnings),
-                            cx,
-                        ))
-                        .child(menu_item(
-                            "errors",
-                            None,
-                            crate::services::i18n::t(LevelFilter::Errors.label_key()),
-                            false,
-                            self.filter == LevelFilter::Errors,
-                            true,
-                            MenuAction::SetFilter(LevelFilter::Errors),
-                            cx,
-                        )),
-                };
-                root = root.child(
-                    deferred(
-                        anchored()
-                            .anchor(Anchor::TopRight)
-                            .position(point(bounds.right(), bounds.bottom() + px(4.0)))
-                            .snap_to_window_with_margin(px(8.0))
-                            .child(menu),
-                    )
-                    .priority(1001),
-                );
-            }
-        }
-
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn badge_labels_only_for_warn_and_error_levels() {
+        assert_eq!(level_badge_label(LogLevel::Warn), Some("WARN"));
+        assert_eq!(level_badge_label(LogLevel::Error), Some("ERROR"));
+        assert_eq!(level_badge_label(LogLevel::Fatal), Some("FATAL"));
+        assert_eq!(level_badge_label(LogLevel::Stderr), Some("STDERR"));
+        assert_eq!(level_badge_label(LogLevel::Info), None);
+        assert_eq!(level_badge_label(LogLevel::Launcher), None);
+        assert_eq!(level_badge_label(LogLevel::Message), None);
+        assert_eq!(level_badge_label(LogLevel::Unknown), None);
     }
 }
