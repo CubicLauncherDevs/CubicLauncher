@@ -837,6 +837,12 @@ fn extract_url(value: &str) -> String {
     if let Some(path) = inner.strip_prefix("file:") {
         return path.to_string();
     }
+    // En los temas builtin "/icons/..." y "/themes/..." son la raíz de assets,
+    // no del filesystem (misma convención que resolve_background); sin esto
+    // GPUI intenta leer "/icons/brand/cubic-white.svg" de la raíz del disco.
+    if inner.starts_with("/icons/") || inner.starts_with("/themes/") {
+        return inner.trim_start_matches('/').to_string();
+    }
     if std::path::Path::new(inner).is_absolute() {
         return inner.to_string();
     }
@@ -983,5 +989,36 @@ mod tests {
         assert_eq!(theme.font_family_mono.as_ref(), expected_mono);
         let theme = snapshot(&[("--font-family-mono", "monospace")]);
         assert_eq!(theme.font_family_mono.as_ref(), expected_mono);
+    }
+
+    #[test]
+    fn extract_url_treats_asset_roots_as_relative() {
+        assert_eq!(
+            extract_url("url(\"/icons/brand/cubic-white.svg\")"),
+            "icons/brand/cubic-white.svg"
+        );
+        assert_eq!(
+            extract_url("url(\"/themes/dark/logo.svg\")"),
+            "themes/dark/logo.svg"
+        );
+        assert_eq!(
+            extract_url("url(\"file:/home/user/logo.svg\")"),
+            "/home/user/logo.svg"
+        );
+        assert_eq!(
+            extract_url("url(\"/home/user/logo.svg\")"),
+            "/home/user/logo.svg"
+        );
+        assert_eq!(
+            extract_url("url(\"icons/brand/cubic.svg\")"),
+            "icons/brand/cubic.svg"
+        );
+    }
+
+    #[test]
+    fn builtin_logo_url_resolves_to_embedded_asset_path() {
+        let theme = snapshot(&[("--cubic-logo", "url(\"/icons/brand/cubic-white.svg\")")]);
+        assert_eq!(theme.cubic_logo.as_ref(), "icons/brand/cubic-white.svg");
+        assert!(!std::path::Path::new(theme.cubic_logo.as_ref()).is_absolute());
     }
 }
