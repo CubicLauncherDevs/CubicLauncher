@@ -24,6 +24,7 @@ pub fn create_instance_shortcuts(
     }
     let stem = shortcut_file_stem(name);
     let icon = materialize_icon(uuid, icon_png)?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let command = launcher_command()?;
     let mut created = Vec::with_capacity(targets.len());
 
@@ -34,7 +35,10 @@ pub fn create_instance_shortcuts(
         };
         std::fs::create_dir_all(&dir)
             .map_err(|error| format!("No se pudo crear '{}': {error}", dir.display()))?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let path = write_shortcut(&dir, &stem, name, uuid, &icon, &command)?;
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let path = write_shortcut(&dir, &stem, name, uuid, &icon)?;
         created.push(path.to_string_lossy().to_string());
     }
 
@@ -124,11 +128,13 @@ fn remove_shortcut(path: &Path) -> Result<(), String> {
     result.map_err(|error| format!("No se pudo borrar '{}': {error}", path.display()))
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 struct LaunchCommand {
     program: String,
     prefix_args: Vec<String>,
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn launcher_command() -> Result<LaunchCommand, String> {
     #[cfg(target_os = "linux")]
     {
@@ -165,6 +171,7 @@ fn launcher_command() -> Result<LaunchCommand, String> {
     })
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn shortcut_args(uuid: &str) -> Vec<String> {
     vec!["--launch".into(), uuid.into()]
 }
@@ -301,7 +308,6 @@ fn write_shortcut(
     _name: &str,
     _uuid: &str,
     _icon: &Path,
-    _command: &LaunchCommand,
 ) -> Result<PathBuf, String> {
     Err("Los accesos directos de Windows todavía no están soportados en esta build".into())
 }
@@ -353,7 +359,6 @@ fn write_shortcut(
     _name: &str,
     _uuid: &str,
     _icon: &Path,
-    _command: &LaunchCommand,
 ) -> Result<PathBuf, String> {
     Err("Los accesos directos no están soportados en esta plataforma".into())
 }
@@ -429,7 +434,9 @@ fn xml_escape(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{quote_desktop_arg, shortcut_file_stem};
+    #[cfg(target_os = "linux")]
+    use super::quote_desktop_arg;
+    use super::shortcut_file_stem;
 
     #[test]
     fn stem_sanitiza() {
