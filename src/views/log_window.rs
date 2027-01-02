@@ -286,8 +286,16 @@ impl LogWindowView {
             .map(|line| line.text.as_ref())
             .collect::<Vec<_>>()
             .join("\n");
+        // reqwest exige contexto Tokio: la subida corre en el runtime de
+        // workers y acá solo se espera el JoinHandle (patrón del proyecto).
+        let handle = crate::services::tasks::spawn(async move {
+            crate::services::logs::upload_to_mclogs(content).await
+        });
         cx.spawn(async move |this, cx| {
-            let result = crate::services::logs::upload_to_mclogs(content).await;
+            let result = match handle.await {
+                Ok(result) => result,
+                Err(error) => Err(error.to_string()),
+            };
             if let Ok(url) = &result {
                 let url = url.clone();
                 crate::services::tasks::spawn_blocking(move || {
