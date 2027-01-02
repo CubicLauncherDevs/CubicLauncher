@@ -1039,6 +1039,10 @@ impl CubicApp {
             Some(crate::services::discord_presence::InstancePresence::from_instance(&instance));
         let saved = load_saved_settings();
         self.launch_hide_on_launch = saved.get("hide_on_launch").copied().unwrap_or(false);
+        self.launch_open_console_on_launch = saved
+            .get("open_console_on_launch")
+            .copied()
+            .unwrap_or(false);
         self.launch_hidden = false;
         self.launch_hide_generation = self.launch_hide_generation.wrapping_add(1);
         let instance_uuid = instance.uuid.clone();
@@ -1076,6 +1080,7 @@ impl CubicApp {
             Err(error) => {
                 self.launch_presence = None;
                 self.launch_hide_on_launch = false;
+                self.launch_open_console_on_launch = false;
                 self.launch_state = LaunchStatus::Error(error);
                 self.sync_servers_runtime(cx);
                 cx.notify();
@@ -1104,6 +1109,7 @@ impl CubicApp {
     fn restore_launcher_window(&mut self, cx: &mut Context<Self>) {
         self.launch_hide_generation = self.launch_hide_generation.wrapping_add(1);
         self.launch_hide_on_launch = false;
+        self.launch_open_console_on_launch = false;
         if self.launch_hidden {
             self.launch_hidden = false;
             let handle = self.window_handle;
@@ -1315,6 +1321,24 @@ impl CubicApp {
                 if self.session_uuid.is_some() && self.session_started.is_none() {
                     self.session_started = Some(Instant::now());
                     self.start_playtime_ticker(cx);
+                }
+                if self.launch_open_console_on_launch {
+                    self.launch_open_console_on_launch = false;
+                    if let Some(uuid) = self.session_uuid.clone()
+                        && let Some(instance) = self
+                            .instances
+                            .iter()
+                            .find(|inst| inst.uuid == uuid)
+                            .cloned()
+                    {
+                        self.open_log_window_for(
+                            uuid,
+                            instance.name.clone(),
+                            PathBuf::from(instance.path.clone()),
+                            false,
+                            cx,
+                        );
+                    }
                 }
                 if let Some(presence) = self.launch_presence.clone() {
                     crate::services::discord_presence::on_instance_start(presence);

@@ -109,6 +109,7 @@ pub struct CubicApp {
     launch_server: Option<String>,
     launch_presence: Option<crate::services::discord_presence::InstancePresence>,
     launch_hide_on_launch: bool,
+    launch_open_console_on_launch: bool,
     launch_hidden: bool,
     launch_hide_generation: u64,
     theme_generation: u64,

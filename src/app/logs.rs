@@ -46,10 +46,17 @@ impl CubicApp {
         crash: bool,
         cx: &mut Context<Self>,
     ) {
-        if let Some(handle) = self.log_windows.get(&uuid).cloned()
-            && handle.update(cx, |_view, _window, cx| cx.notify()).is_ok()
-        {
-            return;
+        if let Some(handle) = self.log_windows.get(&uuid).cloned() {
+            let updated = handle.update(cx, |view, _window, cx| {
+                if crash {
+                    view.show_crash_analysis(cx);
+                } else {
+                    cx.notify();
+                }
+            });
+            if updated.is_ok() {
+                return;
+            }
         }
         self.log_windows.remove(&uuid);
         // Con sesión activa el ring es la fuente de verdad: si está vacío la

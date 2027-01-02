@@ -223,6 +223,7 @@ CUBIC_CRASH_TEST=handler-fail cargo run --bin cubiclauncher -- --crash-handler
 ### Consola y errores de lanzamiento
 
 - [ ] Con "Abrir la consola al iniciar instancias" desactivado, lanzar sin el Java requerido: debe aparecer el modal de Java, sin iniciar el juego ni mostrar un error de crash.
+- [ ] Con "Abrir la consola al iniciar instancias" activado, lanzar una instancia: la consola debe abrirse sola al arrancar el juego y recibir la salida en vivo; si después hay un crash, la misma ventana debe mostrar el banner/diagnóstico sin abrirse una segunda.
 - [ ] Probar un fallo anterior a la creación del proceso (por ejemplo, ejecutable Java inválido): debe conservarse el error de la instancia.
 - [ ] Forzar el cierre desde el launcher: no debe generarse un estado de crash.
 - [ ] Provocar un crash real de un proceso iniciado: debe mostrarse el estado de error y conservarse el log en `~/.cubic/logs/<instancia>.log`. La salida normal no debe mostrarlo.

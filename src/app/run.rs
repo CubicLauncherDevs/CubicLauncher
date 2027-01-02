@@ -622,6 +622,7 @@ pub fn run(static_dir: PathBuf, load_fonts: fn(&App) -> bool, launch_instance: O
                         launch_server: None,
                         launch_presence: None,
                         launch_hide_on_launch: false,
+                        launch_open_console_on_launch: false,
                         background_revision: 0,
                         drag_overlay: false,
                         launch_hidden: false,

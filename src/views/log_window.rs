@@ -149,6 +149,15 @@ impl LogWindowView {
         view
     }
 
+    pub fn show_crash_analysis(&mut self, cx: &mut Context<Self>) {
+        if self.crash_mode {
+            cx.notify();
+            return;
+        }
+        self.crash_mode = true;
+        self.start_analysis(cx);
+    }
+
     fn start_analysis(&mut self, cx: &mut Context<Self>) {
         if self.analyzing {
             return;
