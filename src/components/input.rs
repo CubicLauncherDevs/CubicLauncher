@@ -10,7 +10,7 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
     ParentElement, Pixels, Point, Render, ShapedLine, SharedString, StatefulInteractiveElement,
     Style, Styled, TextRun, TouchPhase, UTF16Selection, UnderlineStyle, Window, actions, canvas,
-    div, fill, point, px, relative, size,
+    div, fill, point, px, relative, size, svg,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -1155,6 +1155,7 @@ impl Checkbox {
         let checked = self.checked;
 
         let box_el = div()
+            .id(SharedString::from(format!("{}-box", self.id)))
             .flex()
             .items_center()
             .justify_center()
@@ -1173,13 +1174,24 @@ impl Checkbox {
             })
             .rounded(tokens.radius_sm)
             .when(checked, |this| {
-                this.child(
-                    div()
-                        .text_size(px(11.0))
-                        .font(tokens.font(gpui::FontWeight::EXTRA_BOLD))
-                        .text_color(tokens.accent_text)
-                        .child("✓"),
+                this.hover(|style| {
+                    style
+                        .bg(tokens.accent_hover)
+                        .border_color(tokens.accent_hover)
+                })
+                .child(
+                    svg()
+                        .path("icons/ui/check.svg")
+                        .size(px(12.0))
+                        .text_color(tokens.accent_text),
                 )
+            })
+            .when(!checked && !disabled, |this| {
+                this.hover(|style| {
+                    style
+                        .bg(tokens.surface_hover)
+                        .border_color(tokens.border_hover)
+                })
             });
 
         let wrapper = div()
@@ -1187,27 +1199,28 @@ impl Checkbox {
             .flex()
             .items_center()
             .gap(tokens.space_md)
-            .cursor_pointer()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .text_color(tokens.text_secondary)
+            .when(disabled, |this| {
+                this.opacity(tokens.disabled_opacity).cursor_default()
+            })
             .when(!disabled, |this| {
-                this.hover(|style| style.text_color(tokens.text_primary))
-                    .when_some(on_toggle, |this, handler| {
-                        this.on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-                            cx.stop_propagation();
-                            handler(next, window, cx);
-                        })
-                    })
+                this.cursor_pointer()
+                    .hover(|style| style.text_color(tokens.text_primary))
+            })
+            .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                cx.stop_propagation();
+                if disabled {
+                    return;
+                }
+                if let Some(handler) = &on_toggle {
+                    handler(next, window, cx);
+                }
             })
             .child(box_el);
 
         match self.label {
             Some(label) => wrapper
-                .child(
-                    div()
-                        .text_size(tokens.font_size_control)
-                        .text_color(tokens.text_secondary)
-                        .child(label),
-                )
+                .child(div().text_size(tokens.font_size_control).child(label))
                 .into_any_element(),
             None => wrapper.into_any_element(),
         }
