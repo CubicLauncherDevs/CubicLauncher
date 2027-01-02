@@ -843,7 +843,9 @@ fn extract_url(value: &str) -> String {
     if inner.starts_with("/icons/") || inner.starts_with("/themes/") {
         return inner.trim_start_matches('/').to_string();
     }
-    if std::path::Path::new(inner).is_absolute() {
+    // En Windows "/home/..." no es absoluto para Path (falta la unidad),
+    // pero en un tema esa ruta va tal cual, sin relativizar a assets.
+    if inner.starts_with('/') || std::path::Path::new(inner).is_absolute() {
         return inner.to_string();
     }
     inner.trim_start_matches('/').to_string()
