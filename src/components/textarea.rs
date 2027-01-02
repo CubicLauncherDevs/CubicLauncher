@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Element, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, Hsla,
-    InteractiveElement, IntoElement, KeyBinding, LayoutId, LongPressEvent, MouseButton,
+    ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, Font, GlobalElementId,
+    Hsla, InteractiveElement, IntoElement, KeyBinding, LayoutId, LongPressEvent, MouseButton,
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement, Pixels,
     Point, Render, SharedString, Style, Styled, TextRun, TouchPhase, UTF16Selection, Window,
     actions, div, fill, point, px, relative, size,
@@ -601,6 +601,7 @@ impl EntityInputHandler for TextArea {
 
 struct TextAreaElement {
     area: Entity<TextArea>,
+    font: Font,
     placeholder_color: Hsla,
     cursor_color: Hsla,
     selection_color: Hsla,
@@ -674,7 +675,7 @@ impl Element for TextAreaElement {
         let display_text_stored = display_text.clone();
         let run = TextRun {
             len: display_text.len(),
-            font: style.font(),
+            font: self.font.clone(),
             color: text_color,
             background_color: None,
             underline: None,
@@ -1064,6 +1065,7 @@ impl Render for TextArea {
                     .overflow_hidden()
                     .child(TextAreaElement {
                         area: cx.entity(),
+                        font: tokens.mono_font(),
                         placeholder_color,
                         cursor_color,
                         selection_color,

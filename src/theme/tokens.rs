@@ -655,8 +655,10 @@ impl ThemeSnapshot {
             font_family: SharedString::from(family),
             font_family_mono: SharedString::from(
                 raw("--font-family-mono")
-                    .map(normalize_font_family)
-                    .unwrap_or_else(|| "monospace".to_string()),
+                    .and_then(|value| value.split(',').next().map(str::trim).map(str::to_string))
+                    .map(|name| normalize_font_family(name.trim_matches(['"', '\'']).to_string()))
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| normalize_font_family("monospace".to_string())),
             ),
             font_size_base: length("--font-size-base", px(14.0)),
             font_size_sm: length("--font-size-sm", px(12.0)),
@@ -713,11 +715,15 @@ impl ThemeSnapshot {
         }
     }
 
+    pub fn effective_font_family(&self) -> SharedString {
+        interface_font()
+            .map(|family| SharedString::from(normalize_font_family(family)))
+            .unwrap_or_else(|| self.font_family.clone())
+    }
+
     pub fn font(&self, weight: FontWeight) -> Font {
         Font {
-            family: interface_font()
-                .map(SharedString::from)
-                .unwrap_or_else(|| self.font_family.clone()),
+            family: self.effective_font_family(),
             weight,
             ..Default::default()
         }
@@ -742,17 +748,37 @@ pub fn theme_snapshot(json: &str) -> ThemeSnapshot {
 }
 
 fn normalize_font_family(name: String) -> String {
-    // -apple-system solo existe en macOS: fuera de ahí fontdb no lo encuentra
-    // y GPUI loguea un WARN por cada peso en cada repaint.
-    if name.trim_matches(['"', '\'']) != "-apple-system" {
-        return name;
-    }
-    if cfg!(target_os = "windows") {
-        "Segoe UI".to_string()
-    } else if cfg!(target_os = "macos") {
-        name
+    // fontdb matchea familias por nombre exacto: los genéricos CSS
+    // (monospace, sans-serif) y los nombres solo-SO no existen como familia
+    // fuera de su plataforma, y GPUI loguea un WARN por cada uno.
+    let clean = name.trim_matches(['"', '\'']);
+    let lower = clean.to_ascii_lowercase();
+    if lower == "monospace" || lower == "ui-monospace" {
+        if cfg!(target_os = "windows") {
+            "Consolas".to_string()
+        } else if cfg!(target_os = "macos") {
+            "Menlo".to_string()
+        } else {
+            "DejaVu Sans Mono".to_string()
+        }
+    } else if lower == "sans-serif" || clean == ".SystemUIFont" {
+        if cfg!(target_os = "windows") {
+            "Segoe UI".to_string()
+        } else if cfg!(target_os = "macos") {
+            "Helvetica Neue".to_string()
+        } else {
+            "Cantarell".to_string()
+        }
+    } else if clean == "-apple-system" {
+        if cfg!(target_os = "windows") {
+            "Segoe UI".to_string()
+        } else if cfg!(target_os = "macos") {
+            name
+        } else {
+            "Cantarell".to_string()
+        }
     } else {
-        "sans-serif".to_string()
+        name
     }
 }
 
@@ -905,5 +931,57 @@ mod tests {
             ("--color-on-success", "#ffffff"),
         ]);
         assert!(contrast_ratio(status.on_success, status.success) >= TEXT_CONTRAST);
+    }
+
+    #[test]
+    fn generic_font_families_resolve_to_concrete_names() {
+        let expected_mono = if cfg!(target_os = "windows") {
+            "Consolas"
+        } else if cfg!(target_os = "macos") {
+            "Menlo"
+        } else {
+            "DejaVu Sans Mono"
+        };
+        assert_eq!(
+            normalize_font_family("monospace".to_string()),
+            expected_mono
+        );
+        assert_eq!(
+            normalize_font_family("\"monospace\"".to_string()),
+            expected_mono
+        );
+        assert_eq!(
+            normalize_font_family("ui-monospace".to_string()),
+            expected_mono
+        );
+        assert_ne!(
+            normalize_font_family("sans-serif".to_string()),
+            "sans-serif"
+        );
+        assert_ne!(
+            normalize_font_family(".SystemUIFont".to_string()),
+            ".SystemUIFont"
+        );
+        if !cfg!(target_os = "macos") {
+            assert_ne!(
+                normalize_font_family("-apple-system".to_string()),
+                "-apple-system"
+            );
+        }
+    }
+
+    #[test]
+    fn mono_family_takes_first_token_and_normalizes_generic() {
+        let expected_mono = if cfg!(target_os = "windows") {
+            "Consolas"
+        } else if cfg!(target_os = "macos") {
+            "Menlo"
+        } else {
+            "DejaVu Sans Mono"
+        };
+        let theme = snapshot(&[("--font-family-mono", "ui-monospace, monospace")]);
+        assert_eq!(theme.font_family_mono.as_ref(), expected_mono);
+        let theme = snapshot(&[("--font-family-mono", "monospace")]);
+        assert_eq!(theme.font_family_mono.as_ref(), expected_mono);
     }
 }

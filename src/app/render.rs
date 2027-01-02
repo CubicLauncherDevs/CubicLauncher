@@ -1350,6 +1350,7 @@ impl Render for CubicApp {
             .relative()
             .size_full()
             .bg(self.tokens.bg_main)
+            .font_family(self.tokens.effective_font_family())
             .text_color(self.tokens.text_primary)
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if this.instance_drawer.dragging {

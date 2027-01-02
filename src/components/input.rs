@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Element,
-    ElementId, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable,
+    ElementId, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, Font,
     GlobalElementId, Hsla, InteractiveElement, IntoElement, KeyBinding, LayoutId, LongPressEvent,
     MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
     ParentElement, Pixels, Point, Render, ShapedLine, SharedString, StatefulInteractiveElement,
@@ -652,6 +652,7 @@ impl EntityInputHandler for TextInput {
 
 struct TextElement {
     input: Entity<TextInput>,
+    font: Font,
     align: InputAlign,
     padding_x: Pixels,
     padding_y: Pixels,
@@ -733,7 +734,7 @@ impl Element for TextElement {
 
         let run = TextRun {
             len: display_text.len(),
-            font: style.font(),
+            font: self.font.clone(),
             color: text_color,
             background_color: None,
             underline: None,
@@ -995,6 +996,13 @@ impl Render for TextInput {
         let placeholder_color = tokens.text_muted;
         let selection_color = tokens.accent_rgb.with_alpha(0.3);
         let cursor_color = tokens.accent;
+        let input_font = if self.mono {
+            tokens.mono_font()
+        } else if self.bare {
+            tokens.font(gpui::FontWeight(600.0))
+        } else {
+            tokens.font(tokens.font_weight_normal)
+        };
 
         div()
             .id(self.id.clone())
@@ -1077,15 +1085,7 @@ impl Render for TextInput {
                 tokens.font_size_control
             })
             .text_color(tokens.text_primary)
-            .font(if self.mono {
-                tokens.mono_font()
-            } else if self.small {
-                tokens.font(tokens.font_weight_normal)
-            } else if self.bare {
-                tokens.font(gpui::FontWeight(600.0))
-            } else {
-                tokens.font(tokens.font_weight_normal)
-            })
+            .font(input_font.clone())
             .line_height(px(f32::from(if self.dense {
                 px(10.5)
             } else if self.small {
@@ -1097,6 +1097,7 @@ impl Render for TextInput {
             }) * if self.dense { 1.3 } else { tokens.line_height }))
             .child(div().w_full().child(TextElement {
                 input: cx.entity(),
+                font: input_font,
                 align: self.align,
                 padding_x: horizontal_padding,
                 padding_y: vertical_padding,
